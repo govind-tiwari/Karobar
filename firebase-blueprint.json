@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated business owner profile for multi-device sync.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "email": { "type": "string", "description": "Optional Google email." },
+        "displayName": { "type": "string", "description": "Optional display name." },
+        "activeBusinessId": { "type": "string", "description": "Last active business ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "createdAt", "updatedAt"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "MSME business profile with GSTIN, state code, and invoice sequence settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "legalName": { "type": "string" },
+        "tradeName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "gstin": { "type": "string" },
+        "gstRegistered": { "type": "boolean" },
+        "stateCode": { "type": "string" },
+        "stateName": { "type": "string" },
+        "address": { "type": "string" },
+        "invoicePrefix": { "type": "string" },
+        "nextInvoiceNumber": { "type": "integer" },
+        "upiId": { "type": "string" },
+        "termsAndConditions": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "legalName", "gstRegistered", "stateCode", "stateName", "invoicePrefix", "nextInvoiceNumber", "deleted", "clientUpdatedAtMs", "createdAt", "updatedAt"]
+    },
+    "Party": {
+      "title": "Party",
+      "description": "Customer or supplier party with GSTIN, state code, and opening balance in paise.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "businessId": { "type": "string" },
+        "name": { "type": "string" },
+        "partyType": { "type": "string", "enum": ["CUSTOMER", "SUPPLIER", "BOTH"] },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "gstin": { "type": "string" },
+        "stateCode": { "type": "string" },
+        "stateName": { "type": "string" },
+        "billingAddress": { "type": "string" },
+        "openingBalancePaise": { "type": "integer" },
+        "creditLimitPaise": { "type": "integer" },
+        "deleted": { "type": "boolean" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "businessId", "name", "partyType", "stateCode", "stateName", "openingBalancePaise", "creditLimitPaise", "deleted", "clientUpdatedAtMs", "createdAt", "updatedAt"]
+    },
+    "Item": {
+      "title": "Item",
+      "description": "Product or service catalogue entry with HSN/SAC, GST slab in basis points, and stock milli-units.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "businessId": { "type": "string" },
+        "name": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["PRODUCT", "SERVICE"] },
+        "sku": { "type": "string" },
+        "hsnSac": { "type": "string" },
+        "unit": { "type": "string" },
+        "salePricePaise": { "type": "integer" },
+        "purchasePricePaise": { "type": "integer" },
+        "taxRateBps": { "type": "integer" },
+        "taxInclusive": { "type": "boolean" },
+        "stockQtyMilli": { "type": "integer" },
+        "lowStockAlertMilli": { "type": "integer" },
+        "deleted": { "type": "boolean" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "businessId", "name", "itemType", "unit", "salePricePaise", "purchasePricePaise", "taxRateBps", "taxInclusive", "stockQtyMilli", "lowStockAlertMilli", "deleted", "clientUpdatedAtMs", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "GST or non-GST sales invoice with precomputed CGST, SGST, IGST, and bounded line items.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "businessId": { "type": "string" },
+        "partyId": { "type": "string" },
+        "partyName": { "type": "string" },
+        "partyGstin": { "type": "string" },
+        "partyStateCode": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "invoiceSeq": { "type": "integer" },
+        "invoiceDateMs": { "type": "integer" },
+        "dueDateMs": { "type": "integer" },
+        "supplyType": { "type": "string", "enum": ["INTRA_STATE", "INTER_STATE"] },
+        "gstInvoice": { "type": "boolean" },
+        "subtotalPaise": { "type": "integer" },
+        "discountPaise": { "type": "integer" },
+        "additionalChargesPaise": { "type": "integer" },
+        "cgstPaise": { "type": "integer" },
+        "sgstPaise": { "type": "integer" },
+        "igstPaise": { "type": "integer" },
+        "roundOffPaise": { "type": "integer" },
+        "grandTotalPaise": { "type": "integer" },
+        "paidPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["UNPAID", "PARTIAL", "PAID", "CANCELLED"] },
+        "notes": { "type": "string" },
+        "lineItems": { "type": "array" },
+        "deleted": { "type": "boolean" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "businessId", "partyId", "partyName", "partyStateCode", "invoiceNumber", "invoiceSeq", "invoiceDateMs", "supplyType", "gstInvoice", "subtotalPaise", "discountPaise", "additionalChargesPaise", "cgstPaise", "sgstPaise", "igstPaise", "roundOffPaise", "grandTotalPaise", "paidPaise", "status", "lineItems", "deleted", "clientUpdatedAtMs", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Payment In or Out transaction linked to a party and optionally an invoice.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "businessId": { "type": "string" },
+        "partyId": { "type": "string" },
+        "partyName": { "type": "string" },
+        "invoiceId": { "type": "string" },
+        "direction": { "type": "string", "enum": ["IN", "OUT"] },
+        "paymentMode": { "type": "string", "enum": ["CASH", "UPI", "BANK", "CHEQUE", "CARD"] },
+        "amountPaise": { "type": "integer" },
+        "paymentDateMs": { "type": "integer" },
+        "referenceNo": { "type": "string" },
+        "notes": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "businessId", "partyId", "partyName", "direction", "paymentMode", "amountPaise", "paymentDateMs", "deleted", "clientUpdatedAtMs", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner profile document."
+    },
+    "/users/{userId}/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "User-owned MSME businesses."
+    },
+    "/users/{userId}/businesses/{businessId}/parties/{partyId}": {
+      "schema": { "$ref": "#/entities/Party" },
+      "description": "Parties (customers and suppliers) belonging to a business."
+    },
+    "/users/{userId}/businesses/{businessId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/Item" },
+      "description": "Products and services belonging to a business."
+    },
+    "/users/{userId}/businesses/{businessId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Sales GST and non-GST invoices belonging to a business."
+    },
+    "/users/{userId}/businesses/{businessId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Payment In and Payment Out records belonging to a business."
+    }
+  }
+}

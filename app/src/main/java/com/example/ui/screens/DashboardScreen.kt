@@ -1,0 +1,534 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.BusinessEntity
+import com.example.data.local.InvoiceWithLines
+import com.example.domain.GstCalculator
+import com.example.ui.DailySalePoint
+import com.example.ui.DashboardMetrics
+import com.example.ui.SyncUiState
+import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.InvoiceStatusPill
+import com.example.ui.components.SyncStatusBadge
+import com.example.ui.theme.LocalLedgerColors
+import com.example.ui.theme.TabularMoneyLarge
+import com.example.ui.theme.TabularMoneyMedium
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun DashboardScreen(
+  activeBusiness: BusinessEntity,
+  businesses: List<BusinessEntity>,
+  metrics: DashboardMetrics,
+  recentInvoices: List<InvoiceWithLines>,
+  syncState: SyncUiState,
+  onSelectBusiness: (String) -> Unit,
+  onAddNewBusiness: () -> Unit,
+  onSyncNow: () -> Unit,
+  onCreateInvoice: () -> Unit,
+  onQuickAddParty: () -> Unit,
+  onQuickAddItem: () -> Unit,
+  onQuickRecordPayment: () -> Unit,
+  onOpenInvoice: (String) -> Unit,
+  onOpenLowStockItems: () -> Unit,
+  contentPadding: PaddingValues,
+) {
+  val ledgerColors = LocalLedgerColors.current
+  val dateFmt = remember { SimpleDateFormat("dd MMM", Locale.ENGLISH) }
+  var switcherExpanded by remember { mutableStateOf(false) }
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding =
+      PaddingValues(
+        top = contentPadding.calculateTopPadding() + 12.dp,
+        bottom = contentPadding.calculateBottomPadding() + 92.dp,
+        start = 16.dp,
+        end = 16.dp,
+      ),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    // Top Header Row
+    item {
+      Row(
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box {
+          Surface(
+            onClick = { switcherExpanded = true },
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.testTag("business_switcher_button"),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+              Icon(
+                Icons.Filled.Storefront,
+                contentDescription = "Switch business",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+              )
+              Column {
+                Text(
+                  text = activeBusiness.legalName,
+                  style = MaterialTheme.typography.titleMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text =
+                    if (activeBusiness.gstin.isNotBlank()) "GSTIN: ${activeBusiness.gstin}"
+                    else "${activeBusiness.stateName} (${activeBusiness.stateCode})",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+          DropdownMenu(
+            expanded = switcherExpanded,
+            onDismissRequest = { switcherExpanded = false },
+          ) {
+            businesses.forEach { biz ->
+              DropdownMenuItem(
+                text = { Text(biz.legalName) },
+                onClick = {
+                  onSelectBusiness(biz.id)
+                  switcherExpanded = false
+                },
+              )
+            }
+            DropdownMenuItem(
+              text = { Text("+ Add Another Business") },
+              onClick = {
+                switcherExpanded = false
+                onAddNewBusiness()
+              },
+            )
+          }
+        }
+
+        SyncStatusBadge(
+          syncState = syncState,
+          pendingCount = metrics.pendingSyncCount,
+          onClick = onSyncNow,
+        )
+      }
+    }
+
+    // Receivables / Payables Split Cards
+    item {
+      Row(
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        PolarityMetricCard(
+          label = "To Collect",
+          amount = GstCalculator.formatInr(metrics.toCollectPaise),
+          icon = Icons.Filled.ArrowDownward,
+          accentColor = ledgerColors.collect,
+          containerColor = ledgerColors.collectContainer,
+          onContainerColor = ledgerColors.onCollectContainer,
+          modifier = Modifier.weight(1f),
+        )
+        PolarityMetricCard(
+          label = "To Pay",
+          amount = GstCalculator.formatInr(metrics.toPayPaise),
+          icon = Icons.Filled.ArrowUpward,
+          accentColor = ledgerColors.pay,
+          containerColor = ledgerColors.payContainer,
+          onContainerColor = ledgerColors.onPayContainer,
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
+
+    // Monthly Sales & 7-Day Bar Chart
+    item {
+      Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+      ) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top,
+          ) {
+            Column {
+              Text(
+                "This Month's Sales",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                text = GstCalculator.formatInr(metrics.monthSalesPaise),
+                style = TabularMoneyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+            Surface(
+              color = ledgerColors.gstContainer,
+              shape = RoundedCornerShape(10.dp),
+            ) {
+              Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                Text(
+                  "GST Output",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = ledgerColors.onGstContainer,
+                )
+                Text(
+                  GstCalculator.formatInr(metrics.monthGstPaise),
+                  style = TabularMoneyMedium,
+                  color = ledgerColors.onGstContainer,
+                )
+              }
+            }
+          }
+
+          SevenDaySalesChart(
+            points = metrics.last7DaysSales,
+            barColor = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+          )
+        }
+      }
+    }
+
+    // Low Stock Alert Banner if any
+    if (metrics.lowStockCount > 0) {
+      item {
+        Surface(
+          onClick = onOpenLowStockItems,
+          color = ledgerColors.gstContainer,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              Icons.Filled.WarningAmber,
+              contentDescription = "Low stock alert",
+              tint = ledgerColors.onGstContainer,
+            )
+            Text(
+              text = "${metrics.lowStockCount} item(s) at or below low-stock threshold",
+              style = MaterialTheme.typography.titleSmall,
+              color = ledgerColors.onGstContainer,
+            )
+          }
+        }
+      }
+    }
+
+    // Quick Actions Row
+    item {
+      Column(
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text("Quick Actions", style = MaterialTheme.typography.titleMedium)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          QuickActionTile(
+            label = "New Bill",
+            icon = Icons.AutoMirrored.Filled.ReceiptLong,
+            onClick = onCreateInvoice,
+            modifier = Modifier.weight(1f).testTag("quick_new_bill"),
+          )
+          QuickActionTile(
+            label = "Payment In",
+            icon = Icons.Filled.Payments,
+            onClick = onQuickRecordPayment,
+            modifier = Modifier.weight(1f).testTag("quick_payment_in"),
+          )
+          QuickActionTile(
+            label = "Add Party",
+            icon = Icons.Filled.PersonAdd,
+            onClick = onQuickAddParty,
+            modifier = Modifier.weight(1f).testTag("quick_add_party"),
+          )
+          QuickActionTile(
+            label = "Add Item",
+            icon = Icons.Filled.Inventory2,
+            onClick = onQuickAddItem,
+            modifier = Modifier.weight(1f).testTag("quick_add_item"),
+          )
+        }
+      }
+    }
+
+    // Recent Bills
+    item {
+      Row(
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("Recent Bills", style = MaterialTheme.typography.titleMedium)
+        Text(
+          "${recentInvoices.size} shown",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+
+    if (recentInvoices.isEmpty()) {
+      item {
+        EmptyLedgerCard(
+          title = "Ready for your first GST bill",
+          subtitle = "Add a party and items, or jump straight into creating an invoice.",
+          actionLabel = "Create First Invoice",
+          onAction = onCreateInvoice,
+          modifier = Modifier.widthIn(max = 720.dp),
+        )
+      }
+    } else {
+      items(recentInvoices, key = { it.invoice.id }) { item ->
+        val inv = item.invoice
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier =
+            Modifier.widthIn(max = 720.dp)
+              .fillMaxWidth()
+              .clickable { onOpenInvoice(inv.id) }
+              .testTag("dashboard_invoice_${inv.invoiceNumber}"),
+        ) {
+          Row(
+            modifier = Modifier.padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(inv.partyName, style = MaterialTheme.typography.titleMedium)
+              Spacer(modifier = Modifier.height(2.dp))
+              Text(
+                "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+              Text(
+                GstCalculator.formatInr(inv.grandTotalPaise),
+                style = TabularMoneyMedium,
+              )
+              Spacer(modifier = Modifier.height(4.dp))
+              InvoiceStatusPill(inv.status)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PolarityMetricCard(
+  label: String,
+  amount: String,
+  icon: ImageVector,
+  accentColor: Color,
+  containerColor: Color,
+  onContainerColor: Color,
+  modifier: Modifier = Modifier,
+) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    shape = RoundedCornerShape(18.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = modifier,
+  ) {
+    Column(modifier = Modifier.padding(14.dp)) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Surface(
+          color = containerColor,
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.size(28.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = icon,
+              contentDescription = null,
+              tint = onContainerColor,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+        }
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Spacer(modifier = Modifier.height(10.dp))
+      Text(
+        text = amount,
+        style = TabularMoneyLarge.copy(fontWeight = FontWeight.Bold),
+        color = accentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun SevenDaySalesChart(
+  points: List<DailySalePoint>,
+  barColor: Color,
+  trackColor: Color,
+) {
+  val maxVal = (points.maxOfOrNull { it.totalPaise } ?: 0L).coerceAtLeast(1L)
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Canvas(modifier = Modifier.fillMaxWidth().height(72.dp)) {
+      if (points.isEmpty()) return@Canvas
+      val count = points.size
+      val slotWidth = size.width / count
+      val barWidth = (slotWidth * 0.48f).coerceAtMost(36.dp.toPx())
+      points.forEachIndexed { idx, pt ->
+        val left = idx * slotWidth + (slotWidth - barWidth) / 2f
+        drawRoundRect(
+          color = trackColor,
+          topLeft = Offset(left, 0f),
+          size = Size(barWidth, size.height),
+          cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+        )
+        val ratio = pt.totalPaise.toFloat() / maxVal.toFloat()
+        val barH = (size.height * ratio).coerceAtLeast(if (pt.totalPaise > 0L) 6.dp.toPx() else 0f)
+        if (barH > 0f) {
+          drawRoundRect(
+            color = barColor,
+            topLeft = Offset(left, size.height - barH),
+            size = Size(barWidth, barH),
+            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+          )
+        }
+      }
+    }
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceAround,
+    ) {
+      points.forEach { pt ->
+        Text(
+          text = pt.dayLabel,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun QuickActionTile(
+  label: String,
+  icon: ImageVector,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    onClick = onClick,
+    color = MaterialTheme.colorScheme.surface,
+    shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = modifier.height(74.dp),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxSize().padding(6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = label,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(22.dp),
+      )
+      Spacer(modifier = Modifier.height(6.dp))
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
