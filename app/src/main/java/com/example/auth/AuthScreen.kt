@@ -50,6 +50,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
@@ -111,7 +113,7 @@ fun AuthScreen(
           FilterChip(
             selected = appLanguage == code,
             onClick = { onSetLanguage(code) },
-            label = { Text(label) },
+            label = { Text(label, maxLines = 1, softWrap = false) },
             modifier = Modifier.testTag("auth_lang_$code"),
           )
         }
@@ -144,6 +146,7 @@ fun AuthScreen(
         text = strings.authTagline,
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
       )
 
       Spacer(modifier = Modifier.height(20.dp))

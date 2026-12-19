@@ -67,6 +67,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -437,7 +438,7 @@ fun ItemsScreen(
           Column(modifier = Modifier.padding(14.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalAlignment = Alignment.Top,
             ) {
               if (bulkMode) {
@@ -461,7 +462,7 @@ fun ItemsScreen(
                 Spacer(modifier = Modifier.padding(horizontal = 4.dp))
               }
               Column(modifier = Modifier.weight(1f)) {
-                Text(item.name, style = MaterialTheme.typography.titleMedium)
+                Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                   modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -501,11 +502,15 @@ fun ItemsScreen(
                 Text(
                   text = GstCalculator.formatInr(item.salePricePaise),
                   style = TabularMoneyMedium,
+                  maxLines = 1,
+                  softWrap = false,
                 )
                 Text(
                   text = if (canViewPurchasePrice && showPurchasePricePref && item.purchasePricePaise > 0L) "Buy: ${GstCalculator.formatInr(item.purchasePricePaise)}" else "per ${item.unit}",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  softWrap = false,
                 )
               }
             }

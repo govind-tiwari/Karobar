@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PersonAdd
@@ -125,7 +125,6 @@ fun DashboardScreen(
   onOpenCashBank: () -> Unit = {},
   onOpenExpenses: () -> Unit = {},
   onOpenReports: () -> Unit = {},
-  onOpenVoiceBill: () -> Unit = {},
   onOpenOcrScan: () -> Unit = {},
   onOpenPosCounter: () -> Unit = {},
   onOpenRecurring: () -> Unit = {},
@@ -526,93 +525,44 @@ fun DashboardScreen(
           }
         }
         if (quickActionsExpanded) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          QuickActionTile(
-            label = strings.createBill,
-            icon = Icons.AutoMirrored.Filled.ReceiptLong,
-            onClick = onCreateInvoice,
-            modifier = Modifier.weight(1f).testTag("quick_new_bill"),
+          val quickItems = listOf(
+            Triple(strings.createBill, Icons.AutoMirrored.Filled.ReceiptLong, "quick_new_bill" to onCreateInvoice),
+            Triple("Payment In", Icons.Filled.Payments, "quick_payment_in" to onQuickRecordPayment),
+            Triple(strings.addParty, Icons.Filled.PersonAdd, "quick_add_party" to onQuickAddParty),
+            Triple(strings.addItem, Icons.Filled.Inventory2, "quick_add_item" to onQuickAddItem),
+            Triple(strings.posCounterLabel, Icons.Filled.PointOfSale, "quick_pos_counter" to onOpenPosCounter),
+            Triple(strings.scanBill, Icons.Filled.DocumentScanner, "" to onOpenOcrScan),
+            Triple(strings.reports, Icons.Filled.Assessment, "" to onOpenReports),
+            Triple(strings.cashAndBank, Icons.Filled.AccountBalance, "" to onOpenCashBank),
+            Triple(strings.recurringBillsLabel, Icons.Filled.Repeat, "quick_recurring_bills" to onOpenRecurring),
+            Triple(strings.businessCardLabel, Icons.Filled.ContactPage, "quick_business_card" to onOpenBusinessCard),
+            Triple(strings.productCatalogueLabel, Icons.AutoMirrored.Filled.MenuBook, "quick_catalogue_pdf" to onShareCataloguePdf),
+            Triple(strings.expenses, Icons.Filled.Receipt, "" to onOpenExpenses),
           )
-          QuickActionTile(
-            label = "Payment In",
-            icon = Icons.Filled.Payments,
-            onClick = onQuickRecordPayment,
-            modifier = Modifier.weight(1f).testTag("quick_payment_in"),
-          )
-          QuickActionTile(
-            label = strings.addParty,
-            icon = Icons.Filled.PersonAdd,
-            onClick = onQuickAddParty,
-            modifier = Modifier.weight(1f).testTag("quick_add_party"),
-          )
-          QuickActionTile(
-            label = strings.addItem,
-            icon = Icons.Filled.Inventory2,
-            onClick = onQuickAddItem,
-            modifier = Modifier.weight(1f).testTag("quick_add_item"),
-          )
-        }
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          QuickActionTile(
-            label = strings.posCounterLabel,
-            icon = Icons.Filled.PointOfSale,
-            onClick = onOpenPosCounter,
-            modifier = Modifier.weight(1f).testTag("quick_pos_counter"),
-          )
-          QuickActionTile(
-            label = strings.voiceBill,
-            icon = Icons.Filled.Mic,
-            onClick = onOpenVoiceBill,
-            modifier = Modifier.weight(1f),
-          )
-          QuickActionTile(
-            label = strings.scanBill,
-            icon = Icons.Filled.DocumentScanner,
-            onClick = onOpenOcrScan,
-            modifier = Modifier.weight(1f),
-          )
-          QuickActionTile(
-            label = strings.reports,
-            icon = Icons.Filled.Assessment,
-            onClick = onOpenReports,
-            modifier = Modifier.weight(1f),
-          )
-        }
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          QuickActionTile(
-            label = strings.recurringBillsLabel,
-            icon = Icons.Filled.Repeat,
-            onClick = onOpenRecurring,
-            modifier = Modifier.weight(1f).testTag("quick_recurring_bills"),
-          )
-          QuickActionTile(
-            label = strings.businessCardLabel,
-            icon = Icons.Filled.ContactPage,
-            onClick = onOpenBusinessCard,
-            modifier = Modifier.weight(1f).testTag("quick_business_card"),
-          )
-          QuickActionTile(
-            label = strings.productCatalogueLabel,
-            icon = Icons.AutoMirrored.Filled.MenuBook,
-            onClick = onShareCataloguePdf,
-            modifier = Modifier.weight(1f).testTag("quick_catalogue_pdf"),
-          )
-          QuickActionTile(
-            label = strings.expenses,
-            icon = Icons.Filled.Receipt,
-            onClick = onOpenExpenses,
-            modifier = Modifier.weight(1f),
-          )
-        }
+          BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val cols = if (maxWidth < 360.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f) 3 else 4
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              quickItems.chunked(cols).forEach { rowItems ->
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  rowItems.forEach { (lbl, ic, tagAndClick) ->
+                    val (tag, clickFn) = tagAndClick
+                    QuickActionTile(
+                      label = lbl,
+                      icon = ic,
+                      onClick = clickFn,
+                      modifier = Modifier.weight(1f).then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier),
+                    )
+                  }
+                  repeat(cols - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }

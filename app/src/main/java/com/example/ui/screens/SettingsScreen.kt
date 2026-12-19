@@ -148,8 +148,6 @@ fun SettingsScreen(
   onSetThermalWidth: (Int) -> Unit = {},
   printerMac: String = "",
   onSetPrinterMac: (String) -> Unit = {},
-  calcSoundEnabled: Boolean = true,
-  onSetCalcSound: (Boolean) -> Unit = {},
   strings: AppStrings = AppLocalization.forLang("en"),
   pinLockEnabled: Boolean = false,
   hasPinConfigured: Boolean = activeBusiness.pinHash.isNotBlank(),
@@ -716,21 +714,6 @@ fun SettingsScreen(
               ) { Text("Select") }
             }
           }
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(strings.calcSoundTitle, style = MaterialTheme.typography.bodyMedium)
-              Text("Audible tap feedback in Smart Calculator", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(
-              checked = calcSoundEnabled,
-              onCheckedChange = onSetCalcSound,
-              modifier = Modifier.testTag("calc_sound_switch"),
-            )
-          }
         }
       }
     }
@@ -970,6 +953,7 @@ fun SettingsScreen(
     InvoiceThemePickerSheet(
       currentThemeId = activeBusiness.selectedThemeId,
       currentColorHex = activeBusiness.themeColorHex,
+      business = activeBusiness,
       onDismiss = { showThemePicker = false },
       onSelect = { tid, color ->
         onUpdateBranding(null, null, tid, color, null, null, null, null)

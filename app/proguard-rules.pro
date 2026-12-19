@@ -29,7 +29,16 @@
 -dontwarn com.google.mlkit.**
 -keep class com.google.zxing.** { *; }
 
-# WorkManager & OkHttp
+# WorkManager & OkHttp & PDF helpers
 -keep class com.example.notifications.** { *; }
+-keep class com.example.pdf.** { *; }
+-keep class com.example.ocr.** { *; }
+-keep class com.example.auth.** { *; }
+-keepattributes EnclosingMethod,InnerClasses
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn javax.annotation.**
+-dontwarn java.lang.invoke.**

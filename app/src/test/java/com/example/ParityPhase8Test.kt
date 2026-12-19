@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -75,7 +76,9 @@ import com.example.ui.screens.CashBankScreen
 import com.example.ui.screens.CreateInvoiceScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.GstRateFinderScreen
+import com.example.ui.screens.InvoiceDetailScreen
 import com.example.ui.screens.InvoiceSettingsScreen
+import com.example.ui.screens.InvoiceThemePickerSheet
 import com.example.ui.screens.InvoicesScreen
 import com.example.ui.screens.ItemDetailScreen
 import com.example.ui.screens.LoyaltyDashboardScreen
@@ -84,12 +87,23 @@ import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StaffAndAuditScreen
 import com.example.ui.screens.StaffAttendanceScreen
+import com.example.ui.screens.ToolsHubScreen
 import com.example.ui.theme.LedgerTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
+import android.graphics.RectF
+import android.net.Uri
+import java.io.File
+import java.io.FileOutputStream
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -264,7 +278,7 @@ class ParityPhase8Test {
       }
     }
     composeTestRule.onNodeWithTag("invoice_live_preview_card").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Kaveri Distributors").assertIsDisplayed()
+    composeTestRule.onNodeWithContentDescription("Kaveri Distributors", substring = true).assertIsDisplayed()
   }
 
   @Test
@@ -1238,9 +1252,9 @@ class ParityPhase8Test {
     }
     composeTestRule.onNodeWithTag("business_name_input").performTextInput("Apex Wholesale")
     composeTestRule.onNodeWithTag("biz_type_Wholesaler").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("business_next_step_btn").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("business_next_step_btn").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("save_business_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("business_next_step_btn").performClick()
+    composeTestRule.onNodeWithTag("business_next_step_btn").performClick()
+    composeTestRule.onNodeWithTag("save_business_button").performClick()
     assertEquals("Wholesaler", savedType)
   }
 
@@ -1750,5 +1764,378 @@ class ParityPhase8Test {
     composeTestRule.onNodeWithText("Batches (1)").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("add_item_batch_btn").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("BATCH-A1", substring = true).performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun phase9_invoiceCustomizationCodecImageValidationAndAspectRatio() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val encoded = BusinessConfigCodec.encodeInvoiceConfig(
+      InvoiceExtendedConfig(
+        customHeaderEnabled = true,
+        customHeaderText = "Festival Tax Banner",
+        customHeaderImagePath = "/tmp/hdr.png",
+        customFooterEnabled = true,
+        customFooterText = "Subject to Patna Jurisdiction",
+        signatureImagePathOverride = "/tmp/sig_inv.png",
+        themeIdOverride = InvoiceTheme.MODERN.id,
+        themeColorHexOverride = "#0F766E",
+      ),
+    )
+    val decoded = BusinessConfigCodec.parseInvoiceConfig(encoded)
+    assertTrue(decoded.customHeaderEnabled)
+    assertEquals("Festival Tax Banner", decoded.customHeaderText)
+    assertEquals("/tmp/hdr.png", decoded.customHeaderImagePath)
+    assertTrue(decoded.customFooterEnabled)
+    assertEquals("Subject to Patna Jurisdiction", decoded.customFooterText)
+    assertEquals("/tmp/sig_inv.png", decoded.signatureImagePathOverride)
+    assertEquals(InvoiceTheme.MODERN.id, decoded.themeIdOverride)
+    assertEquals("#0F766E", decoded.themeColorHexOverride)
+
+    val biz = BusinessEntity(
+      id = "b_cust",
+      userId = "u_cust",
+      legalName = "Karobar Traders",
+      signaturePath = "/tmp/biz_sig.png",
+      invoiceSettingsJson = encoded,
+    )
+    val defaultResolved = InvoicePdfGenerator.resolveCustomization(biz, null)
+    assertTrue(defaultResolved.headerEnabled)
+    assertEquals("Festival Tax Banner", defaultResolved.headerText)
+    assertTrue(defaultResolved.footerEnabled)
+    assertEquals("Subject to Patna Jurisdiction", defaultResolved.footerText)
+    assertEquals("/tmp/biz_sig.png", defaultResolved.signaturePath)
+
+    val perInv = InvoiceEntity(
+      id = "inv_c1",
+      userId = "u_cust",
+      businessId = "b_cust",
+      partyId = "p1",
+      partyName = "Cash",
+      partyStateCode = "27",
+      invoiceNumber = "INV-9",
+      invoiceSeq = 9L,
+      invoiceDateMs = 1_700_000_000_000L,
+      supplyType = "INTRA_STATE",
+      gstInvoice = false,
+      subtotalPaise = 1000L,
+      discountPaise = 0L,
+      additionalChargesPaise = 0L,
+      cgstPaise = 0L,
+      sgstPaise = 0L,
+      igstPaise = 0L,
+      roundOffPaise = 0L,
+      grandTotalPaise = 1000L,
+      paidPaise = 0L,
+      status = "UNPAID",
+      customColumnsJson = encoded,
+    )
+    val invResolved = InvoicePdfGenerator.resolveCustomization(biz, perInv)
+    assertEquals("/tmp/sig_inv.png", invResolved.signaturePath)
+    assertEquals(InvoiceTheme.MODERN.id, invResolved.themeId)
+    assertEquals("#0F766E", invResolved.themeColorHex)
+
+    // Uncustomized backward-compatible invoice stays clean
+    val plainBiz = BusinessEntity(id = "b_plain", userId = "u_plain", legalName = "Plain Store")
+    val plainResolved = InvoicePdfGenerator.resolveCustomization(plainBiz, null)
+    assertFalse(plainResolved.headerEnabled)
+    assertFalse(plainResolved.footerEnabled)
+    assertEquals("", plainResolved.signaturePath)
+
+    // Aspect-ratio preservation: 400x100 inside 120x60 -> height fits cleanly at 30 with centered/right alignment
+    val fitted = InvoicePdfGenerator.fitAspectRect(400, 100, RectF(10f, 20f, 130f, 80f), alignRight = true)
+    assertEquals(130f, fitted.right, 0.01f)
+    assertEquals(10f, fitted.left, 0.01f)
+    assertEquals(30f, fitted.height(), 0.01f)
+
+    // Validate image upload: valid PNG saved, corrupt rejected, >5MB rejected
+    val validPng = File.createTempFile("valid_sig", ".png", context.cacheDir).apply {
+      writeBytes(
+        byteArrayOf(
+          0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+          0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+          0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+          0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(), 0x89.toByte(),
+          0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54,
+          0x78, 0x9C.toByte(), 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+          0x0D, 0x0A, 0x2D, 0xB4.toByte(),
+          0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+          0xAE.toByte(), 0x42, 0x60, 0x82.toByte(),
+        ),
+      )
+    }
+    val okResult = InvoicePdfGenerator.validateAndImportImage(context, Uri.fromFile(validPng), "sig_test")
+    assertTrue(okResult.isSuccess)
+    val savedFile = File(okResult.getOrThrow())
+    assertTrue(savedFile.exists() && savedFile.length() > 0L)
+    savedFile.delete()
+    validPng.delete()
+
+    val corruptFile = File.createTempFile("bad_sig", ".png", context.cacheDir).apply {
+      writeText("NOT_AN_IMAGE_BYTES")
+    }
+    val corruptResult = InvoicePdfGenerator.validateAndImportImage(context, Uri.fromFile(corruptFile), "sig_bad")
+    assertTrue(corruptResult.isFailure)
+    corruptFile.delete()
+
+    val hugeFile = File.createTempFile("huge_sig", ".png", context.cacheDir).apply {
+      FileOutputStream(this).use { out ->
+        val chunk = ByteArray(1024 * 1024)
+        repeat(6) { out.write(chunk) }
+      }
+    }
+    val hugeResult = InvoicePdfGenerator.validateAndImportImage(context, Uri.fromFile(hugeFile), "sig_huge")
+    assertTrue(hugeResult.isFailure)
+    hugeFile.delete()
+  }
+
+  @Test
+  fun phase9_allInvoiceThemesRenderLivePreviewAndThemePickerSwitches() {
+    val biz = BusinessEntity(
+      id = "b_theme",
+      userId = "u_theme",
+      legalName = "Sharma Electronics",
+      tradeName = "Sharma Mart",
+      phone = "9876543210",
+      address = "Patna, Bihar",
+      selectedThemeId = InvoiceTheme.BILLBOOK.id,
+      themeColorHex = "#4C3CCE",
+    )
+    InvoiceTheme.entries.forEach { theme ->
+      val bmp = InvoicePdfGenerator.renderThemePreviewBitmap(
+        business = biz,
+        theme = theme,
+        colorHex = biz.themeColorHex,
+        targetWidthPx = 420,
+      )
+      assertTrue("Expected positive dimensions for ${theme.id}", bmp.width == 420 && bmp.height > 200)
+      assertEquals(Bitmap.Config.RGB_565, bmp.config)
+      bmp.recycle()
+    }
+
+    var selectedTheme = ""
+    composeTestRule.setContent {
+      LedgerTheme {
+        InvoiceThemePickerSheet(
+          currentThemeId = InvoiceTheme.BILLBOOK.id,
+          currentColorHex = "#4C3CCE",
+          onDismiss = {},
+          onSelect = { id, _ -> selectedTheme = id },
+          business = biz,
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("invoice_live_preview_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("theme_card_${InvoiceTheme.MODERN.id}").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("apply_theme_btn").performClick()
+    assertEquals(InvoiceTheme.MODERN.id, selectedTheme)
+  }
+
+  @Test
+  fun phase9_invoiceDetailSeparatesViewAndShareAndOpensPdfViewer() {
+    val biz = BusinessEntity(
+      id = "b_det",
+      userId = "u_det",
+      legalName = "Om Enterprises",
+      phone = "9988776655",
+      stateCode = "10",
+      selectedThemeId = InvoiceTheme.BILLBOOK.id,
+    )
+    val inv = InvoiceWithLines(
+      invoice = InvoiceEntity(
+        id = "inv_det_1",
+        userId = "u_det",
+        businessId = "b_det",
+        partyId = "p_det_1",
+        partyName = "Rajesh Traders",
+        partyStateCode = "10",
+        invoiceNumber = "INV-101",
+        invoiceSeq = 101L,
+        invoiceDateMs = System.currentTimeMillis(),
+        supplyType = "INTRA_STATE",
+        gstInvoice = true,
+        subtotalPaise = 100000,
+        discountPaise = 0,
+        additionalChargesPaise = 0,
+        cgstPaise = 9000,
+        sgstPaise = 9000,
+        igstPaise = 0,
+        roundOffPaise = 0,
+        grandTotalPaise = 118000,
+        paidPaise = 0,
+        status = "UNPAID",
+        voucherType = "SALES_INVOICE",
+      ),
+      lines = listOf(
+        InvoiceLineEntity(
+          id = "l1",
+          invoiceId = "inv_det_1",
+          itemId = "item_1",
+          name = "LED Bulb 9W",
+          hsnSac = "8539",
+          unit = "PCS",
+          qtyMilli = 10_000L,
+          ratePaise = 10000L,
+          discountPaise = 0L,
+          taxRateBps = 1800,
+          taxablePaise = 100000L,
+          cgstPaise = 9000L,
+          sgstPaise = 9000L,
+          igstPaise = 0L,
+          totalPaise = 118000L,
+        ),
+      ),
+    )
+
+    var msg = ""
+    composeTestRule.setContent {
+      LedgerTheme {
+        InvoiceDetailScreen(
+          business = biz,
+          party = null,
+          invoiceWithLines = inv,
+          onBack = {},
+          onRecordPayment = { _, _, _, _, _, _, _ -> },
+          onCancelInvoice = {},
+          onShowMessage = { msg = it },
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("view_invoice_pdf_btn").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("share_invoice_pdf_btn").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("view_invoice_pdf_btn").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("pdf_viewer_close_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pdf_viewer_bottom_download_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pdf_viewer_share_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pdf_viewer_close_btn").performClick()
+  }
+
+  @Test
+  fun phase9_invoiceSettingsShowsHeaderFooterSignatureAndLivePreview() {
+    val biz = BusinessEntity(
+      id = "b_iset",
+      userId = "u_iset",
+      legalName = "Patna Agro Store",
+      selectedThemeId = InvoiceTheme.BILLBOOK.id,
+      themeColorHex = "#4C3CCE",
+    )
+    composeTestRule.setContent {
+      LedgerTheme {
+        InvoiceSettingsScreen(
+          business = biz,
+          initialShowHsn = true,
+          initialShowBank = true,
+          initialShowSignature = true,
+          initialShowFreeQty = false,
+          onSaveSettings = { _, _, _, _, _, _, _, _ -> },
+          onOpenSignaturePad = {},
+          onBack = {},
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("invoice_live_preview_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("invoice_settings_list").performScrollToNode(hasTestTag("toggle_custom_header_switch"))
+    composeTestRule.onNodeWithTag("toggle_custom_header_switch").performClick()
+    composeTestRule.onNodeWithTag("invoice_settings_list").performScrollToNode(hasTestTag("custom_header_text_input"))
+    composeTestRule.onNodeWithTag("custom_header_text_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("invoice_settings_list").performScrollToNode(hasTestTag("toggle_custom_footer_switch"))
+    composeTestRule.onNodeWithTag("toggle_custom_footer_switch").performClick()
+    composeTestRule.onNodeWithTag("invoice_settings_list").performScrollToNode(hasTestTag("custom_footer_text_input"))
+    composeTestRule.onNodeWithTag("custom_footer_text_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("invoice_settings_list").performScrollToNode(hasTestTag("upload_signature_btn"))
+    composeTestRule.onNodeWithTag("upload_signature_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("invoice_settings_list").performScrollToNode(hasTestTag("draw_signature_btn"))
+    composeTestRule.onNodeWithTag("draw_signature_btn").assertIsDisplayed()
+  }
+
+  @Test
+  fun phase9_businessSetupWorksOnNarrowWidthAndLargeFontScale() {
+    var savedName = ""
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 1.35f)) {
+        LedgerTheme {
+          Box(modifier = Modifier.width(320.dp)) {
+            BusinessSetupScreen(
+              existingBusiness = null,
+              canNavigateBack = false,
+              onNavigateBack = {},
+              onSave = { legalName, _, _, _, _, _, _, _, _, _, _, _ ->
+                savedName = legalName
+              },
+            )
+          }
+        }
+      }
+    }
+    composeTestRule.onNodeWithTag("business_name_input").performScrollTo().performTextInput("Sunrise Hardware")
+    composeTestRule.onNodeWithTag("business_gstin_input").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("gst_registered_switch").performScrollTo().performClick()
+    composeTestRule.onAllNodesWithText("15-Digit GSTIN (Optional)", substring = true).assertCountEquals(0)
+    composeTestRule.onNodeWithTag("gst_registered_switch").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("business_gstin_input").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("business_next_step_btn").performClick()
+    composeTestRule.onNodeWithText("Phone").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Email").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("business_next_step_btn").performClick()
+    composeTestRule.onNodeWithTag("save_business_button").assertIsDisplayed().performClick()
+    assertEquals("Sunrise Hardware", savedName)
+  }
+
+  @Test
+  fun phase9_calculatorAndVoiceBillAreRemovedFromToolsAndDashboard() {
+    val biz = BusinessEntity(id = "b_dash", userId = "u_dash", legalName = "Clean Karobar Store")
+    composeTestRule.setContent {
+      LedgerTheme {
+        ToolsHubScreen(
+          deletedCount = 0,
+          onOpenReports = {},
+          onOpenCashBank = {},
+          onOpenExpenses = {},
+          onOpenGodowns = {},
+          onOpenRecycleBin = {},
+          onOpenOcrScan = {},
+          onOpenSettings = {},
+          contentPadding = PaddingValues(0.dp),
+        )
+      }
+    }
+    composeTestRule.onAllNodesWithText("Calculator", substring = true).assertCountEquals(0)
+    composeTestRule.onAllNodesWithText("Voice Bill", substring = true).assertCountEquals(0)
+    composeTestRule.onNodeWithText("Reports", substring = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun phase9_dashboardOmitsVoiceBillShortcutAndFitsNarrowFontScale() {
+    val biz = BusinessEntity(id = "b_dash2", userId = "u_dash2", legalName = "Narrow Karobar Store")
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 1.35f)) {
+        LedgerTheme {
+          Box(modifier = Modifier.width(320.dp)) {
+            DashboardScreen(
+              activeBusiness = biz,
+              businesses = listOf(biz),
+              metrics = DashboardMetrics(),
+              recentInvoices = emptyList(),
+              syncState = SyncUiState.Idle,
+              onSelectBusiness = {},
+              onAddNewBusiness = {},
+              onSyncNow = {},
+              onCreateInvoice = {},
+              onQuickAddParty = {},
+              onQuickAddItem = {},
+              onQuickRecordPayment = {},
+              onOpenInvoice = {},
+              onOpenLowStockItems = {},
+              contentPadding = PaddingValues(0.dp),
+            )
+          }
+        }
+      }
+    }
+    composeTestRule.onAllNodesWithText("Voice Bill", substring = true).assertCountEquals(0)
+    composeTestRule.onNodeWithText("Sales", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Cash & Bank", substring = true).performScrollTo().assertIsDisplayed()
   }
 }

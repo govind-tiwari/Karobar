@@ -112,55 +112,6 @@ object OnDeviceOcrAndVoiceParser {
   }
 
   /**
-   * Free deterministic Voice-to-Invoice parser for Android SpeechRecognizer transcripts.
-   * Examples:
-   *  - "Ramesh Traders 5 kg sugar at 45 rupees and 2 box oil at 150"
-   *  - "2 pcs brass valve 500 for Shree Enterprises"
-   */
-  fun parseVoiceTranscript(transcript: String): ParsedBillDraft {
-    val clean = transcript.trim()
-    if (clean.isEmpty()) return ParsedBillDraft(rawText = "")
-
-    var partyName = ""
-    var working = clean
-
-    val forPartyMatch = Regex("(?i)\\b(?:for|to|party|customer)\\s+([A-Za-z][A-Za-z0-9\\s]{1,40})$").find(working)
-    if (forPartyMatch != null) {
-      partyName = forPartyMatch.groupValues[1].trim()
-      working = working.removeRange(forPartyMatch.range).trim()
-    } else {
-      val prefixPartyMatch = Regex("(?i)^([A-Za-z][A-Za-z\\s]{2,30})\\s+(?=\\d)").find(working)
-      if (prefixPartyMatch != null) {
-        partyName = prefixPartyMatch.groupValues[1].trim()
-        working = working.removeRange(prefixPartyMatch.range).trim()
-      }
-    }
-
-    val segments = working.split(Regex("(?i)\\s+(?:and|comma|,)\\s+"))
-    val items = mutableListOf<ParsedOcrLine>()
-    val segRx =
-      Regex("(?i)^(\\d+(?:\\.\\d+)?)\\s*(?:pcs|nos|kg|gm|ltr|ml|box|bag|pkt|unit|units|pieces?)?\\s+([A-Za-z][A-Za-z0-9\\s-]{1,35}?)(?:\\s+(?:at|@|for|rate|rs|rupees|₹)\\s*(\\d+(?:\\.\\d{1,2})?)(?:\\s*(?:rs|rupees|each|per\\s+unit))?)?$")
-
-    for (seg in segments) {
-      val s = seg.trim()
-      val m = segRx.find(s)
-      if (m != null) {
-        val qty = GstCalculator.parseQtyToMilli(m.groupValues[1]).coerceAtLeast(1000L)
-        val name = m.groupValues[2].trim().replaceFirstChar { it.titlecase(Locale.ENGLISH) }
-        val rateStr = m.groupValues[3]
-        val rate = if (rateStr.isNotBlank()) GstCalculator.parseRupeesToPaise(rateStr) else 0L
-        items += ParsedOcrLine(name, qty, rate)
-      }
-    }
-
-    return ParsedBillDraft(
-      rawText = clean,
-      detectedPartyName = partyName,
-      detectedLines = items,
-    )
-  }
-
-  /**
    * Reads Android device contacts cleanly via ContactsContract (requires READ_CONTACTS permission).
    */
   suspend fun readDeviceContacts(context: Context): List<DeviceContactEntry> =

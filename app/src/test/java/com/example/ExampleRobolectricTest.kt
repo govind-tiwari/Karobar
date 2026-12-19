@@ -216,7 +216,7 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("business_name_input").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("business_next_step_btn").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("business_next_step_btn").assertIsDisplayed()
   }
 
   @Test

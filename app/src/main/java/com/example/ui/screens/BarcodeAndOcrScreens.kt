@@ -1,13 +1,8 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -31,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
@@ -70,7 +64,6 @@ import com.example.ui.components.PermissionDeniedRecoveryCard
 import com.example.ui.components.openAppPermissionSettings
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
-import java.util.Locale
 import java.util.concurrent.Executors
 import kotlinx.coroutines.launch
 
@@ -310,147 +303,6 @@ fun OcrBillScannerSheet(
           modifier = Modifier.fillMaxWidth(),
         ) { Text("Create Draft Voucher from Scan") }
       }
-      Spacer(modifier = Modifier.height(12.dp))
-    }
-  }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun VoiceInvoiceSheet(
-  onDismiss: () -> Unit,
-  onApplyDraft: (ParsedBillDraft) -> Unit,
-  strings: AppStrings = AppLocalization.forLang("en"),
-) {
-  val context = LocalContext.current
-  var hasMic by remember {
-    mutableStateOf(
-      ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    )
-  }
-  var micDenied by remember { mutableStateOf(false) }
-  val permLauncher =
-    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-      hasMic = granted
-      micDenied = !granted
-    }
-  var transcript by remember { mutableStateOf("") }
-  var isListening by remember { mutableStateOf(false) }
-  var speechError by remember { mutableStateOf<String?>(null) }
-
-  val recognizer = remember(context) {
-    if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
-  }
-  DisposableEffect(recognizer) {
-    onDispose { recognizer?.destroy() }
-  }
-
-  val parsed = remember(transcript) { OnDeviceOcrAndVoiceParser.parseVoiceTranscript(transcript) }
-
-  ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(
-      modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Text(strings.voiceInvoiceTitle, style = MaterialTheme.typography.titleLarge)
-      Text(
-        strings.speakInvoiceHint,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-
-      Button(
-        onClick = {
-          if (!hasMic) {
-            permLauncher.launch(Manifest.permission.RECORD_AUDIO)
-          } else if (recognizer != null) {
-            speechError = null
-            isListening = true
-            recognizer.setRecognitionListener(
-              object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { isListening = false }
-                override fun onError(error: Int) {
-                  isListening = false
-                  speechError = "Mic error ($error) — you can type/edit the phrase below"
-                }
-                override fun onResults(results: Bundle?) {
-                  isListening = false
-                  val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                  if (!text.isNullOrBlank()) transcript = text
-                }
-                override fun onPartialResults(partialResults: Bundle?) {
-                  val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                  if (!text.isNullOrBlank()) transcript = text
-                }
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-              }
-            )
-            val intent =
-              Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale("en", "IN"))
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-              }
-            recognizer.startListening(intent)
-          } else {
-            speechError = "Speech service unavailable on this device; type below instead."
-          }
-        },
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Icon(Icons.Filled.Mic, contentDescription = null)
-        Spacer(modifier = Modifier.padding(4.dp))
-        Text(if (isListening) "Listening..." else "Speak Invoice")
-      }
-
-      if (micDenied && !hasMic) {
-        PermissionDeniedRecoveryCard(
-          title = "Microphone Permission Needed",
-          rationale = "Allow Microphone access in App Settings for hands-free voice billing, or edit the transcript box below.",
-          onRetry = { permLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-          onOpenSettings = { openAppPermissionSettings(context) },
-        )
-      }
-
-      speechError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-
-      OutlinedTextField(
-        value = transcript,
-        onValueChange = { transcript = it },
-        label = { Text("Transcript (editable)") },
-        minLines = 2,
-        modifier = Modifier.fillMaxWidth(),
-      )
-
-      if (parsed.detectedLines.isNotEmpty() || parsed.detectedPartyName.isNotBlank()) {
-        Card(
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (parsed.detectedPartyName.isNotBlank()) {
-              Text("Party: ${parsed.detectedPartyName}", style = MaterialTheme.typography.titleSmall)
-            }
-            parsed.detectedLines.forEach { l ->
-              Text(
-                "• ${l.name} — ${GstCalculator.formatQty(l.qtyMilli)} @ ${GstCalculator.formatInr(l.ratePaise)}",
-                style = MaterialTheme.typography.bodySmall,
-              )
-            }
-          }
-        }
-      }
-
-      Button(
-        onClick = { onApplyDraft(parsed) },
-        enabled = parsed.detectedLines.isNotEmpty(),
-        modifier = Modifier.fillMaxWidth(),
-      ) { Text(strings.parseVoiceDraftLabel) }
       Spacer(modifier = Modifier.height(12.dp))
     }
   }

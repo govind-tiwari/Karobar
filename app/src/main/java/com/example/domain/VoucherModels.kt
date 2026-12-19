@@ -168,6 +168,15 @@ data class InvoiceExtendedConfig(
   val invoiceCopyLabel: String = "Original for Recipient",
   val posAutoPrint: Boolean = false,
   val useAppLanguageOnPdf: Boolean = false,
+  val customHeaderEnabled: Boolean = false,
+  val customHeaderText: String = "",
+  val customHeaderImagePath: String = "",
+  val customFooterEnabled: Boolean = false,
+  val customFooterText: String = "",
+  val signatureImagePathOverride: String = "",
+  val signatureRemoved: Boolean = false,
+  val themeIdOverride: String = "",
+  val themeColorHexOverride: String = "",
 )
 
 object BusinessConfigCodec {
@@ -231,6 +240,15 @@ object BusinessConfigCodec {
         invoiceCopyLabel = obj.optString("invoiceCopyLabel", "Original for Recipient").ifBlank { "Original for Recipient" },
         posAutoPrint = obj.optBoolean("posAutoPrint", false),
         useAppLanguageOnPdf = obj.optBoolean("useAppLanguageOnPdf", false),
+        customHeaderEnabled = obj.optBoolean("customHeaderEnabled", false),
+        customHeaderText = obj.optString("customHeaderText", ""),
+        customHeaderImagePath = obj.optString("customHeaderImagePath", ""),
+        customFooterEnabled = obj.optBoolean("customFooterEnabled", false),
+        customFooterText = obj.optString("customFooterText", ""),
+        signatureImagePathOverride = obj.optString("signatureImagePathOverride", ""),
+        signatureRemoved = obj.optBoolean("signatureRemoved", false),
+        themeIdOverride = obj.optString("themeIdOverride", ""),
+        themeColorHexOverride = obj.optString("themeColorHexOverride", ""),
       )
     }.getOrDefault(InvoiceExtendedConfig())
   }
@@ -241,6 +259,15 @@ object BusinessConfigCodec {
       put("invoiceCopyLabel", cfg.invoiceCopyLabel.trim().ifBlank { "Original for Recipient" })
       put("posAutoPrint", cfg.posAutoPrint)
       put("useAppLanguageOnPdf", cfg.useAppLanguageOnPdf)
+      if (cfg.customHeaderEnabled) put("customHeaderEnabled", true)
+      if (cfg.customHeaderText.isNotBlank()) put("customHeaderText", cfg.customHeaderText.trim().take(240))
+      if (cfg.customHeaderImagePath.isNotBlank()) put("customHeaderImagePath", cfg.customHeaderImagePath)
+      if (cfg.customFooterEnabled) put("customFooterEnabled", true)
+      if (cfg.customFooterText.isNotBlank()) put("customFooterText", cfg.customFooterText.trim().take(240))
+      if (cfg.signatureImagePathOverride.isNotBlank()) put("signatureImagePathOverride", cfg.signatureImagePathOverride)
+      if (cfg.signatureRemoved) put("signatureRemoved", true)
+      if (cfg.themeIdOverride.isNotBlank()) put("themeIdOverride", cfg.themeIdOverride)
+      if (cfg.themeColorHexOverride.isNotBlank()) put("themeColorHexOverride", cfg.themeColorHexOverride)
     }.toString()
 
   fun parseExtraCharges(json: String): List<NamedChargeItem> {

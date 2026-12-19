@@ -32,9 +32,11 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,13 +76,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
 import com.example.data.local.GodownEntity
+import com.example.data.local.InvoiceEntity
+import com.example.data.local.InvoiceLineEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemBatchEntity
 import com.example.data.local.ItemEntity
@@ -90,20 +96,25 @@ import com.example.data.local.PartyAddressEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyItemPriceEntity
 import com.example.domain.GstCalculator
+import com.example.domain.InvoiceExtendedConfig
 import com.example.domain.InvoiceLineInput
+import com.example.domain.InvoiceTheme
 import com.example.domain.PreSeededTaxRules
 import com.example.domain.SourceTaxRule
 import com.example.domain.SupplyType
 import com.example.domain.SupportedCurrencies
 import com.example.domain.VoucherType
 import com.example.ocr.ParsedBillDraft
+import com.example.pdf.InvoiceRenderOptions
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
+import com.example.ui.components.InvoiceBrandingCustomizationSection
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -311,9 +322,14 @@ fun CreateInvoiceScreen(
     customColumnsJson: String,
   ) -> Unit)? = null,
 ) {
+  val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
   val invExtConfig = remember(business.invoiceSettingsJson) {
     BusinessConfigCodec.parseInvoiceConfig(business.invoiceSettingsJson)
+  }
+  val editExtConfig = remember(editingInvoice?.invoice?.customColumnsJson) {
+    val raw = editingInvoice?.invoice?.customColumnsJson.orEmpty()
+    if (raw.isNotBlank()) BusinessConfigCodec.parseInvoiceConfig(raw) else null
   }
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var isPosMode by remember(initialPosMode) { mutableStateOf(initialPosMode) }
@@ -386,6 +402,43 @@ fun CreateInvoiceScreen(
   var showBarcodeScanner by remember { mutableStateOf(false) }
   var pendingScannedSerialItem by remember { mutableStateOf<Pair<ItemEntity, Long>?>(null) }
   var showDiscardConfirm by remember { mutableStateOf(false) }
+
+  // Optional per-invoice Header, Footer, Signature & Theme customization (Phase 3 & 5)
+  var customHeaderEnabled by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.customHeaderEnabled ?: invExtConfig.customHeaderEnabled)
+  }
+  var customHeaderText by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.customHeaderText ?: invExtConfig.customHeaderText)
+  }
+  var customHeaderImagePath by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.customHeaderImagePath ?: invExtConfig.customHeaderImagePath)
+  }
+  var customFooterEnabled by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.customFooterEnabled ?: invExtConfig.customFooterEnabled)
+  }
+  var customFooterText by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.customFooterText ?: invExtConfig.customFooterText)
+  }
+  var invSignaturePath by remember(editingInvoice?.invoice?.id, business.signaturePath, invExtConfig) {
+    val initial = when {
+      editExtConfig?.signatureRemoved == true -> ""
+      editExtConfig != null && editExtConfig.signatureImagePathOverride.isNotBlank() -> editExtConfig.signatureImagePathOverride
+      invExtConfig.signatureImagePathOverride.isNotBlank() -> invExtConfig.signatureImagePathOverride
+      else -> business.signaturePath
+    }
+    mutableStateOf(initial)
+  }
+  var invSignatureRemoved by remember(editingInvoice?.invoice?.id) {
+    mutableStateOf(editExtConfig?.signatureRemoved ?: false)
+  }
+  var invThemeId by remember(editingInvoice?.invoice?.id, business.selectedThemeId) {
+    mutableStateOf(editExtConfig?.themeIdOverride?.ifBlank { business.selectedThemeId } ?: business.selectedThemeId)
+  }
+  var invColorHex by remember(editingInvoice?.invoice?.id, business.themeColorHex) {
+    mutableStateOf(editExtConfig?.themeColorHexOverride?.ifBlank { business.themeColorHex } ?: business.themeColorHex)
+  }
+  var showThemePreviewSheet by remember { mutableStateOf(false) }
+  var showInvSignaturePad by remember { mutableStateOf(false) }
 
   // Pre-fill when editing an existing voucher (M-E04)
   LaunchedEffect(editingInvoice?.invoice?.id) {
@@ -633,9 +686,32 @@ fun CreateInvoiceScreen(
       else GstCalculator.foreignMinorToInrPaise(GstCalculator.parseRupeesToPaise(extraChargesRupees), fxMicros)
     val distKm = transportDistanceKmText.toIntOrNull() ?: 0
     val encodedExtraJson = BusinessConfigCodec.encodeExtraCharges(namedCharges)
+    val perInvoiceConfig = InvoiceExtendedConfig(
+      customColumnHeaders = invExtConfig.customColumnHeaders,
+      invoiceCopyLabel = invExtConfig.invoiceCopyLabel,
+      posAutoPrint = invExtConfig.posAutoPrint,
+      useAppLanguageOnPdf = invExtConfig.useAppLanguageOnPdf,
+      customHeaderEnabled = customHeaderEnabled,
+      customHeaderText = customHeaderText,
+      customHeaderImagePath = customHeaderImagePath,
+      customFooterEnabled = customFooterEnabled,
+      customFooterText = customFooterText,
+      signatureImagePathOverride = if (!invSignatureRemoved && invSignaturePath != business.signaturePath) invSignaturePath else "",
+      signatureRemoved = invSignatureRemoved,
+      themeIdOverride = if (invThemeId != business.selectedThemeId) invThemeId else "",
+      themeColorHexOverride = if (invColorHex != business.themeColorHex) invColorHex else "",
+    )
+    val hasPerInvOverrides =
+      invExtConfig.customColumnHeaders.isNotEmpty() ||
+        customHeaderEnabled ||
+        customFooterEnabled ||
+        invSignatureRemoved ||
+        perInvoiceConfig.signatureImagePathOverride.isNotBlank() ||
+        perInvoiceConfig.themeIdOverride.isNotBlank() ||
+        perInvoiceConfig.themeColorHexOverride.isNotBlank()
     val encodedColsJson =
-      if (invExtConfig.customColumnHeaders.isEmpty()) ""
-      else BusinessConfigCodec.encodeInvoiceConfig(invExtConfig)
+      if (!hasPerInvOverrides) ""
+      else BusinessConfigCodec.encodeInvoiceConfig(perInvoiceConfig)
 
     if (editingInvoice != null && onUpdateVoucherWithExtras != null) {
       onUpdateVoucherWithExtras(
@@ -1852,6 +1928,43 @@ fun CreateInvoiceScreen(
           }
         }
 
+        // Optional Invoice Header, Footer, Signature & Theme Preview (Phase 3 & 5)
+        InvoiceBrandingCustomizationSection(
+          headerEnabled = customHeaderEnabled,
+          onHeaderEnabledChange = { customHeaderEnabled = it },
+          headerText = customHeaderText,
+          onHeaderTextChange = { customHeaderText = it },
+          headerImagePath = customHeaderImagePath,
+          onHeaderImageChange = { customHeaderImagePath = it },
+          footerEnabled = customFooterEnabled,
+          onFooterEnabledChange = { customFooterEnabled = it },
+          footerText = customFooterText,
+          onFooterTextChange = { customFooterText = it },
+          signaturePath = invSignaturePath,
+          onSignaturePathChange = { path ->
+            invSignaturePath = path
+            invSignatureRemoved = path.isBlank()
+          },
+          onOpenSignaturePad = { showInvSignaturePad = true },
+          onShowMessage = onShowMessage,
+          collapsible = true,
+          initiallyExpanded = customHeaderEnabled || customFooterEnabled || invSignatureRemoved,
+        )
+
+        OutlinedButton(
+          onClick = { showThemePreviewSheet = true },
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth().testTag("create_invoice_theme_preview_btn"),
+        ) {
+          Icon(Icons.Filled.Palette, contentDescription = null)
+          Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+          Text(
+            "Preview & Theme (${InvoiceTheme.fromId(invThemeId).displayName})",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
         Spacer(modifier = Modifier.height(24.dp))
       }
     }
@@ -2190,6 +2303,98 @@ fun CreateInvoiceScreen(
       },
       dismissButton = {
         TextButton(onClick = { showAddChargeDialog = false }) { Text(strings.cancelLabel) }
+      },
+    )
+  }
+
+  if (showInvSignaturePad) {
+    val sigFile = remember(business.id) { File(context.filesDir, "branding/sig_inv_${System.currentTimeMillis() % 100000}.png") }
+    SignaturePadSheet(
+      outputFile = sigFile,
+      onDismiss = { showInvSignaturePad = false },
+      onSaved = { path ->
+        invSignaturePath = path
+        invSignatureRemoved = false
+        showInvSignaturePad = false
+      },
+    )
+  }
+
+  if (showThemePreviewSheet) {
+    val partyObj = selectedParty
+    val draftInvEntity = InvoiceEntity(
+      id = editingInvoice?.invoice?.id ?: "draft_preview",
+      userId = business.userId,
+      businessId = business.id,
+      partyId = partyObj?.id ?: "",
+      partyName = partyObj?.name ?: "Sample Customer",
+      partyGstin = partyObj?.gstin ?: "",
+      partyStateCode = partyObj?.stateCode ?: business.stateCode,
+      voucherType = voucherType.code,
+      invoiceNumber = editingInvoice?.invoice?.invoiceNumber ?: "${business.invoicePrefix}${business.nextInvoiceNumber}",
+      invoiceSeq = business.nextInvoiceNumber,
+      invoiceDateMs = invoiceDateMs,
+      dueDateMs = dueDateMs,
+      supplyType = calculation.supplyType.name,
+      gstInvoice = effectiveGstFlag,
+      subtotalPaise = calculation.subtotalPaise,
+      discountPaise = calculation.totalDiscountPaise,
+      additionalChargesPaise = calculation.additionalChargesPaise,
+      cgstPaise = calculation.cgstPaise,
+      sgstPaise = calculation.sgstPaise,
+      igstPaise = calculation.igstPaise,
+      cessPaise = calculation.cessPaise,
+      tdsPaise = calculation.tdsPaise,
+      tcsPaise = calculation.tcsPaise,
+      roundOffPaise = calculation.roundOffPaise,
+      grandTotalPaise = calculation.grandTotalPaise,
+      paidPaise = if (voucherType.partyBalanceSign == 0) 0L else GstCalculator.parseRupeesToPaise(paidRupees),
+      status = "UNPAID",
+      notes = notes,
+      extraChargesJson = BusinessConfigCodec.encodeExtraCharges(namedCharges),
+    )
+    val draftLines = calculation.lines.mapIndexed { idx, cl ->
+      InvoiceLineEntity(
+        id = "dl_$idx",
+        invoiceId = draftInvEntity.id,
+        itemId = cl.itemId,
+        name = cl.name,
+        hsnSac = cl.hsnSac,
+        unit = cl.unit,
+        qtyMilli = cl.qtyMilli,
+        ratePaise = cl.ratePaise,
+        discountPaise = cl.discountPaise,
+        taxRateBps = cl.taxRateBps,
+        taxablePaise = cl.taxablePaise,
+        cgstPaise = cl.cgstPaise,
+        sgstPaise = cl.sgstPaise,
+        igstPaise = cl.igstPaise,
+        cessPaise = cl.cessPaise,
+        totalPaise = cl.totalPaise,
+        freeQtyMilli = cl.freeQtyMilli,
+        batchNo = cl.batchNo,
+      )
+    }
+    InvoiceThemePickerSheet(
+      currentThemeId = invThemeId,
+      currentColorHex = invColorHex,
+      business = business,
+      invoiceWithLines = if (draftLines.isNotEmpty()) InvoiceWithLines(draftInvEntity, draftLines) else null,
+      party = partyObj,
+      renderOptions = InvoiceRenderOptions(
+        showSignature = !invSignatureRemoved,
+        headerEnabledOverride = customHeaderEnabled,
+        headerTextOverride = customHeaderText,
+        headerImagePathOverride = customHeaderImagePath,
+        footerEnabledOverride = customFooterEnabled,
+        footerTextOverride = customFooterText,
+        signaturePathOverride = invSignaturePath,
+      ),
+      onDismiss = { showThemePreviewSheet = false },
+      onSelect = { tid, colorHex ->
+        invThemeId = tid
+        invColorHex = colorHex
+        showThemePreviewSheet = false
       },
     )
   }

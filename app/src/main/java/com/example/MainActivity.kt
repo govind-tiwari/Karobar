@@ -127,9 +127,7 @@ import com.example.ui.screens.RecordPaymentBottomSheet
 import com.example.ui.screens.RecycleBinScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.SmartCalculatorScreen
 import com.example.ui.screens.ToolsHubScreen
-import com.example.ui.screens.VoiceInvoiceSheet
 import com.example.ui.theme.LekhaBillTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -150,7 +148,6 @@ const val ROUTE_REPORTS = "reports"
 const val ROUTE_CASH_BANK = "cash_bank"
 const val ROUTE_EXPENSES = "expenses"
 const val ROUTE_GODOWNS = "godowns"
-const val ROUTE_CALCULATOR = "calculator"
 const val ROUTE_RECYCLE_BIN = "recycle_bin"
 const val ROUTE_RECURRING = "recurring"
 const val ROUTE_BUSINESS_CARD = "business_card"
@@ -364,7 +361,6 @@ private fun LekhaAuthenticatedShell(
   val isJoinedStaffDevice by viewModel.isJoinedStaffDevice.collectAsStateWithLifecycle()
   val thermalWidthMm by prefs.thermalWidthMm.collectAsStateWithLifecycle(initialValue = 80)
   val printerMac by prefs.printerMac.collectAsStateWithLifecycle(initialValue = "")
-  val calcSoundEnabled by prefs.calcSoundEnabled.collectAsStateWithLifecycle(initialValue = true)
   val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
   val syncState by viewModel.syncState.collectAsStateWithLifecycle()
   val lastSyncMs by viewModel.lastSyncMs.collectAsStateWithLifecycle()
@@ -388,46 +384,40 @@ private fun LekhaAuthenticatedShell(
 
   val activeBiz = activeBusiness
   if (activeBiz == null) {
-    Scaffold(
+    var pendingTemplates by remember { mutableStateOf<List<com.example.domain.StarterProductTemplate>>(emptyList()) }
+    BusinessSetupScreen(
+      existingBusiness = null,
+      canNavigateBack = false,
+      onNavigateBack = {},
+      strings = strings,
       snackbarHost = { SnackbarHost(snackbarHostState) },
-      contentWindowInsets = WindowInsets.safeDrawing,
-    ) { innerPadding ->
-      var pendingTemplates by remember { mutableStateOf<List<com.example.domain.StarterProductTemplate>>(emptyList()) }
-      Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-        BusinessSetupScreen(
-          existingBusiness = null,
-          canNavigateBack = false,
-          onNavigateBack = {},
-          strings = strings,
-          onLookupGstin = { gstin, cb -> viewModel.lookupGstin(gstin, cb) },
-          onImportStarterCatalog = { templates -> pendingTemplates = templates },
-          onSaveFullSetup = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy, bizType, logoPath, sigPath ->
-            viewModel.saveBusiness(
-              existingId = null,
-              legalName = legalName,
-              tradeName = tradeName,
-              phone = phone,
-              email = email,
-              gstin = gstin,
-              gstRegistered = gstReg,
-              stateCode = stateCode,
-              address = address,
-              invoicePrefix = prefix,
-              nextInvoiceNumber = nextNum,
-              upiId = upi,
-              terms = terms,
-              referredByCode = refBy,
-              initialStarterTemplates = pendingTemplates,
-              businessType = bizType,
-              logoPath = logoPath,
-              signaturePath = sigPath,
-            )
-            pendingTemplates = emptyList()
-          },
-          onJoinByCode = { code, onDone -> viewModel.joinBusinessWithCode(code, onDone) },
+      onLookupGstin = { gstin, cb -> viewModel.lookupGstin(gstin, cb) },
+      onImportStarterCatalog = { templates -> pendingTemplates = templates },
+      onSaveFullSetup = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy, bizType, logoPath, sigPath ->
+        viewModel.saveBusiness(
+          existingId = null,
+          legalName = legalName,
+          tradeName = tradeName,
+          phone = phone,
+          email = email,
+          gstin = gstin,
+          gstRegistered = gstReg,
+          stateCode = stateCode,
+          address = address,
+          invoicePrefix = prefix,
+          nextInvoiceNumber = nextNum,
+          upiId = upi,
+          terms = terms,
+          referredByCode = refBy,
+          initialStarterTemplates = pendingTemplates,
+          businessType = bizType,
+          logoPath = logoPath,
+          signaturePath = sigPath,
         )
-      }
-    }
+        pendingTemplates = emptyList()
+      },
+      onJoinByCode = { code, onDone -> viewModel.joinBusinessWithCode(code, onDone) },
+    )
     return
   }
 
@@ -544,7 +534,6 @@ private fun LekhaAuthenticatedShell(
   var editingBusinessId by remember { mutableStateOf<String?>(null) }
   var quickPaymentParty by remember { mutableStateOf<PartyEntity?>(null) }
   var showQuickPaymentPartyPicker by remember { mutableStateOf(false) }
-  var showVoiceSheet by remember { mutableStateOf(false) }
   var showOcrSheet by remember { mutableStateOf(false) }
   var pendingOcrImageUri by remember { mutableStateOf<Uri?>(null) }
   var pendingBillDraft by remember { mutableStateOf<ParsedBillDraft?>(null) }
@@ -645,7 +634,14 @@ private fun LekhaAuthenticatedShell(
                       contentDescription = tab.label,
                     )
                   },
-                  label = { Text(tab.label) },
+                  label = {
+                    Text(
+                      tab.label,
+                      maxLines = 1,
+                      softWrap = false,
+                      overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                  },
                   colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.primary,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -706,7 +702,6 @@ private fun LekhaAuthenticatedShell(
               onOpenCashBank = { navController.navigate(ROUTE_CASH_BANK) },
               onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) },
               onOpenReports = { navController.navigate(ROUTE_REPORTS) },
-              onOpenVoiceBill = { showVoiceSheet = true },
               onOpenOcrScan = { pendingOcrImageUri = null; showOcrSheet = true },
               onOpenPosCounter = { navController.navigate("$ROUTE_CREATE_INVOICE?pos=true") },
               onOpenRecurring = { navController.navigate(ROUTE_RECURRING) },
@@ -1363,9 +1358,7 @@ private fun LekhaAuthenticatedShell(
               onOpenCashBank = { navController.navigate(ROUTE_CASH_BANK) },
               onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) },
               onOpenGodowns = { navController.navigate(ROUTE_GODOWNS) },
-              onOpenCalculator = { navController.navigate(ROUTE_CALCULATOR) },
               onOpenRecycleBin = { navController.navigate(ROUTE_RECYCLE_BIN) },
-              onOpenVoiceBill = { showVoiceSheet = true },
               onOpenOcrScan = { pendingOcrImageUri = null; showOcrSheet = true },
               onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
               contentPadding = innerPadding,
@@ -1644,6 +1637,10 @@ private fun LekhaAuthenticatedShell(
               onSaveSettingsWithConfig = { prefix, terms, hsn, bank, sig, freeQty, themeId, colorHex, extJson ->
                 viewModel.updateInvoiceSettings(prefix, terms, hsn, bank, sig, freeQty, themeId, colorHex, extJson)
               },
+              onSaveSignaturePath = { path ->
+                viewModel.updateBusinessBranding(signaturePath = path)
+              },
+              onShowMessage = { msg -> viewModel.postMessage(msg) },
             )
           }
 
@@ -1773,15 +1770,6 @@ private fun LekhaAuthenticatedShell(
             )
           }
 
-          composable(ROUTE_CALCULATOR) {
-            SmartCalculatorScreen(
-              onBack = { navController.popBackStack() },
-              soundEnabled = calcSoundEnabled,
-              strings = strings,
-              onToggleSound = { en -> scope.launch { prefs.setCalcSoundEnabled(en) } },
-            )
-          }
-
           composable(ROUTE_RECYCLE_BIN) {
             RecycleBinScreen(
               deletedInvoices = deletedInvoices,
@@ -1839,8 +1827,6 @@ private fun LekhaAuthenticatedShell(
               onSetThermalWidth = { mm -> scope.launch { prefs.setThermalWidthMm(mm) } },
               printerMac = printerMac,
               onSetPrinterMac = { mac -> scope.launch { prefs.setPrinterMac(mac) } },
-              calcSoundEnabled = calcSoundEnabled,
-              onSetCalcSound = { en -> scope.launch { prefs.setCalcSoundEnabled(en) } },
               strings = strings,
               pinLockEnabled = appPinLockEnabled,
               hasPinConfigured = activeBiz.pinHash.isNotBlank(),
@@ -1986,18 +1972,6 @@ private fun LekhaAuthenticatedShell(
       onApplyDraft = { draft ->
         showOcrSheet = false
         pendingOcrImageUri = null
-        pendingBillDraft = draft
-        navController.navigate(ROUTE_CREATE_INVOICE)
-      },
-      strings = strings,
-    )
-  }
-
-  if (showVoiceSheet) {
-    VoiceInvoiceSheet(
-      onDismiss = { showVoiceSheet = false },
-      onApplyDraft = { draft ->
-        showVoiceSheet = false
         pendingBillDraft = draft
         navController.navigate(ROUTE_CREATE_INVOICE)
       },

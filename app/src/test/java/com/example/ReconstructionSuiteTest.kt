@@ -219,19 +219,6 @@ class ReconstructionSuiteTest {
     assertEquals(1, ocrDraft.detectedLines.size)
     assertEquals(4000L, ocrDraft.detectedLines.first().qtyMilli)
     assertEquals(25_000L, ocrDraft.detectedLines.first().ratePaise)
-
-    val voiceDraft =
-      OnDeviceOcrAndVoiceParser.parseVoiceTranscript(
-        "5 kg sugar at 45 rupees and 2 box oil at 150 for Ramesh Traders"
-      )
-    assertEquals("Ramesh Traders", voiceDraft.detectedPartyName)
-    assertEquals(2, voiceDraft.detectedLines.size)
-    assertEquals("Sugar", voiceDraft.detectedLines[0].name)
-    assertEquals(5000L, voiceDraft.detectedLines[0].qtyMilli)
-    assertEquals(4_500L, voiceDraft.detectedLines[0].ratePaise)
-    assertEquals("Oil", voiceDraft.detectedLines[1].name)
-    assertEquals(2000L, voiceDraft.detectedLines[1].qtyMilli)
-    assertEquals(15_000L, voiceDraft.detectedLines[1].ratePaise)
   }
 
   @Test
@@ -591,10 +578,8 @@ class ReconstructionSuiteTest {
     val prefs = UserPreferences(context)
     prefs.setThermalWidthMm(58)
     prefs.setPrinterMac("AA:BB:CC:DD:EE:FF")
-    prefs.setCalcSoundEnabled(false)
     assertEquals(58, prefs.thermalWidthMm.first())
     assertEquals("AA:BB:CC:DD:EE:FF", prefs.printerMac.first())
-    assertEquals(false, prefs.calcSoundEnabled.first())
 
     listOf("en", "hi", "gu", "hig").forEach { lang ->
       val s = AppLocalization.forLang(lang)

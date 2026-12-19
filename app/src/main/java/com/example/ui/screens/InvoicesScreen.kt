@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.ExpenseEntity
@@ -169,10 +170,16 @@ fun InvoicesScreen(
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(strings.billsTitle, style = MaterialTheme.typography.headlineSmall)
+          Text(
+            strings.billsTitle,
+            style = MaterialTheme.typography.headlineSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onMergeChallans != null && openChallans.size >= 2) {
               OutlinedButton(
@@ -309,17 +316,19 @@ fun InvoicesScreen(
                   border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                   modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { clickAction() },
                 ) {
-                  Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                  Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                      Text("${VoucherType.fromCode(inv.voucherType).shortLabel} • ${inv.partyName}", style = MaterialTheme.typography.titleSmall)
+                      Text("${VoucherType.fromCode(inv.voucherType).shortLabel} • ${inv.partyName}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                       Text(
                         "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))}${if (inv.createdByStaffName.isNotBlank()) " • by ${inv.createdByStaffName}" else ""}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                       )
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                      Text(GstCalculator.formatInr(inv.grandTotalPaise), style = TabularMoneyMedium)
+                      Text(GstCalculator.formatInr(inv.grandTotalPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false)
                       InvoiceStatusPill(inv.status)
                     }
                   }
@@ -335,22 +344,28 @@ fun InvoicesScreen(
                   border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                   modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { clickAction() }.testTag("unified_pay_${p.id}"),
                 ) {
-                  Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                  Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                       Text(
                         "${if (p.direction == "IN") "Payment In" else "Payment Out"} • ${p.partyName}",
                         style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                       )
                       Text(
                         "${p.referenceNo.ifBlank { p.paymentMode }} • ${dateFmt.format(Date(p.paymentDateMs))}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                       )
                     }
                     Text(
                       (if (p.direction == "IN") "+ " else "- ") + GstCalculator.formatInr(p.amountPaise),
                       style = TabularMoneyMedium,
                       color = if (p.direction == "IN") ledgerColors.collect else ledgerColors.pay,
+                      maxLines = 1,
+                      softWrap = false,
                     )
                   }
                 }
@@ -418,12 +433,18 @@ fun InvoicesScreen(
         ) {
           Row(
             modifier = Modifier.padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(inv.partyName, style = MaterialTheme.typography.titleMedium)
+                Text(
+                  inv.partyName,
+                  style = MaterialTheme.typography.titleMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
                 if (inv.voucherType != VoucherType.SALES_INVOICE.code) {
                   Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -475,6 +496,8 @@ fun InvoicesScreen(
               Text(
                 GstCalculator.formatInr(inv.grandTotalPaise),
                 style = TabularMoneyMedium,
+                maxLines = 1,
+                softWrap = false,
               )
               Spacer(modifier = Modifier.height(4.dp))
               InvoiceStatusPill(inv.status)

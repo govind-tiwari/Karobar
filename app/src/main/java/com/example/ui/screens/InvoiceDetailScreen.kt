@@ -79,7 +79,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
@@ -98,11 +100,13 @@ import com.example.pdf.InvoiceRenderOptions
 import com.example.pdf.QrAndBarcodeHelper
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
+import com.example.ui.components.InvoicePdfViewerDialog
 import com.example.ui.components.InvoiceStatusPill
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -166,12 +170,18 @@ fun InvoiceDetailScreen(
   var showDeleteDialog by remember { mutableStateOf(false) }
   var showPaymentSheet by remember { mutableStateOf(false) }
   var showThemePicker by remember { mutableStateOf(false) }
+  val resolvedCustom = remember(business, inv, invoiceRenderOptions) {
+    InvoicePdfGenerator.resolveCustomization(business, inv, invoiceRenderOptions)
+  }
   var showShareConfigSheet by remember { mutableStateOf(false) }
   var renderOptHsn by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.showHsn) }
   var renderOptBank by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.showBank) }
-  var renderOptSign by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.showSignature) }
+  var renderOptSign by remember(resolvedCustom) { mutableStateOf(resolvedCustom.showSignature) }
   var renderOptFreeQty by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.showFreeQty) }
   var renderOptBal by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.includeBalanceDue) }
+  var renderOptHeader by remember(resolvedCustom) { mutableStateOf(resolvedCustom.headerEnabled) }
+  var renderOptFooter by remember(resolvedCustom) { mutableStateOf(resolvedCustom.footerEnabled) }
+  var viewingPdfState by remember { mutableStateOf<Triple<File?, BusinessEntity, InvoiceRenderOptions>?>(null) }
   var showThermalDialog by remember { mutableStateOf(false) }
   var deletingLinkedPayment by remember { mutableStateOf<PaymentEntity?>(null) }
   var editingLinkedPayment by remember { mutableStateOf<PaymentEntity?>(null) }
@@ -269,17 +279,19 @@ fun InvoiceDetailScreen(
           ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Column {
-                Text(inv.partyName, style = MaterialTheme.typography.titleLarge)
+              Column(modifier = Modifier.weight(1f)) {
+                Text(inv.partyName, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                   "${voucherType.shortLabel} • ${dateFmt.format(Date(inv.invoiceDateMs))} • ${
                     if (inv.supplyType == SupplyType.INTRA_STATE.name) "Intra-State" else "Inter-State"
                   }",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
               InvoiceStatusPill(inv.status)
@@ -369,7 +381,30 @@ fun InvoiceDetailScreen(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+              OutlinedButton(
+                onClick = {
+                  val file = runCatching {
+                    InvoicePdfGenerator.generatePdfFile(
+                      context = context,
+                      business = business,
+                      party = party,
+                      invoiceWithLines = invoiceWithLines,
+                      theme = InvoiceTheme.fromId(resolvedCustom.themeId),
+                      thermalWidthMm = printerPaperWidthMm,
+                      options = invoiceRenderOptions,
+                    )
+                  }.getOrNull()
+                  viewingPdfState = Triple(file, business, invoiceRenderOptions)
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("view_invoice_pdf_btn"),
+              ) {
+                Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("View", maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+
               Button(
                 onClick = {
                   val res =
@@ -386,11 +421,11 @@ fun InvoiceDetailScreen(
                   }
                 },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f).testTag("share_invoice_pdf_btn"),
+                modifier = Modifier.weight(1.1f).testTag("share_invoice_pdf_btn"),
               ) {
-                Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
-                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                Text("Share PDF")
+                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("Share PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
 
               if (balanceDue > 0L && inv.status != "CANCELLED" && party != null) {
@@ -399,9 +434,9 @@ fun InvoiceDetailScreen(
                   shape = RoundedCornerShape(12.dp),
                   modifier = Modifier.weight(1f).testTag("record_invoice_payment_btn"),
                 ) {
-                  Icon(Icons.Filled.Payments, contentDescription = null)
-                  Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                  Text("Receive")
+                  Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                  Text("Receive", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
               }
             }
@@ -410,20 +445,22 @@ fun InvoiceDetailScreen(
               OutlinedButton(
                 onClick = { showThemePicker = true },
                 shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f),
               ) {
                 Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Theme PDF")
+                Text("Theme PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
               OutlinedButton(
                 onClick = { showShareConfigSheet = true },
                 shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f).testTag("invoice_share_config_btn"),
               ) {
                 Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Share Options")
+                Text("Share Options", maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -440,11 +477,12 @@ fun InvoiceDetailScreen(
                   }
                 },
                 shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f),
               ) {
                 Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Thermal")
+                Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+                Text("Thermal", maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
               OutlinedButton(
                 onClick = {
@@ -458,11 +496,12 @@ fun InvoiceDetailScreen(
                   ).onFailure { onShowMessage("E-Way JSON error: ${it.message}") }
                 },
                 shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f).testTag("export_eway_json_btn"),
               ) {
                 Icon(Icons.Filled.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("E-Way")
+                Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+                Text("E-Way", maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
               OutlinedButton(
                 onClick = {
@@ -858,42 +897,77 @@ fun InvoiceDetailScreen(
           Triple("Show Authorised Signature", renderOptSign) { v: Boolean -> renderOptSign = v },
           Triple("Show Free Qty Column", renderOptFreeQty) { v: Boolean -> renderOptFreeQty = v },
           Triple("Include Party Balance Due", renderOptBal) { v: Boolean -> renderOptBal = v },
+          Triple("Include Custom Header", renderOptHeader) { v: Boolean -> renderOptHeader = v },
+          Triple("Include Custom Footer", renderOptFooter) { v: Boolean -> renderOptFooter = v },
         ).forEach { (label, checked, onChange) ->
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             Switch(checked = checked, onCheckedChange = onChange)
           }
         }
-        Button(
-          onClick = {
-            showShareConfigSheet = false
-            val opts =
-              InvoiceRenderOptions(
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          OutlinedButton(
+            onClick = {
+              showShareConfigSheet = false
+              val opts = invoiceRenderOptions.copy(
                 showHsn = renderOptHsn,
                 showBank = renderOptBank,
                 showSignature = renderOptSign,
                 showFreeQty = renderOptFreeQty,
                 includeBalanceDue = renderOptBal,
+                headerEnabledOverride = renderOptHeader,
+                footerEnabledOverride = renderOptFooter,
               )
-            val res =
-              InvoicePdfGenerator.generateAndShareInvoice(
-                context = context,
-                business = business,
-                party = party,
-                invoiceWithLines = invoiceWithLines,
-                thermalWidthMm = printerPaperWidthMm,
-                options = opts,
+              val file = runCatching {
+                InvoicePdfGenerator.generatePdfFile(
+                  context = context,
+                  business = business,
+                  party = party,
+                  invoiceWithLines = invoiceWithLines,
+                  theme = InvoiceTheme.fromId(resolvedCustom.themeId),
+                  thermalWidthMm = printerPaperWidthMm,
+                  options = opts,
+                )
+              }.getOrNull()
+              viewingPdfState = Triple(file, business, opts)
+            },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f).testTag("view_custom_pdf_btn"),
+          ) {
+            Text("View Preview", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          Button(
+            onClick = {
+              showShareConfigSheet = false
+              val opts = invoiceRenderOptions.copy(
+                showHsn = renderOptHsn,
+                showBank = renderOptBank,
+                showSignature = renderOptSign,
+                showFreeQty = renderOptFreeQty,
+                includeBalanceDue = renderOptBal,
+                headerEnabledOverride = renderOptHeader,
+                footerEnabledOverride = renderOptFooter,
               )
-            if (res.isFailure) onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
-          },
-          modifier = Modifier.fillMaxWidth().testTag("share_custom_pdf_btn"),
-          shape = RoundedCornerShape(12.dp),
-        ) {
-          Text("Share Custom PDF")
+              val res =
+                InvoicePdfGenerator.generateAndShareInvoice(
+                  context = context,
+                  business = business,
+                  party = party,
+                  invoiceWithLines = invoiceWithLines,
+                  thermalWidthMm = printerPaperWidthMm,
+                  options = opts,
+                )
+              if (res.isFailure) onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
+            },
+            modifier = Modifier.weight(1f).testTag("share_custom_pdf_btn"),
+            shape = RoundedCornerShape(12.dp),
+          ) {
+            Text("Share Custom PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
         }
         Spacer(modifier = Modifier.height(12.dp))
       }
@@ -902,23 +976,43 @@ fun InvoiceDetailScreen(
 
   if (showThemePicker) {
     InvoiceThemePickerSheet(
-      currentThemeId = business.selectedThemeId,
-      currentColorHex = business.themeColorHex,
+      currentThemeId = resolvedCustom.themeId,
+      currentColorHex = resolvedCustom.themeColorHex,
+      business = business,
+      invoiceWithLines = invoiceWithLines,
+      party = party,
+      renderOptions = invoiceRenderOptions,
+      thermalWidthMm = printerPaperWidthMm,
       onDismiss = { showThemePicker = false },
-      onSelect = { tid, _ ->
+      onSelect = { tid, colorHex ->
         showThemePicker = false
-        val res =
-          InvoicePdfGenerator.generateAndShareInvoice(
+        val themedBiz = business.copy(selectedThemeId = tid, themeColorHex = colorHex)
+        val file = runCatching {
+          InvoicePdfGenerator.generatePdfFile(
             context = context,
-            business = business,
+            business = themedBiz,
             party = party,
             invoiceWithLines = invoiceWithLines,
-            themeOverride = InvoiceTheme.fromId(tid),
+            theme = InvoiceTheme.fromId(tid),
             thermalWidthMm = printerPaperWidthMm,
             options = invoiceRenderOptions,
           )
-        if (res.isFailure) onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
+        }.getOrNull()
+        viewingPdfState = Triple(file, themedBiz, invoiceRenderOptions)
       },
+    )
+  }
+
+  viewingPdfState?.let { (pdfFile, viewBiz, viewOpts) ->
+    InvoicePdfViewerDialog(
+      pdfFile = pdfFile,
+      business = viewBiz,
+      party = party,
+      invoiceWithLines = invoiceWithLines,
+      options = viewOpts,
+      thermalWidthMm = printerPaperWidthMm,
+      onDismiss = { viewingPdfState = null },
+      onShowMessage = onShowMessage,
     )
   }
 

@@ -263,65 +263,59 @@ fun StaffAttendanceScreen(
                 val totalPayable = payrollRows.sumOf { it.netBalanceDuePaise.coerceAtLeast(0L) }
                 FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
                   Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Column {
-                        Text("Total Net Payable ($monthKey)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(GstCalculator.formatInr(totalPayable), style = TabularMoneyLarge, color = MaterialTheme.colorScheme.primary)
-                      }
-                      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column {
+                      Text("Total Net Payable ($monthKey)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                      Text(GstCalculator.formatInr(totalPayable), style = TabularMoneyLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      OutlinedButton(
+                        enabled = payrollRows.isNotEmpty(),
+                        onClick = {
+                          val csv = buildString {
+                            appendLine("Staff,Role,PresentDays,PaidLeaveDays,AbsentDays,EarnedINR,OvertimeINR,AdvDedINR,PaidINR,NetDueINR")
+                            payrollRows.forEach { p ->
+                              appendLine(
+                                "\"${p.staffName.replace("\"", "\"\"")}\",${p.role},${p.effectivePresentDays},${p.paidLeaveDays},${p.absentDays}," +
+                                  "${GstCalculator.paiseToPlainRupees(p.baseEarnedPaise)},${GstCalculator.paiseToPlainRupees(p.overtimePaise)}," +
+                                  "${GstCalculator.paiseToPlainRupees(p.advancesAndDeductionsPaise)},${GstCalculator.paiseToPlainRupees(p.salaryPaidPaise)}," +
+                                  GstCalculator.paiseToPlainRupees(p.netBalanceDuePaise)
+                              )
+                            }
+                          }
+                          InvoicePdfGenerator.shareExportFile(
+                            context = context,
+                            fileName = "staff_attendance_payroll_$monthKey.csv",
+                            mimeType = "text/csv",
+                            content = csv,
+                            chooserTitle = "${strings.staffAttendanceTitle} CSV",
+                          ).onFailure { onShowMessage("CSV export failed: ${it.message}") }
+                        },
+                        modifier = Modifier.weight(1f).testTag("attendance_export_csv_btn"),
+                      ) { Text(strings.exportCsvLabel, maxLines = 1) }
+                      if (business != null) {
                         OutlinedButton(
                           enabled = payrollRows.isNotEmpty(),
                           onClick = {
-                            val csv = buildString {
-                              appendLine("Staff,Role,PresentDays,PaidLeaveDays,AbsentDays,EarnedINR,OvertimeINR,AdvDedINR,PaidINR,NetDueINR")
-                              payrollRows.forEach { p ->
-                                appendLine(
-                                  "\"${p.staffName.replace("\"", "\"\"")}\",${p.role},${p.effectivePresentDays},${p.paidLeaveDays},${p.absentDays}," +
-                                    "${GstCalculator.paiseToPlainRupees(p.baseEarnedPaise)},${GstCalculator.paiseToPlainRupees(p.overtimePaise)}," +
-                                    "${GstCalculator.paiseToPlainRupees(p.advancesAndDeductionsPaise)},${GstCalculator.paiseToPlainRupees(p.salaryPaidPaise)}," +
-                                    GstCalculator.paiseToPlainRupees(p.netBalanceDuePaise)
-                                )
-                              }
+                            val rows = payrollRows.map { p ->
+                              listOf(
+                                p.staffName.take(18),
+                                "P:${p.effectivePresentDays} PL:${p.paidLeaveDays} A:${p.absentDays}",
+                                GstCalculator.formatInr(p.baseEarnedPaise + p.overtimePaise + p.bonusPaise),
+                                GstCalculator.formatInr(p.salaryPaidPaise),
+                                GstCalculator.formatInr(p.netBalanceDuePaise),
+                              )
                             }
-                            InvoicePdfGenerator.shareExportFile(
+                            InvoicePdfGenerator.generateAndShareTabularReportPdf(
                               context = context,
-                              fileName = "staff_attendance_payroll_$monthKey.csv",
-                              mimeType = "text/csv",
-                              content = csv,
-                              chooserTitle = "${strings.staffAttendanceTitle} CSV",
-                            ).onFailure { onShowMessage("CSV export failed: ${it.message}") }
+                              fileName = "staff_attendance_summary_$monthKey.pdf",
+                              title = "${strings.staffAttendanceTitle} • $monthKey",
+                              subtitle = "${business.legalName} | ${payrollRows.size} staff | Total Net Due: ${GstCalculator.formatInr(totalPayable)}",
+                              headers = listOf("Staff", "Days", "Gross", "Paid", "Net Due"),
+                              rows = rows,
+                            ).onFailure { onShowMessage("PDF export failed: ${it.message}") }
                           },
-                          modifier = Modifier.testTag("attendance_export_csv_btn"),
-                        ) { Text(strings.exportCsvLabel) }
-                        if (business != null) {
-                          OutlinedButton(
-                            enabled = payrollRows.isNotEmpty(),
-                            onClick = {
-                              val rows = payrollRows.map { p ->
-                                listOf(
-                                  p.staffName.take(18),
-                                  "P:${p.effectivePresentDays} PL:${p.paidLeaveDays} A:${p.absentDays}",
-                                  GstCalculator.formatInr(p.baseEarnedPaise + p.overtimePaise + p.bonusPaise),
-                                  GstCalculator.formatInr(p.salaryPaidPaise),
-                                  GstCalculator.formatInr(p.netBalanceDuePaise),
-                                )
-                              }
-                              InvoicePdfGenerator.generateAndShareTabularReportPdf(
-                                context = context,
-                                fileName = "staff_attendance_summary_$monthKey.pdf",
-                                title = "${strings.staffAttendanceTitle} • $monthKey",
-                                subtitle = "${business.legalName} | ${payrollRows.size} staff | Total Net Due: ${GstCalculator.formatInr(totalPayable)}",
-                                headers = listOf("Staff", "Days", "Gross", "Paid", "Net Due"),
-                                rows = rows,
-                              ).onFailure { onShowMessage("PDF export failed: ${it.message}") }
-                            },
-                            modifier = Modifier.testTag("attendance_export_pdf_btn"),
-                          ) { Text(strings.exportPdfLabel) }
-                        }
+                          modifier = Modifier.weight(1f).testTag("attendance_export_pdf_btn"),
+                        ) { Text(strings.exportPdfLabel, maxLines = 1) }
                       }
                     }
                   }

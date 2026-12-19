@@ -58,6 +58,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -335,7 +336,7 @@ fun PartiesScreen(
           Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -350,7 +351,13 @@ fun PartiesScreen(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(party.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                      party.name,
+                      style = MaterialTheme.typography.titleMedium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f, fill = false),
+                    )
                     StatusPill(
                       text = party.partyType,
                       containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -367,6 +374,8 @@ fun PartiesScreen(
                     text = sub,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
               }
@@ -382,6 +391,8 @@ fun PartiesScreen(
                   text = GstCalculator.formatInr(kotlin.math.abs(p.balancePaise)),
                   style = TabularMoneyMedium,
                   color = balanceColor,
+                  maxLines = 1,
+                  softWrap = false,
                 )
                 Text(
                   text =
@@ -392,6 +403,8 @@ fun PartiesScreen(
                     },
                   style = MaterialTheme.typography.labelSmall,
                   color = balanceColor,
+                  maxLines = 1,
+                  softWrap = false,
                 )
               }
             }

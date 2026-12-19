@@ -20,7 +20,6 @@ class UserPreferences(context: Context) {
   private val themeModeKey = stringPreferencesKey("theme_mode")
   private val appLanguageKey = stringPreferencesKey("app_language")
   private val biometricLockKey = booleanPreferencesKey("biometric_lock")
-  private val calcSoundKey = booleanPreferencesKey("calc_sound")
   private val cachedFxRatesKey = stringPreferencesKey("cached_fx_rates_json")
   private val printerMacKey = stringPreferencesKey("printer_mac")
   private val thermalWidthKey = intPreferencesKey("thermal_width_mm")
@@ -58,13 +57,6 @@ class UserPreferences(context: Context) {
 
   suspend fun setBiometricLockEnabled(enabled: Boolean) {
     appContext.dataStore.edit { prefs -> prefs[biometricLockKey] = enabled }
-  }
-
-  val calcSoundEnabled: Flow<Boolean> =
-    appContext.dataStore.data.map { prefs -> prefs[calcSoundKey] ?: true }
-
-  suspend fun setCalcSoundEnabled(enabled: Boolean) {
-    appContext.dataStore.edit { prefs -> prefs[calcSoundKey] = enabled }
   }
 
   val cachedFxRatesJson: Flow<String> =

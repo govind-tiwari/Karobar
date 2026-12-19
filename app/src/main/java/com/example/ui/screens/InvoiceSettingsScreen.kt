@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,11 +68,15 @@ import com.example.domain.BusinessConfigCodec
 import com.example.domain.InvoiceExtendedConfig
 import com.example.domain.InvoiceTheme
 import com.example.domain.VoucherType
+import com.example.pdf.InvoiceRenderOptions
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.components.ActionTileRow
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSectionCard
+import com.example.ui.components.InvoiceBrandingCustomizationSection
+import com.example.ui.components.InvoiceThemeLivePreviewCard
+import java.io.File
 
 /**
  * Dedicated Invoice Settings screen mirroring myBillBook's `VoucherThemeSettingsFragment`:
@@ -111,7 +116,10 @@ fun InvoiceSettingsScreen(
     themeColorHex: String,
     invoiceSettingsJson: String,
   ) -> Unit)? = null,
+  onSaveSignaturePath: ((String) -> Unit)? = null,
+  onShowMessage: (String) -> Unit = {},
 ) {
+  val context = LocalContext.current
   val initialExt = remember(business?.invoiceSettingsJson) {
     BusinessConfigCodec.parseInvoiceConfig(business?.invoiceSettingsJson.orEmpty())
   }
@@ -129,11 +137,41 @@ fun InvoiceSettingsScreen(
   var copyLabel by remember(initialExt) { mutableStateOf(initialExt.invoiceCopyLabel) }
   var posAutoPrint by remember(initialExt) { mutableStateOf(initialExt.posAutoPrint) }
   var useAppLanguageOnPdf by remember(initialExt) { mutableStateOf(initialExt.useAppLanguageOnPdf) }
+  var headerEnabled by remember(initialExt) { mutableStateOf(initialExt.customHeaderEnabled) }
+  var headerText by remember(initialExt) { mutableStateOf(initialExt.customHeaderText) }
+  var headerImagePath by remember(initialExt) { mutableStateOf(initialExt.customHeaderImagePath) }
+  var footerEnabled by remember(initialExt) { mutableStateOf(initialExt.customFooterEnabled) }
+  var footerText by remember(initialExt) { mutableStateOf(initialExt.customFooterText) }
+  var sigPath by remember(business?.signaturePath) { mutableStateOf(business?.signaturePath.orEmpty()) }
+  var showSignaturePad by remember { mutableStateOf(false) }
   var editingVoucherSeq by remember { mutableStateOf<VoucherType?>(null) }
 
   val paletteSwatches = listOf("#4C3CCE", "#DB631A", "#0B6A9F", "#407400", "#840BB2", "#C11111", "#111827")
-  val previewAccent = remember(selectedColorHex) {
-    runCatching { Color(android.graphics.Color.parseColor(selectedColorHex)) }.getOrElse { Color(0xFF4C3CCE) }
+  val previewExtConfig = remember(
+    col1, col2, col3, copyLabel, posAutoPrint, useAppLanguageOnPdf,
+    headerEnabled, headerText, headerImagePath, footerEnabled, footerText,
+  ) {
+    InvoiceExtendedConfig(
+      customColumnHeaders = listOf(col1, col2, col3).map { it.trim() }.filter { it.isNotEmpty() },
+      invoiceCopyLabel = copyLabel,
+      posAutoPrint = posAutoPrint,
+      useAppLanguageOnPdf = useAppLanguageOnPdf,
+      customHeaderEnabled = headerEnabled,
+      customHeaderText = headerText,
+      customHeaderImagePath = headerImagePath,
+      customFooterEnabled = footerEnabled,
+      customFooterText = footerText,
+    )
+  }
+  val previewBusiness = remember(business, prefix, terms, selectedThemeId, selectedColorHex, sigPath, previewExtConfig) {
+    (business ?: BusinessEntity(id = "preview", userId = "preview", legalName = "Karobar Traders")).copy(
+      invoicePrefix = prefix.ifBlank { "INV-" },
+      termsAndConditions = terms,
+      selectedThemeId = selectedThemeId,
+      themeColorHex = selectedColorHex,
+      signaturePath = sigPath,
+      invoiceSettingsJson = BusinessConfigCodec.encodeInvoiceConfig(previewExtConfig),
+    )
   }
 
   Scaffold(
@@ -155,15 +193,8 @@ fun InvoiceSettingsScreen(
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
           Button(
             onClick = {
-              val headers = listOf(col1, col2, col3).map { it.trim() }.filter { it.isNotEmpty() }
-              val encodedExt = BusinessConfigCodec.encodeInvoiceConfig(
-                InvoiceExtendedConfig(
-                  customColumnHeaders = headers,
-                  invoiceCopyLabel = copyLabel,
-                  posAutoPrint = posAutoPrint,
-                  useAppLanguageOnPdf = useAppLanguageOnPdf,
-                )
-              )
+              val encodedExt = BusinessConfigCodec.encodeInvoiceConfig(previewExtConfig)
+              onSaveSignaturePath?.invoke(sigPath)
               if (onSaveSettingsWithConfig != null) {
                 onSaveSettingsWithConfig(prefix, terms, showHsn, showBank, showSignature, showFreeQty, selectedThemeId, selectedColorHex, encodedExt)
               } else {
@@ -180,54 +211,55 @@ fun InvoiceSettingsScreen(
     },
   ) { innerPadding ->
     LazyColumn(
-      modifier = Modifier.fillMaxSize(),
-      contentPadding = PaddingValues(
-        top = innerPadding.calculateTopPadding() + 10.dp,
-        bottom = innerPadding.calculateBottomPadding() + 16.dp,
-        start = 16.dp,
-        end = 16.dp,
-      ),
+      modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("invoice_settings_list"),
+      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      // Live Mini-Invoice Preview Card
+      // Real PDF-Consistent Live Preview Card
       item {
-        Card(
-          colors = CardDefaults.cardColors(containerColor = Color.White),
-          shape = RoundedCornerShape(10.dp),
-          border = BorderStroke(1.5.dp, previewAccent),
-          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("invoice_live_preview_card"),
-        ) {
-          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-              Column {
-                Text("TAX INVOICE • LIVE PREVIEW", style = MaterialTheme.typography.labelSmall, color = previewAccent, fontWeight = FontWeight.Bold)
-                Text(business?.legalName ?: "Your Business Name", style = MaterialTheme.typography.titleMedium, color = Color(0xFF1E293B))
-                if (!business?.gstin.isNullOrBlank()) {
-                  Text("GSTIN: ${business?.gstin}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF475569))
-                }
-              }
-              Surface(color = previewAccent.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
-                Text(
-                  "${prefix.ifBlank { "INV" }}-001",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = previewAccent,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-              }
-            }
-            HorizontalDivider(color = previewAccent.copy(alpha = 0.3f))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              Text("Sample Item${if (showHsn) " (HSN 8517)" else ""}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF334155))
-              Text(if (showFreeQty) "Qty 2 + 1 Free" else "Qty 2", style = MaterialTheme.typography.bodySmall, color = Color(0xFF334155))
-              Text("₹1,180.00", style = MaterialTheme.typography.labelMedium, color = Color(0xFF0F172A))
-            }
-            HorizontalDivider(color = Color(0xFFE2E8F0))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              Text(if (showBank) "UPI / Bank QR Enabled" else "Bank details hidden", style = MaterialTheme.typography.labelSmall, color = Color(0xFF64748B))
-              Text(if (showSignature) "Authorized Signatory ✓" else "No Signature", style = MaterialTheme.typography.labelSmall, color = Color(0xFF64748B))
-            }
-          }
-        }
+        InvoiceThemeLivePreviewCard(
+          business = previewBusiness,
+          theme = InvoiceTheme.fromId(selectedThemeId),
+          colorHex = selectedColorHex,
+          options = InvoiceRenderOptions(
+            showHsn = showHsn,
+            showBank = showBank,
+            showSignature = showSignature,
+            showFreeQty = showFreeQty,
+            headerEnabledOverride = headerEnabled,
+            headerTextOverride = headerText,
+            headerImagePathOverride = headerImagePath,
+            footerEnabledOverride = footerEnabled,
+            footerTextOverride = footerText,
+            signaturePathOverride = sigPath,
+          ),
+          modifier = Modifier.widthIn(max = 720.dp),
+        )
+      }
+
+      // Optional Header, Footer & Signature Upload/Draw Section
+      item {
+        InvoiceBrandingCustomizationSection(
+          headerEnabled = headerEnabled,
+          onHeaderEnabledChange = { headerEnabled = it },
+          headerText = headerText,
+          onHeaderTextChange = { headerText = it },
+          headerImagePath = headerImagePath,
+          onHeaderImageChange = { headerImagePath = it },
+          footerEnabled = footerEnabled,
+          onFooterEnabledChange = { footerEnabled = it },
+          footerText = footerText,
+          onFooterTextChange = { footerText = it },
+          signaturePath = sigPath,
+          onSignaturePathChange = {
+            sigPath = it
+            if (it.isNotBlank()) showSignature = true
+          },
+          onOpenSignaturePad = { showSignaturePad = true },
+          onShowMessage = onShowMessage,
+          collapsible = false,
+          modifier = Modifier.widthIn(max = 720.dp),
+        )
       }
 
       item {
@@ -493,6 +525,20 @@ fun InvoiceSettingsScreen(
       },
       dismissButton = {
         TextButton(onClick = { editingVoucherSeq = null }) { Text(strings.cancelLabel) }
+      },
+    )
+  }
+
+  if (showSignaturePad) {
+    val outFile = remember(business?.id) { File(context.filesDir, "branding/sig_${business?.id ?: "default"}.png") }
+    SignaturePadSheet(
+      outputFile = outFile,
+      onDismiss = { showSignaturePad = false },
+      onSaved = { path ->
+        sigPath = path
+        showSignature = true
+        onSaveSignaturePath?.invoke(path)
+        showSignaturePad = false
       },
     )
   }

@@ -1,7 +1,9 @@
 package com.example.pdf
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,19 +11,29 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.example.data.local.BusinessEntity
+import com.example.data.local.InvoiceEntity
+import com.example.data.local.InvoiceLineEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PaymentEntity
+import com.example.domain.BusinessConfigCodec
 import com.example.domain.GstCalculator
+import com.example.domain.InvoiceExtendedConfig
 import com.example.domain.InvoiceTheme
 import com.example.domain.PartyLedgerRow
 import com.example.domain.SupplyType
 import com.example.domain.SupportedCurrencies
 import com.example.domain.VoucherType
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -35,6 +47,25 @@ data class InvoiceRenderOptions(
   val showFreeQty: Boolean = false,
   val includeBalanceDue: Boolean = true,
   val languageCode: String = "en",
+  val headerEnabledOverride: Boolean? = null,
+  val headerTextOverride: String? = null,
+  val headerImagePathOverride: String? = null,
+  val footerEnabledOverride: Boolean? = null,
+  val footerTextOverride: String? = null,
+  val signaturePathOverride: String? = null,
+)
+
+data class ResolvedInvoiceCustomization(
+  val headerEnabled: Boolean,
+  val headerText: String,
+  val headerImagePath: String,
+  val footerEnabled: Boolean,
+  val footerText: String,
+  val showSignature: Boolean,
+  val signaturePath: String,
+  val themeId: String,
+  val themeColorHex: String,
+  val copyLabel: String,
 )
 
 internal data class PdfLabels(
@@ -60,6 +91,388 @@ internal fun pdfLabelsFor(lang: String): PdfLabels =
 
 object InvoicePdfGenerator {
 
+  const val MAX_UPLOAD_IMAGE_BYTES = 5 * 1024 * 1024
+
+  fun validateAndImportImage(
+    context: Context,
+    uri: Uri,
+    filePrefix: String,
+    maxWidthPx: Int = 900,
+  ): Result<String> {
+    return try {
+      val mime = context.contentResolver.getType(uri)?.lowercase(Locale.ENGLISH).orEmpty()
+      val allowedMimes = setOf("image/png", "image/jpeg", "image/jpg", "image/webp")
+      if (mime.isNotBlank() && mime !in allowedMimes) {
+        return Result.failure(IllegalArgumentException("Unsupported format ($mime). Use PNG, JPG, or WebP."))
+      }
+      val bytes =
+        context.contentResolver.openInputStream(uri)?.use { input ->
+          val bos = ByteArrayOutputStream()
+          val buf = ByteArray(16 * 1024)
+          var total = 0
+          while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > MAX_UPLOAD_IMAGE_BYTES) {
+              return Result.failure(IllegalArgumentException("File exceeds 5 MB limit. Choose a smaller image."))
+            }
+            bos.write(buf, 0, read)
+          }
+          bos.toByteArray()
+        } ?: return Result.failure(IllegalArgumentException("Unable to read selected file"))
+
+      if (bytes.isEmpty()) {
+        return Result.failure(IllegalArgumentException("Selected image file is empty"))
+      }
+      if (!hasSupportedImageSignature(bytes)) {
+        return Result.failure(IllegalArgumentException("Unsupported or corrupted image file. Select a valid PNG, JPG, or WebP."))
+      }
+
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        return Result.failure(IllegalArgumentException("Invalid or corrupted image file"))
+      }
+
+      var sample = 1
+      while ((bounds.outWidth / sample) > maxWidthPx * 2 || (bounds.outHeight / sample) > maxWidthPx * 2) {
+        sample *= 2
+      }
+      val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+      val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+        ?: return Result.failure(IllegalArgumentException("Unable to decode image"))
+
+      val finalBmp =
+        if (decoded.width > maxWidthPx) {
+          val targetH = ((decoded.height.toFloat() / decoded.width.toFloat()) * maxWidthPx).toInt().coerceAtLeast(1)
+          Bitmap.createScaledBitmap(decoded, maxWidthPx, targetH, true).also {
+            if (it !== decoded) decoded.recycle()
+          }
+        } else {
+          decoded
+        }
+
+      val dir = File(context.filesDir, "branding").apply { mkdirs() }
+      val out = File(dir, "${filePrefix}_${System.currentTimeMillis() % 100000}.png")
+      FileOutputStream(out).use { fos ->
+        finalBmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
+      }
+      finalBmp.recycle()
+      Result.success(out.absolutePath)
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  private fun hasSupportedImageSignature(bytes: ByteArray): Boolean {
+    if (bytes.size < 4) return false
+    val isPng =
+      bytes.size >= 8 &&
+        bytes[0] == 0x89.toByte() &&
+        bytes[1] == 0x50.toByte() &&
+        bytes[2] == 0x4E.toByte() &&
+        bytes[3] == 0x47.toByte()
+    val isJpg = bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+    val isWebp =
+      bytes.size >= 12 &&
+        bytes[0] == 'R'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == 'F'.code.toByte() &&
+        bytes[8] == 'W'.code.toByte() &&
+        bytes[9] == 'E'.code.toByte() &&
+        bytes[10] == 'B'.code.toByte() &&
+        bytes[11] == 'P'.code.toByte()
+    val isGif =
+      bytes.size >= 6 &&
+        bytes[0] == 'G'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte()
+    val isBmp = bytes[0] == 'B'.code.toByte() && bytes[1] == 'M'.code.toByte()
+    val isHeif =
+      bytes.size >= 12 &&
+        bytes[4] == 'f'.code.toByte() &&
+        bytes[5] == 't'.code.toByte() &&
+        bytes[6] == 'y'.code.toByte() &&
+        bytes[7] == 'p'.code.toByte()
+    return isPng || isJpg || isWebp || isGif || isBmp || isHeif
+  }
+
+  fun fitAspectRect(
+    srcW: Int,
+    srcH: Int,
+    box: RectF,
+    alignRight: Boolean = false,
+    alignCenter: Boolean = false,
+  ): RectF {
+    if (srcW <= 0 || srcH <= 0) return box
+    val boxW = box.width()
+    val boxH = box.height()
+    val scale = minOf(boxW / srcW.toFloat(), boxH / srcH.toFloat())
+    val drawW = srcW * scale
+    val drawH = srcH * scale
+    val left =
+      when {
+        alignRight -> box.right - drawW
+        alignCenter -> box.left + (boxW - drawW) / 2f
+        else -> box.left
+      }
+    val top = box.top + (boxH - drawH) / 2f
+    return RectF(left, top, left + drawW, top + drawH)
+  }
+
+  fun resolveCustomization(
+    business: BusinessEntity,
+    invoice: InvoiceEntity?,
+    options: InvoiceRenderOptions = InvoiceRenderOptions(),
+  ): ResolvedInvoiceCustomization {
+    val bizCfg = BusinessConfigCodec.parseInvoiceConfig(business.invoiceSettingsJson)
+    val invCfg =
+      if (invoice != null && invoice.customColumnsJson.isNotBlank()) {
+        BusinessConfigCodec.parseInvoiceConfig(invoice.customColumnsJson)
+      } else {
+        InvoiceExtendedConfig()
+      }
+    val hasPerInv = invoice != null && invoice.customColumnsJson.isNotBlank()
+    val headerEnabled =
+      options.headerEnabledOverride
+        ?: if (hasPerInv) invCfg.customHeaderEnabled else bizCfg.customHeaderEnabled
+    val headerText =
+      options.headerTextOverride
+        ?: invCfg.customHeaderText.ifBlank { bizCfg.customHeaderText }
+    val headerImg =
+      options.headerImagePathOverride
+        ?: invCfg.customHeaderImagePath.ifBlank { bizCfg.customHeaderImagePath }
+    val footerEnabled =
+      options.footerEnabledOverride
+        ?: if (hasPerInv) invCfg.customFooterEnabled else bizCfg.customFooterEnabled
+    val footerText =
+      options.footerTextOverride
+        ?: invCfg.customFooterText.ifBlank { bizCfg.customFooterText }
+    val sigRemoved = hasPerInv && invCfg.signatureRemoved
+    val sigPath =
+      when {
+        sigRemoved -> ""
+        !options.signaturePathOverride.isNullOrBlank() -> options.signaturePathOverride
+        invCfg.signatureImagePathOverride.isNotBlank() -> invCfg.signatureImagePathOverride
+        else -> business.signaturePath
+      }
+    return ResolvedInvoiceCustomization(
+      headerEnabled = headerEnabled,
+      headerText = headerText,
+      headerImagePath = headerImg,
+      footerEnabled = footerEnabled,
+      footerText = footerText,
+      showSignature = options.showSignature && !sigRemoved,
+      signaturePath = sigPath,
+      themeId = invCfg.themeIdOverride.ifBlank { business.selectedThemeId },
+      themeColorHex = invCfg.themeColorHexOverride.ifBlank { business.themeColorHex },
+      copyLabel = invCfg.invoiceCopyLabel.ifBlank { bizCfg.invoiceCopyLabel },
+    )
+  }
+
+  fun openExternalPdfViewer(context: Context, file: File): Result<Unit> =
+    try {
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/pdf")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      context.startActivity(Intent.createChooser(intent, "Open Invoice PDF"))
+      Result.success(Unit)
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+
+  fun savePdfToDownloads(context: Context, sourceFile: File, displayName: String = sourceFile.name): Result<String> =
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val cv = ContentValues().apply {
+          put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+          put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+          put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Karobar")
+        }
+        val resolver = context.contentResolver
+        val destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+          ?: return Result.failure(IllegalStateException("Unable to create Downloads entry"))
+        resolver.openOutputStream(destUri)?.use { out ->
+          sourceFile.inputStream().use { inp -> inp.copyTo(out) }
+        }
+        Result.success("Downloads/Karobar/$displayName")
+      } else {
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Karobar").apply { mkdirs() }
+        val dest = File(dir, displayName)
+        sourceFile.copyTo(dest, overwrite = true)
+        Result.success(dest.absolutePath)
+      }
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+
+  fun renderPdfPageBitmaps(file: File, maxWidthPx: Int = 1080): List<Bitmap> {
+    if (!file.exists()) return emptyList()
+    return try {
+      val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+      pfd.use { fd ->
+        PdfRenderer(fd).use { renderer ->
+          val list = mutableListOf<Bitmap>()
+          for (i in 0 until renderer.pageCount.coerceAtMost(8)) {
+            renderer.openPage(i).use { page ->
+              val scale = (maxWidthPx.toFloat() / page.width.coerceAtLeast(1)).coerceAtMost(2.5f)
+              val w = (page.width * scale).toInt().coerceAtLeast(1)
+              val h = (page.height * scale).toInt().coerceAtLeast(1)
+              val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+              bmp.eraseColor(Color.WHITE)
+              page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+              list += bmp
+            }
+          }
+          list
+        }
+      }
+    } catch (_: Throwable) {
+      emptyList()
+    }
+  }
+
+  fun samplePreviewInvoice(business: BusinessEntity): Pair<PartyEntity, InvoiceWithLines> {
+    val stateCode = business.stateCode.ifBlank { "27" }
+    val stateName = business.stateName.ifBlank { "Maharashtra" }
+    val party = PartyEntity(
+      id = "preview_party",
+      userId = business.userId,
+      businessId = business.id,
+      name = "Shree Ganesh Traders",
+      phone = "9876543210",
+      gstin = "${stateCode}AABCS1429B1Z5",
+      stateCode = stateCode,
+      stateName = stateName,
+      billingAddress = "42 Market Yard, $stateName",
+    )
+    val prefix = business.invoicePrefix.ifBlank { "INV-" }
+    val inv = InvoiceEntity(
+      id = "preview_inv",
+      userId = business.userId,
+      businessId = business.id,
+      partyId = party.id,
+      partyName = party.name,
+      partyGstin = party.gstin,
+      partyStateCode = stateCode,
+      invoiceNumber = "${prefix}${business.nextInvoiceNumber.toString().padStart(3, '0')}",
+      invoiceSeq = business.nextInvoiceNumber,
+      invoiceDateMs = System.currentTimeMillis(),
+      dueDateMs = System.currentTimeMillis() + 15L * 86_400_000L,
+      supplyType = SupplyType.INTRA_STATE.name,
+      gstInvoice = business.gstRegistered && business.gstRegType == "REGULAR",
+      subtotalPaise = 200_000L,
+      discountPaise = 0L,
+      additionalChargesPaise = 0L,
+      cgstPaise = if (business.gstRegistered && business.gstRegType == "REGULAR") 18_000L else 0L,
+      sgstPaise = if (business.gstRegistered && business.gstRegType == "REGULAR") 18_000L else 0L,
+      igstPaise = 0L,
+      roundOffPaise = 0L,
+      grandTotalPaise = if (business.gstRegistered && business.gstRegType == "REGULAR") 236_000L else 200_000L,
+      paidPaise = 100_000L,
+      status = "PARTIAL",
+      notes = "Thank you for your business!",
+    )
+    val lines = listOf(
+      InvoiceLineEntity(
+        id = "p_l1",
+        invoiceId = inv.id,
+        itemId = "it1",
+        name = "LED Flood Light 50W",
+        hsnSac = "9405",
+        unit = "PCS",
+        qtyMilli = 2_000L,
+        ratePaise = 75_000L,
+        discountPaise = 0L,
+        taxRateBps = 1800,
+        freeQtyMilli = 1_000L,
+        taxablePaise = 150_000L,
+        cgstPaise = 13_500L,
+        sgstPaise = 13_500L,
+        igstPaise = 0L,
+        totalPaise = if (inv.gstInvoice) 177_000L else 150_000L,
+      ),
+      InvoiceLineEntity(
+        id = "p_l2",
+        invoiceId = inv.id,
+        itemId = "it2",
+        name = "Copper Wire 1.5mm",
+        hsnSac = "8544",
+        unit = "COIL",
+        qtyMilli = 1_000L,
+        ratePaise = 50_000L,
+        discountPaise = 0L,
+        taxRateBps = 1800,
+        taxablePaise = 50_000L,
+        cgstPaise = 4_500L,
+        sgstPaise = 4_500L,
+        igstPaise = 0L,
+        totalPaise = if (inv.gstInvoice) 59_000L else 50_000L,
+      ),
+    )
+    return party to InvoiceWithLines(inv, lines)
+  }
+
+  /**
+   * Renders an offscreen preview bitmap using the exact same [drawPage] PDF layout engine.
+   * Ensures 100% visual consistency between Theme Preview and exported PDFs without disk I/O.
+   */
+  fun renderThemePreviewBitmap(
+    business: BusinessEntity,
+    theme: InvoiceTheme,
+    colorHex: String = business.themeColorHex,
+    options: InvoiceRenderOptions = InvoiceRenderOptions(),
+    invoiceWithLines: InvoiceWithLines? = null,
+    party: PartyEntity? = null,
+    thermalWidthMm: Int = 80,
+    targetWidthPx: Int = 680,
+  ): Bitmap {
+    val (sampleP, sampleIwl) = rememberSampleIfNeeded(business, party, invoiceWithLines)
+    val effectiveBiz = business.copy(selectedThemeId = theme.id, themeColorHex = colorHex)
+    val (pageW, pageH) = resolvePageDimensions(theme, thermalWidthMm)
+    val outW = targetWidthPx.coerceIn(320, 1200)
+    val scale = outW.toFloat() / pageW.toFloat()
+    val outH = (pageH * scale).toInt().coerceAtLeast(240)
+    val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.RGB_565)
+    val canvas = Canvas(bmp)
+    canvas.drawColor(Color.WHITE)
+    canvas.save()
+    canvas.scale(scale, scale)
+    val maxLinesPerPage = if (theme.isThermal) 40 else if (theme.isA5) 10 else 16
+    drawPage(
+      canvas = canvas,
+      pageW = pageW,
+      pageH = pageH,
+      business = effectiveBiz,
+      party = sampleP,
+      data = sampleIwl,
+      chunkLines = sampleIwl.lines.take(maxLinesPerPage),
+      theme = theme,
+      isFirstPage = true,
+      isLastPage = true,
+      pageNumber = 1,
+      totalPages = 1,
+      options = options,
+    )
+    canvas.restore()
+    return bmp
+  }
+
+  private fun rememberSampleIfNeeded(
+    business: BusinessEntity,
+    party: PartyEntity?,
+    invoiceWithLines: InvoiceWithLines?,
+  ): Pair<PartyEntity?, InvoiceWithLines> {
+    if (invoiceWithLines != null) return party to invoiceWithLines
+    val (sp, si) = samplePreviewInvoice(business)
+    return sp to si
+  }
+
   fun generateAndShareInvoice(
     context: Context,
     business: BusinessEntity,
@@ -70,7 +483,8 @@ object InvoicePdfGenerator {
     options: InvoiceRenderOptions = InvoiceRenderOptions(),
   ): Result<Uri> {
     return try {
-      val theme = themeOverride ?: InvoiceTheme.fromId(business.selectedThemeId)
+      val custom = resolveCustomization(business, invoiceWithLines.invoice, options)
+      val theme = themeOverride ?: InvoiceTheme.fromId(custom.themeId)
       val file = generatePdfFile(context, business, party, invoiceWithLines, theme, thermalWidthMm, options)
       val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
       val vType = VoucherType.fromCode(invoiceWithLines.invoice.voucherType)
@@ -204,6 +618,11 @@ object InvoicePdfGenerator {
     options: InvoiceRenderOptions = InvoiceRenderOptions(),
   ): File {
     val inv = invoiceWithLines.invoice
+    val resolvedCustom = resolveCustomization(business, inv, options)
+    val effectiveBiz = business.copy(
+      selectedThemeId = theme.id,
+      themeColorHex = resolvedCustom.themeColorHex,
+    )
     val (pageW, pageH) = resolvePageDimensions(theme, thermalWidthMm)
     val doc = PdfDocument()
     val lines = invoiceWithLines.lines
@@ -217,7 +636,7 @@ object InvoicePdfGenerator {
         canvas = page.canvas,
         pageW = pageW,
         pageH = pageH,
-        business = business,
+        business = effectiveBiz,
         party = party,
         data = invoiceWithLines,
         chunkLines = chunk,
@@ -522,10 +941,11 @@ object InvoicePdfGenerator {
     options: InvoiceRenderOptions = InvoiceRenderOptions(),
   ) {
     val inv = data.invoice
+    val custom = resolveCustomization(business, inv, options)
     val dateFmt = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
     val margin = if (theme.isThermal) (if (pageW < 200) 8f else 12f) else if (theme.isA5) 22f else 32f
     val rightX = pageW - margin
-    val accent = parseAccentColor(business.themeColorHex, theme)
+    val accent = parseAccentColor(custom.themeColorHex.ifBlank { business.themeColorHex }, theme)
     val scale =
       when {
         theme.isThermal -> if (pageW < 200) 0.62f else 0.72f
@@ -575,21 +995,72 @@ object InvoicePdfGenerator {
     val docTitle = resolveDocumentTitle(business, inv)
     val complianceFootnote = resolveComplianceFootnote(business, inv)
 
+    // Optional Custom Header (Image Banner and/or Header Text)
+    if (isFirstPage && custom.headerEnabled) {
+      var drewHeader = false
+      if (!theme.isThermal && custom.headerImagePath.isNotBlank()) {
+        val hFile = File(custom.headerImagePath)
+        if (hFile.exists()) {
+          val hBmp = BitmapFactory.decodeFile(hFile.absolutePath)
+          if (hBmp != null) {
+            val maxH = 38f * scale
+            val box = RectF(margin, y - 6f, rightX, y - 6f + maxH)
+            val dst = fitAspectRect(hBmp.width, hBmp.height, box, alignCenter = true)
+            canvas.drawBitmap(hBmp, null, dst, null)
+            hBmp.recycle()
+            y = dst.bottom + 8f * scale
+            drewHeader = true
+          }
+        }
+      }
+      if (custom.headerText.isNotBlank()) {
+        val linesH = custom.headerText.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(2)
+        if (linesH.isNotEmpty()) {
+          val stripPaint = Paint().apply {
+            color = Color.argb(18, Color.red(accent), Color.green(accent), Color.blue(accent))
+            style = Paint.Style.FILL
+          }
+          val hBoxTop = y - 6f
+          val hBoxBot = hBoxTop + (linesH.size * 11f * scale) + 6f
+          canvas.drawRect(margin, hBoxTop, rightX, hBoxBot, stripPaint)
+          val hTextPaint = Paint(mutedPaint).apply {
+            color = accent
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+          }
+          var ty = hBoxTop + 11f * scale
+          linesH.forEach { hl ->
+            canvas.drawText(hl.take(78), pageW / 2f, ty, hTextPaint)
+            ty += 11f * scale
+          }
+          y = hBoxBot + 8f * scale
+          drewHeader = true
+        }
+      }
+      if (drewHeader) {
+        canvas.drawLine(margin, y - 4f, rightX, y - 4f, linePaint)
+      }
+    }
+
     if (theme == InvoiceTheme.STYLISH) {
       val bannerPaint = Paint().apply { color = accent; style = Paint.Style.FILL }
-      canvas.drawRect(margin, margin, rightX, margin + 28f * scale, bannerPaint)
+      val bTop = y - 6f
+      canvas.drawRect(margin, bTop, rightX, bTop + 28f * scale, bannerPaint)
       val whiteTitle = Paint(titlePaint).apply { color = Color.WHITE }
-      canvas.drawText(docTitle, margin + 8f, margin + 19f * scale, whiteTitle)
-      y = margin + 40f * scale
+      canvas.drawText(docTitle, margin + 8f, bTop + 19f * scale, whiteTitle)
+      headerPaint.textAlign = Paint.Align.RIGHT
+      val whiteNum = Paint(headerPaint).apply { color = Color.WHITE }
+      canvas.drawText("# ${inv.invoiceNumber}", rightX - 8f, bTop + 19f * scale, whiteNum)
+      headerPaint.textAlign = Paint.Align.LEFT
+      y = bTop + 40f * scale
     } else {
       canvas.drawText(docTitle, margin, y, titlePaint)
       if (!theme.isThermal) {
-        val invCfg = com.example.domain.BusinessConfigCodec.parseInvoiceConfig(business.invoiceSettingsJson)
         headerPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText("# ${inv.invoiceNumber}", rightX, y, headerPaint)
-        if (invCfg.invoiceCopyLabel.isNotBlank()) {
+        if (custom.copyLabel.isNotBlank()) {
           mutedPaint.textAlign = Paint.Align.RIGHT
-          canvas.drawText(invCfg.invoiceCopyLabel, rightX, y + 10f * scale, mutedPaint)
+          canvas.drawText(custom.copyLabel, rightX, y + 10f * scale, mutedPaint)
           mutedPaint.textAlign = Paint.Align.LEFT
         }
         headerPaint.textAlign = Paint.Align.LEFT
@@ -605,7 +1076,9 @@ object InvoicePdfGenerator {
           val bmp = BitmapFactory.decodeFile(logoFile.absolutePath)
           if (bmp != null) {
             val size = 40f * scale
-            canvas.drawBitmap(bmp, null, RectF(margin, y, margin + size, y + size), null)
+            val dst = fitAspectRect(bmp.width, bmp.height, RectF(margin, y, margin + size, y + size))
+            canvas.drawBitmap(bmp, null, dst, null)
+            bmp.recycle()
             bizTextStartX = margin + size + 8f
           }
         }
@@ -807,31 +1280,46 @@ object InvoicePdfGenerator {
           }
         }
 
-        if (options.showSignature) {
-          if (business.signaturePath.isNotBlank()) {
-            val sigFile = File(business.signaturePath)
+        if (custom.showSignature) {
+          if (custom.signaturePath.isNotBlank()) {
+            val sigFile = File(custom.signaturePath)
             if (sigFile.exists()) {
               val sigBmp = BitmapFactory.decodeFile(sigFile.absolutePath)
               if (sigBmp != null) {
-                canvas.drawBitmap(sigBmp, null, RectF(rightX - 95f, qrStartY, rightX, qrStartY + 38f), null)
+                val box = RectF(rightX - 96f * scale, qrStartY, rightX, qrStartY + 38f * scale)
+                val dst = fitAspectRect(sigBmp.width, sigBmp.height, box, alignRight = true)
+                canvas.drawBitmap(sigBmp, null, dst, null)
+                sigBmp.recycle()
               }
             }
           }
           mutedPaint.textAlign = Paint.Align.RIGHT
-          canvas.drawText("For ${business.legalName}", rightX, qrStartY + 48f, mutedPaint)
-          canvas.drawText("Authorized Signatory", rightX, qrStartY + 58f, mutedPaint)
+          canvas.drawText("For ${business.legalName}", rightX, qrStartY + 48f * scale, mutedPaint)
+          canvas.drawText("Authorized Signatory", rightX, qrStartY + 58f * scale, mutedPaint)
           mutedPaint.textAlign = Paint.Align.LEFT
         }
 
+        val hasCustomFooter = custom.footerEnabled && custom.footerText.isNotBlank()
+        val termsY = if (hasCustomFooter) pageH - margin - 26f * scale else pageH - margin - 14f * scale
         if (business.termsAndConditions.isNotBlank()) {
-          canvas.drawText("Terms: ${business.termsAndConditions.take(90)}", margin, pageH - margin - 14f, mutedPaint)
+          canvas.drawText("Terms: ${business.termsAndConditions.take(88)}", margin, termsY, mutedPaint)
         }
       }
     }
 
     if (!theme.isThermal) {
+      if (custom.footerEnabled && custom.footerText.isNotBlank()) {
+        val footerY = pageH - margin - 12f * scale
+        canvas.drawLine(margin, footerY - 9f * scale, rightX, footerY - 9f * scale, linePaint)
+        val fp = Paint(mutedPaint).apply { color = accent }
+        canvas.drawText(custom.footerText.replace('\n', ' ').take(96), margin, footerY, fp)
+      }
       mutedPaint.textAlign = Paint.Align.RIGHT
       canvas.drawText("Page $pageNumber of $totalPages • ${theme.displayName}", rightX, pageH - margin, mutedPaint)
+      mutedPaint.textAlign = Paint.Align.LEFT
+    } else if (custom.footerEnabled && custom.footerText.isNotBlank()) {
+      mutedPaint.textAlign = Paint.Align.CENTER
+      canvas.drawText(custom.footerText.replace('\n', ' ').take(34), pageW / 2f, (y + 12f).coerceAtMost(pageH - margin), mutedPaint)
       mutedPaint.textAlign = Paint.Align.LEFT
     }
   }

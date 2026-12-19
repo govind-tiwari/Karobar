@@ -4,21 +4,33 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Draw
@@ -38,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,10 +66,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.remote.FreePublicApis
@@ -72,7 +92,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun BusinessSetupScreen(
   existingBusiness: BusinessEntity?,
@@ -129,9 +149,13 @@ fun BusinessSetupScreen(
   ) -> Unit)? = null,
   onJoinByCode: ((code: String, onJoined: () -> Unit) -> Unit)? = null,
   onLookupGstin: ((String, (Result<GstinLookupResult>) -> Unit) -> Unit)? = null,
+  snackbarHost: @Composable () -> Unit = {},
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val focusManager = LocalFocusManager.current
+  val keyboardController = LocalSoftwareKeyboardController.current
+  val fontScale = LocalDensity.current.fontScale
   var currentStep by rememberSaveable { mutableIntStateOf(0) }
   var legalName by remember(existingBusiness) { mutableStateOf(existingBusiness?.legalName ?: "") }
   var tradeName by remember(existingBusiness) { mutableStateOf(existingBusiness?.tradeName ?: "") }
@@ -264,12 +288,16 @@ fun BusinessSetupScreen(
   }
 
   Scaffold(
+    snackbarHost = snackbarHost,
+    contentWindowInsets = WindowInsets.systemBars,
     topBar = {
       TopAppBar(
         title = {
           Text(
             if (existingBusiness == null) "Setup Your Business (${currentStep + 1}/3)"
-            else "Edit Business Profile"
+            else "Edit Business Profile",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         },
         navigationIcon = {
@@ -291,13 +319,73 @@ fun BusinessSetupScreen(
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
-    }
+    },
+    bottomBar = {
+      Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        shadowElevation = 6.dp,
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (currentStep > 0) {
+            OutlinedButton(
+              onClick = { currentStep -= 1 },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.weight(1f).height(52.dp),
+            ) {
+              Text(strings.backLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+          if (currentStep < 2) {
+            Button(
+              onClick = {
+                keyboardController?.hide()
+                if (currentStep == 0 && (legalNameMissing || gstinInvalid)) {
+                  showValidationError = true
+                } else if (currentStep == 1 && emailInvalid) {
+                  showValidationError = true
+                } else {
+                  showValidationError = false
+                  currentStep += 1
+                }
+              },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.weight(1f).height(52.dp).testTag("business_next_step_btn"),
+            ) {
+              Text(strings.nextStepLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+          if (currentStep == 2 || existingBusiness != null) {
+            Button(
+              onClick = {
+                keyboardController?.hide()
+                performSave()
+              },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.weight(1f).height(52.dp).testTag("save_business_button"),
+            ) {
+              Text(
+                if (existingBusiness == null) strings.saveOpenDashboardLabel else strings.updateBusinessLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+    },
   ) { innerPadding ->
     Column(
       modifier =
         Modifier.fillMaxSize()
           .padding(innerPadding)
-          .imePadding()
           .verticalScroll(rememberScrollState())
           .padding(16.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
@@ -312,7 +400,7 @@ fun BusinessSetupScreen(
         )
 
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           listOf("1. Tax & Name", "2. Contact & UPI", "3. Billing & Referral").forEachIndexed { idx, label ->
@@ -325,8 +413,8 @@ fun BusinessSetupScreen(
                   showValidationError = true
                 }
               },
-              label = { Text(label) },
-              modifier = Modifier.weight(1f).testTag("business_step_chip_$idx"),
+              label = { Text(label, maxLines = 1, softWrap = false) },
+              modifier = Modifier.testTag("business_step_chip_$idx"),
             )
           }
         }
@@ -377,6 +465,7 @@ fun BusinessSetupScreen(
               ) {
                 Text(strings.setupStep1Title, style = MaterialTheme.typography.titleMedium)
 
+                val nameBringIntoView = remember { BringIntoViewRequester() }
                 OutlinedTextField(
                   value = legalName,
                   onValueChange = {
@@ -390,45 +479,79 @@ fun BusinessSetupScreen(
                       Text("Business legal name is required")
                     }
                   },
+                  keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next,
+                  ),
+                  keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                   singleLine = true,
-                  modifier = Modifier.fillMaxWidth().testTag("business_name_input"),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(nameBringIntoView)
+                    .onFocusEvent { state ->
+                      if (state.isFocused) {
+                        scope.launch { nameBringIntoView.bringIntoView() }
+                        keyboardController?.show()
+                      }
+                    }
+                    .testTag("business_name_input"),
                 )
 
+                val tradeBringIntoView = remember { BringIntoViewRequester() }
                 OutlinedTextField(
                   value = tradeName,
                   onValueChange = { tradeName = it },
                   label = { Text("Trade / Shop Name (Optional)") },
+                  keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = if (gstRegistered) ImeAction.Next else ImeAction.Done,
+                  ),
+                  keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    onDone = { focusManager.clearFocus(); keyboardController?.hide() },
+                  ),
                   singleLine = true,
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(tradeBringIntoView)
+                    .onFocusEvent { state ->
+                      if (state.isFocused) {
+                        scope.launch { tradeBringIntoView.bringIntoView() }
+                        keyboardController?.show()
+                      }
+                    },
                 )
 
                 Text(strings.setupBusinessTypeLabel, style = MaterialTheme.typography.titleSmall)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                  listOf("Retailer", "Wholesaler", "Distributor", "Manufacturer", "Service Provider")
-                    .chunked(3)
-                    .forEach { rowTypes ->
-                      Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                      ) {
-                        rowTypes.forEach { bt ->
-                          FilterChip(
-                            selected = businessType == bt,
-                            onClick = { businessType = bt },
-                            label = { Text(bt) },
-                            modifier = Modifier.testTag("biz_type_$bt"),
-                          )
-                        }
-                      }
-                    }
+                FlowRow(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  listOf("Retailer", "Wholesaler", "Distributor", "Manufacturer", "Service Provider").forEach { bt ->
+                    FilterChip(
+                      selected = businessType == bt,
+                      onClick = { businessType = bt },
+                      label = { Text(bt, maxLines = 1, softWrap = false) },
+                      modifier = Modifier.testTag("biz_type_$bt"),
+                    )
+                  }
                 }
 
                 Row(
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                      value = gstRegistered,
+                      role = Role.Switch,
+                      onValueChange = { gstRegistered = it },
+                    )
+                    .padding(vertical = 4.dp)
+                    .testTag("gst_registered_switch"),
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Column(modifier = Modifier.weight(1f)) {
+                  Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(strings.gstRegisteredLabel, style = MaterialTheme.typography.titleSmall)
                     Text(
                       "Enable tax invoices with CGST, SGST & IGST",
@@ -438,8 +561,7 @@ fun BusinessSetupScreen(
                   }
                   Switch(
                     checked = gstRegistered,
-                    onCheckedChange = { gstRegistered = it },
-                    modifier = Modifier.testTag("gst_registered_switch"),
+                    onCheckedChange = null,
                   )
                 }
 
@@ -469,8 +591,15 @@ fun BusinessSetupScreen(
                         }
                       },
                       keyboardOptions =
-                        KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                      modifier = Modifier.weight(1f).testTag("business_gstin_input"),
+                        KeyboardOptions(
+                          capitalization = KeyboardCapitalization.Characters,
+                          imeAction = ImeAction.Done,
+                        ),
+                      keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
+                      modifier = Modifier
+                        .weight(1f)
+                        .onFocusEvent { if (it.isFocused) keyboardController?.show() }
+                        .testTag("business_gstin_input"),
                     )
                     TextButton(
                       enabled = gstin.length == 15 && !gstinInvalid && !isLookingUpGstin,
@@ -527,36 +656,70 @@ fun BusinessSetupScreen(
               ) {
                 Text(strings.setupStep2Title, style = MaterialTheme.typography.titleMedium)
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                  OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it.take(15) },
-                    label = { Text("Phone") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                  )
-                  OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = { Text("Email") },
-                    isError = showValidationError && emailInvalid,
-                    supportingText = {
-                      if (showValidationError && emailInvalid) Text("Enter valid email")
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                  )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                  val stackFields = maxWidth < 360.dp || fontScale >= 1.25f
+                  if (stackFields) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                      OutlinedTextField(
+                        value = phone,
+                        onValueChange = { phone = it.take(15) },
+                        label = { Text("Phone") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().onFocusEvent { if (it.isFocused) keyboardController?.show() },
+                      )
+                      OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("Email") },
+                        isError = showValidationError && emailInvalid,
+                        supportingText = {
+                          if (showValidationError && emailInvalid) Text("Enter valid email")
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().onFocusEvent { if (it.isFocused) keyboardController?.show() },
+                      )
+                    }
+                  } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                      OutlinedTextField(
+                        value = phone,
+                        onValueChange = { phone = it.take(15) },
+                        label = { Text("Phone") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Right) }),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).onFocusEvent { if (it.isFocused) keyboardController?.show() },
+                      )
+                      OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("Email") },
+                        isError = showValidationError && emailInvalid,
+                        supportingText = {
+                          if (showValidationError && emailInvalid) Text("Enter valid email")
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).onFocusEvent { if (it.isFocused) keyboardController?.show() },
+                      )
+                    }
+                  }
                 }
 
                 OutlinedTextField(
                   value = address,
                   onValueChange = { address = it },
                   label = { Text(strings.businessAddressLabel) },
+                  keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                  keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                   minLines = 2,
                   maxLines = 3,
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier.fillMaxWidth().onFocusEvent { if (it.isFocused) keyboardController?.show() },
                 )
 
                 OutlinedTextField(
@@ -564,8 +727,10 @@ fun BusinessSetupScreen(
                   onValueChange = { upiId = it },
                   label = { Text(strings.upiIdLabel) },
                   placeholder = { Text("business@upi") },
+                  keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
+                  keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
                   singleLine = true,
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier.fillMaxWidth().onFocusEvent { if (it.isFocused) keyboardController?.show() },
                 )
               }
             }
@@ -582,22 +747,51 @@ fun BusinessSetupScreen(
               ) {
                 Text(strings.setupStep3Title, style = MaterialTheme.typography.titleMedium)
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                  OutlinedTextField(
-                    value = invoicePrefix,
-                    onValueChange = { invoicePrefix = it.take(16) },
-                    label = { Text(strings.invoicePrefixLabel) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                  )
-                  OutlinedTextField(
-                    value = nextNumberText,
-                    onValueChange = { nextNumberText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text(strings.nextBillNoLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                  )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                  val stackSeries = maxWidth < 360.dp || fontScale >= 1.25f
+                  if (stackSeries) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                      OutlinedTextField(
+                        value = invoicePrefix,
+                        onValueChange = { invoicePrefix = it.take(16) },
+                        label = { Text(strings.invoicePrefixLabel) },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().onFocusEvent { if (it.isFocused) keyboardController?.show() },
+                      )
+                      OutlinedTextField(
+                        value = nextNumberText,
+                        onValueChange = { nextNumberText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(strings.nextBillNoLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().onFocusEvent { if (it.isFocused) keyboardController?.show() },
+                      )
+                    }
+                  } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                      OutlinedTextField(
+                        value = invoicePrefix,
+                        onValueChange = { invoicePrefix = it.take(16) },
+                        label = { Text(strings.invoicePrefixLabel) },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Right) }),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).onFocusEvent { if (it.isFocused) keyboardController?.show() },
+                      )
+                      OutlinedTextField(
+                        value = nextNumberText,
+                        onValueChange = { nextNumberText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(strings.nextBillNoLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).onFocusEvent { if (it.isFocused) keyboardController?.show() },
+                      )
+                    }
+                  }
                 }
 
                 OutlinedTextField(
@@ -605,17 +799,21 @@ fun BusinessSetupScreen(
                   onValueChange = { referredByCode = it.uppercase().take(24) },
                   label = { Text("Referral Code (Optional)") },
                   placeholder = { Text("e.g. LB-A1B2C3") },
+                  keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next),
+                  keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                   singleLine = true,
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier.fillMaxWidth().onFocusEvent { if (it.isFocused) keyboardController?.show() },
                 )
 
                 OutlinedTextField(
                   value = terms,
                   onValueChange = { terms = it },
                   label = { Text(strings.termsConditionsLabel) },
+                  keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                  keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
                   minLines = 2,
                   maxLines = 3,
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier.fillMaxWidth().onFocusEvent { if (it.isFocused) keyboardController?.show() },
                 )
 
                 Text("Business Logo & Signature (Optional)", style = MaterialTheme.typography.titleSmall)
@@ -679,51 +877,7 @@ fun BusinessSetupScreen(
           }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          if (currentStep > 0) {
-            OutlinedButton(
-              onClick = { currentStep -= 1 },
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.weight(1f).height(52.dp),
-            ) {
-              Text(strings.backLabel)
-            }
-          }
-          if (currentStep < 2) {
-            Button(
-              onClick = {
-                if (currentStep == 0 && (legalNameMissing || gstinInvalid)) {
-                  showValidationError = true
-                } else if (currentStep == 1 && emailInvalid) {
-                  showValidationError = true
-                } else {
-                  showValidationError = false
-                  currentStep += 1
-                }
-              },
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.weight(1f).height(52.dp).testTag("business_next_step_btn"),
-            ) {
-              Text(strings.nextStepLabel)
-            }
-          }
-          if (currentStep == 2 || existingBusiness != null) {
-            Button(
-              onClick = { performSave() },
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.weight(1f).height(52.dp).testTag("save_business_button"),
-            ) {
-              Text(if (existingBusiness == null) strings.saveOpenDashboardLabel else strings.updateBusinessLabel)
-            }
-          }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
       }
     }
   }
