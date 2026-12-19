@@ -130,6 +130,8 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ToolsHubScreen
 import com.example.ui.theme.LekhaBillTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
@@ -219,8 +221,13 @@ fun LekhaRoot(
       else -> isSystemInDarkTheme()
     }
 
-  val authFlow = remember { Firebase.auth.authStateFlow() }
-  val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+  val firebaseReady = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+  val authFlow = remember(firebaseReady) {
+    if (firebaseReady) Firebase.auth.authStateFlow() else kotlinx.coroutines.flow.flowOf<FirebaseUser?>(null)
+  }
+  val currentUser by authFlow.collectAsStateWithLifecycle(
+    initialValue = if (firebaseReady) Firebase.auth.currentUser else null,
+  )
 
   LekhaBillTheme(darkTheme = darkTheme) {
     val activity = context as? FragmentActivity
