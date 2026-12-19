@@ -103,7 +103,7 @@ object NotificationHelper {
     val text =
       if (dueCount == 1) titlePreview
       else "$dueCount follow-up reminders due (incl. $titlePreview)"
-    postAlert(context, NOTIFICATION_ID_REMINDER, "LekhaBill Follow-up Due", text)
+    postAlert(context, NOTIFICATION_ID_REMINDER, "Karobar Follow-up Due", text)
   }
 
   fun showLowStockAlert(context: Context, lowStockCount: Int, itemNamesPreview: String) {

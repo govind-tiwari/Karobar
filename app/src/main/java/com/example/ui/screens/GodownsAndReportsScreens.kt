@@ -677,7 +677,7 @@ fun ReportsScreen(
               val bytes = XlsxWorkbookWriter.writeWorkbookBytes(sheets)
               InvoicePdfGenerator.shareBinaryExportFile(
                 context = context,
-                fileName = "LekhaBill_Reports.xlsx",
+                fileName = "Karobar_Reports.xlsx",
                 mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 bytes = bytes,
                 chooserTitle = "Export Excel Workbook (.xlsx)",

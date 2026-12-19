@@ -770,7 +770,7 @@ fun SettingsScreen(
               Text(strings.appPinLockLabel, style = MaterialTheme.typography.titleSmall)
               Text(
                 if (pinLockEnabled && hasPinConfigured) "Active • 4-6 digit PIN required on launch"
-                else "Protect access with a dedicated LekhaBill PIN",
+                else "Protect access with a dedicated Karobar PIN",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -822,7 +822,7 @@ fun SettingsScreen(
           OutlinedButton(
             onClick = {
               val text =
-                "Try LekhaBill for free GST billing, offline inventory & e-Way Bills! Use my code: ${activeBusiness.referralCode}"
+                "Try Karobar for free GST billing, offline inventory & e-Way Bills! Use my code: ${activeBusiness.referralCode}"
               context.startActivity(
                 Intent.createChooser(
                   Intent(Intent.ACTION_SEND).apply {

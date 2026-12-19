@@ -123,6 +123,7 @@ data class AppStrings(
   val passbookStatementLabel: String = "Account Passbook PDF",
   val wave5: Wave5Strings = Wave5Strings(),
   val wave6: Wave6Strings = Wave6Strings(),
+  val wave7: Wave7Strings = Wave7Strings(),
 ) {
   val joinBusinessLabel: String get() = wave5.joinBusinessLabel
   val joinBusinessHint: String get() = wave5.joinBusinessHint
@@ -257,6 +258,30 @@ data class AppStrings(
   val generateCodeLabel: String get() = wave6.generateCodeLabel
   val copyLabel: String get() = wave6.copyLabel
   val shareLabel: String get() = wave6.shareLabel
+  // Wave 7 getters
+  val verifyGstinLabel: String get() = wave7.verifyGstinLabel
+  val fetchingGstinLabel: String get() = wave7.fetchingGstinLabel
+  val multiBatchLabel: String get() = wave7.multiBatchLabel
+  val addBatchLabel: String get() = wave7.addBatchLabel
+  val convertedLabel: String get() = wave7.convertedLabel
+  val whatsappBillLabel: String get() = wave7.whatsappBillLabel
+  val amortizationScheduleLabel: String get() = wave7.amortizationScheduleLabel
+  val allAccountsLabel: String get() = wave7.allAccountsLabel
+  val searchExpensesHint: String get() = wave7.searchExpensesHint
+  val recurringExpenseLabel: String get() = wave7.recurringExpenseLabel
+  val gstr3bJsonTitle: String get() = wave7.gstr3bJsonTitle
+  val gstr3bJsonSubtitle: String get() = wave7.gstr3bJsonSubtitle
+  val exportCsvLabel: String get() = wave7.exportCsvLabel
+  val exportPdfLabel: String get() = wave7.exportPdfLabel
+  val thermalPrintReceiptLabel: String get() = wave7.thermalPrintReceiptLabel
+  val useAppLangPdfLabel: String get() = wave7.useAppLangPdfLabel
+  val scanBarcodeTitle: String get() = wave7.scanBarcodeTitle
+  val scanBillOcrTitle: String get() = wave7.scanBillOcrTitle
+  val voiceInvoiceTitle: String get() = wave7.voiceInvoiceTitle
+  val barcodeCameraHint: String get() = wave7.barcodeCameraHint
+  val enterBarcodeManualHint: String get() = wave7.enterBarcodeManualHint
+  val speakInvoiceHint: String get() = wave7.speakInvoiceHint
+  val parseVoiceDraftLabel: String get() = wave7.parseVoiceDraftLabel
 }
 
 data class Wave5Strings(
@@ -395,6 +420,32 @@ data class Wave6Strings(
   val generateCodeLabel: String = "Generate Code",
   val copyLabel: String = "Copy",
   val shareLabel: String = "Share",
+)
+
+data class Wave7Strings(
+  val verifyGstinLabel: String = "Verify GSTIN",
+  val fetchingGstinLabel: String = "Fetching...",
+  val multiBatchLabel: String = "Product Batches (FEFO)",
+  val addBatchLabel: String = "Add Batch",
+  val convertedLabel: String = "Converted",
+  val whatsappBillLabel: String = "WhatsApp / Text",
+  val amortizationScheduleLabel: String = "Amortization Schedule",
+  val allAccountsLabel: String = "All Accounts",
+  val searchExpensesHint: String = "Search category, party or notes...",
+  val recurringExpenseLabel: String = "Expense",
+  val gstr3bJsonTitle: String = "GSTR-3B Summary JSON",
+  val gstr3bJsonSubtitle: String = "Outward tax, ITC & net GST payable JSON",
+  val exportCsvLabel: String = "Export CSV",
+  val exportPdfLabel: String = "Export PDF",
+  val thermalPrintReceiptLabel: String = "Thermal Print Receipt",
+  val useAppLangPdfLabel: String = "Print PDF Headings in App Language",
+  val scanBarcodeTitle: String = "Scan Barcode / QR",
+  val scanBillOcrTitle: String = "Scan Purchase / Bill OCR",
+  val voiceInvoiceTitle: String = "Voice Bill Entry",
+  val barcodeCameraHint: String = "Point camera at EAN/Code128 barcode or QR",
+  val enterBarcodeManualHint: String = "Or enter barcode / SKU manually",
+  val speakInvoiceHint: String = "Speak or type items (e.g. '2 kg sugar for Ramesh')",
+  val parseVoiceDraftLabel: String = "Create Draft Bill",
 )
 
 object AppLocalization {
@@ -655,6 +706,31 @@ object AppLocalization {
           copyLabel = "कॉपी करें",
           shareLabel = "शेयर करें",
           ),
+          wave7 = Wave7Strings(
+            verifyGstinLabel = "GSTIN सत्यापित करें",
+            fetchingGstinLabel = "खोज रहे हैं...",
+            multiBatchLabel = "बैच और समाप्ति (FEFO)",
+            addBatchLabel = "बैच जोड़ें",
+            convertedLabel = "कन्वर्ट किया गया",
+            whatsappBillLabel = "WhatsApp / संदेश",
+            amortizationScheduleLabel = "EMI किस्त अनुसूची",
+            allAccountsLabel = "सभी खाते",
+            searchExpensesHint = "श्रेणी, पार्टी या नोट्स खोजें...",
+            recurringExpenseLabel = "खर्च",
+            gstr3bJsonTitle = "GSTR-3B सारांश JSON",
+            gstr3bJsonSubtitle = "आउटवर्ड टैक्स, ITC और शुद्ध देय GST",
+            exportCsvLabel = "CSV डाउनलोड",
+            exportPdfLabel = "PDF डाउनलोड",
+            thermalPrintReceiptLabel = "रसीद थर्मल प्रिंट",
+            useAppLangPdfLabel = "PDF शीर्षक ऐप भाषा में प्रिंट करें",
+            scanBarcodeTitle = "बारकोड / QR स्कैन करें",
+            scanBillOcrTitle = "बिल OCR स्कैन करें",
+            voiceInvoiceTitle = "बोलकर बिल बनाएं",
+            barcodeCameraHint = "कैमरे को बारकोड या QR कोड की ओर रखें",
+            enterBarcodeManualHint = "या बारकोड / SKU मैन्युअल दर्ज करें",
+            speakInvoiceHint = "बोलें या लिखें (जैसे 'रमेश के लिए 2 किलो चीनी')",
+            parseVoiceDraftLabel = "ड्राफ्ट बिल बनाएं",
+          ),
         )
       "gu" ->
         AppStrings(
@@ -910,6 +986,31 @@ object AppLocalization {
           generateCodeLabel = "કોડ બનાવો",
           copyLabel = "કોપી કરો",
           shareLabel = "શેર કરો",
+          ),
+          wave7 = Wave7Strings(
+            verifyGstinLabel = "GSTIN ચકાસો",
+            fetchingGstinLabel = "શોધી રહ્યા છીએ...",
+            multiBatchLabel = "બેચ અને એક્સપાયરી (FEFO)",
+            addBatchLabel = "બેચ ઉમેરો",
+            convertedLabel = "કન્વર્ટ થયેલ",
+            whatsappBillLabel = "WhatsApp / ટેક્સ્ટ",
+            amortizationScheduleLabel = "EMI હપ્તાનું શેડ્યૂલ",
+            allAccountsLabel = "બધા ખાતા",
+            searchExpensesHint = "કેટેગરી, પાર્ટી અથવા નોંધ શોધો...",
+            recurringExpenseLabel = "ખર્ચ",
+            gstr3bJsonTitle = "GSTR-3B સારાંશ JSON",
+            gstr3bJsonSubtitle = "આઉટવર્ડ ટેક્સ, ITC અને નેટ GST",
+            exportCsvLabel = "CSV એક્સપોર્ટ",
+            exportPdfLabel = "PDF એક્સપોર્ટ",
+            thermalPrintReceiptLabel = "રસીદ થર્મલ પ્રિન્ટ",
+            useAppLangPdfLabel = "PDF શીર્ષકો એપ ભાષામાં પ્રિન્ટ કરો",
+            scanBarcodeTitle = "બારકોડ / QR સ્કેન કરો",
+            scanBillOcrTitle = "બિલ OCR સ્કેન",
+            voiceInvoiceTitle = "વોઇસ બિલ એન્ટ્રી",
+            barcodeCameraHint = "બારકોડ અથવા QR સામે કેમેરા રાખો",
+            enterBarcodeManualHint = "અથવા બારકોડ / SKU જાતે લખો",
+            speakInvoiceHint = "બોલો અથવા લખો (દા.ત. 'રમેશ માટે 2 કિલો ખાંડ')",
+            parseVoiceDraftLabel = "ડ્રાફ્ટ બિલ બનાવો",
           ),
         )
       "hig" ->
@@ -1167,6 +1268,31 @@ object AppLocalization {
           copyLabel = "Copy",
           shareLabel = "Share",
           ),
+          wave7 = Wave7Strings(
+            verifyGstinLabel = "GSTIN Verify Karo",
+            fetchingGstinLabel = "Fetching...",
+            multiBatchLabel = "Batches & Expiry (FEFO)",
+            addBatchLabel = "Batch Jodo",
+            convertedLabel = "Converted",
+            whatsappBillLabel = "WhatsApp / Text",
+            amortizationScheduleLabel = "EMI Schedule Dekho",
+            allAccountsLabel = "Sabhi Accounts",
+            searchExpensesHint = "Category, party ya notes search karo...",
+            recurringExpenseLabel = "Kharcha",
+            gstr3bJsonTitle = "GSTR-3B Summary JSON",
+            gstr3bJsonSubtitle = "Outward tax, ITC aur Net GST payable",
+            exportCsvLabel = "Export CSV",
+            exportPdfLabel = "Export PDF",
+            thermalPrintReceiptLabel = "Thermal Print Receipt",
+            useAppLangPdfLabel = "PDF Headings App Bhasha Mein",
+            scanBarcodeTitle = "Barcode / QR Scan Karo",
+            scanBillOcrTitle = "Bill OCR Scan Karo",
+            voiceInvoiceTitle = "Voice Bill Entry",
+            barcodeCameraHint = "Barcode ya QR code camera ke saamne rakhein",
+            enterBarcodeManualHint = "Ya barcode / SKU manually daalein",
+            speakInvoiceHint = "Bolein ya type karein (e.g. '2 kg sugar for Ramesh')",
+            parseVoiceDraftLabel = "Draft Bill Banao",
+          ),
         )
       else ->
         AppStrings(
@@ -1423,6 +1549,7 @@ object AppLocalization {
           copyLabel = "Copy",
           shareLabel = "Share",
           ),
+          wave7 = Wave7Strings(),
         )
     }
 

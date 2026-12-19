@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.CategoryEntity
 import com.example.data.local.GodownEntity
 import com.example.data.local.InvoiceWithLines
+import com.example.data.local.ItemBatchEntity
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
 import com.example.data.local.ItemSerialEntity
@@ -161,6 +162,9 @@ fun ItemDetailScreen(
     purchaseTaxInclusive: Boolean,
     customFieldsJson: String,
   ) -> Unit)? = null,
+  batches: List<ItemBatchEntity> = emptyList(),
+  onSaveBatch: ((itemId: String, batchNo: String, expiryMs: Long?, qtyMilli: Long, mrpPaise: Long, purchPaise: Long, salePaise: Long, existingId: String?) -> Unit)? = null,
+  onDeleteBatch: ((ItemBatchEntity) -> Unit)? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -168,6 +172,8 @@ fun ItemDetailScreen(
   var showAdjustDialog by remember { mutableStateOf(false) }
   var showAddSerialDialog by remember { mutableStateOf(false) }
   var showAddVariantDialog by remember { mutableStateOf(false) }
+  var showAddBatchDialog by remember { mutableStateOf(false) }
+  var editingBatch by remember { mutableStateOf<ItemBatchEntity?>(null) }
   var editingVariant by remember { mutableStateOf<ItemVariantEntity?>(null) }
   var showEditSheet by remember { mutableStateOf(false) }
   var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -202,6 +208,9 @@ fun ItemDetailScreen(
   }
   val itemVariants = remember(variants, item.id) {
     variants.filter { it.itemId == item.id && !it.deleted }
+  }
+  val itemBatches = remember(batches, item.id) {
+    batches.filter { it.itemId == item.id && !it.deleted }
   }
   val categoryName = remember(categories, item.categoryId) {
     categories.firstOrNull { it.id == item.categoryId }?.name.orEmpty()
@@ -328,6 +337,7 @@ fun ItemDetailScreen(
         val tabs = listOf(
           "Timeline (${itemMovements.size})",
           "Variants (${itemVariants.size})",
+          "Batches (${itemBatches.size})",
           "Godowns (${itemGodowns.size})",
           "Party Rates (${customPrices.size})",
           "Serials (${serials.size})",
@@ -427,6 +437,60 @@ fun ItemDetailScreen(
           }
         }
         2 -> {
+          if (onSaveBatch != null) {
+            item {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                OutlinedButton(
+                  onClick = { showAddBatchDialog = true },
+                  shape = RoundedCornerShape(8.dp),
+                  modifier = Modifier.testTag("add_item_batch_btn"),
+                ) {
+                  Icon(Icons.Filled.Add, contentDescription = null)
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text(strings.addBatchLabel)
+                }
+              }
+            }
+          }
+          if (itemBatches.isEmpty()) {
+            item {
+              EmptyLedgerCard(title = "No batches added", subtitle = "Track multiple batch numbers with independent expiry (FEFO) & stock.")
+            }
+          } else {
+            items(itemBatches, key = { it.id }) { b ->
+              val expText = b.expiryMs?.let { dateFmt.format(Date(it)).substringBefore(",") } ?: "No expiry"
+              FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(12.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text("${b.batchNo} • $expText", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                      "Qty ${GstCalculator.formatQty(b.qtyMilli)} ${item.unit} • Sale ${GstCalculator.formatInr(if (b.salePricePaise > 0L) b.salePricePaise else item.salePricePaise)} • MRP ${GstCalculator.formatInr(b.mrpPaise)}",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Row {
+                    if (onSaveBatch != null) {
+                      IconButton(onClick = { editingBatch = b }) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit Batch")
+                      }
+                    }
+                    if (onDeleteBatch != null) {
+                      IconButton(onClick = { onDeleteBatch(b) }) {
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Batch")
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        3 -> {
           item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
               OutlinedButton(onClick = onOpenGodowns, shape = RoundedCornerShape(8.dp)) {
@@ -452,7 +516,7 @@ fun ItemDetailScreen(
             }
           }
         }
-        3 -> {
+        4 -> {
           if (customPrices.isEmpty()) {
             item {
               EmptyLedgerCard(title = "No party-specific rates", subtitle = "Set special prices per party inside any Party Detail screen.")
@@ -469,7 +533,7 @@ fun ItemDetailScreen(
             }
           }
         }
-        4 -> {
+        5 -> {
           item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
               OutlinedButton(onClick = { showAddSerialDialog = true }, shape = RoundedCornerShape(8.dp)) {
@@ -496,7 +560,7 @@ fun ItemDetailScreen(
             }
           }
         }
-        5 -> {
+        6 -> {
           item {
             val marginPaise = (item.salePricePaise - item.purchasePricePaise).coerceAtLeast(0L)
             val marginPct = if (item.salePricePaise > 0L && item.purchasePricePaise > 0L) (marginPaise * 100.0) / item.salePricePaise else 0.0
@@ -694,6 +758,64 @@ fun ItemDetailScreen(
       dismissButton = {
         TextButton(onClick = { showDeleteConfirm = false }) { Text(strings.cancelLabel) }
       },
+    )
+  }
+
+  if ((showAddBatchDialog || editingBatch != null) && onSaveBatch != null) {
+    val targetB = editingBatch
+    var bNo by remember(targetB) { mutableStateOf(targetB?.batchNo ?: "") }
+    var bQty by remember(targetB) { mutableStateOf(GstCalculator.formatQty(targetB?.qtyMilli ?: 0L)) }
+    var bSale by remember(targetB) { mutableStateOf(GstCalculator.paiseToPlainRupees(targetB?.salePricePaise ?: item.salePricePaise)) }
+    var bMrp by remember(targetB) { mutableStateOf(GstCalculator.paiseToPlainRupees(targetB?.mrpPaise ?: item.mrpPaise)) }
+    var bExpDays by remember(targetB) {
+      mutableStateOf(
+        targetB?.expiryMs?.let { (((it - System.currentTimeMillis()) / 86_400_000L).coerceAtLeast(0L)).toString() } ?: ""
+      )
+    }
+    AlertDialog(
+      onDismissRequest = { showAddBatchDialog = false; editingBatch = null },
+      title = { Text(if (targetB == null) "${strings.addBatchLabel} • ${item.name}" else "Edit Batch • ${targetB.batchNo}") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(value = bNo, onValueChange = { bNo = it }, label = { Text("Batch / Lot # *") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("batch_no_input"))
+          OutlinedTextField(value = bQty, onValueChange = { bQty = it }, label = { Text("Batch Qty (${item.unit})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = bSale, onValueChange = { bSale = it }, label = { Text("Sale Price (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = bMrp, onValueChange = { bMrp = it }, label = { Text("MRP (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+          }
+          OutlinedTextField(
+            value = bExpDays,
+            onValueChange = { bExpDays = it.filter { c -> c.isDigit() } },
+            label = { Text("Expires in Days (Optional)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (bNo.isNotBlank()) {
+              val expMs = bExpDays.toLongOrNull()?.let { System.currentTimeMillis() + it * 86_400_000L }
+              onSaveBatch(
+                item.id,
+                bNo.trim(),
+                expMs,
+                GstCalculator.parseQtyToMilli(bQty),
+                GstCalculator.parseRupeesToPaise(bMrp),
+                targetB?.purchasePricePaise ?: item.purchasePricePaise,
+                GstCalculator.parseRupeesToPaise(bSale),
+                targetB?.id,
+              )
+              showAddBatchDialog = false
+              editingBatch = null
+            }
+          },
+          modifier = Modifier.testTag("save_item_batch_btn"),
+        ) { Text(strings.saveLabel) }
+      },
+      dismissButton = { TextButton(onClick = { showAddBatchDialog = false; editingBatch = null }) { Text(strings.cancelLabel) } },
     )
   }
 }

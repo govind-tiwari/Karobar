@@ -12,6 +12,7 @@ import com.example.data.local.InvoiceLineEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
+import com.example.data.local.ItemBatchEntity
 import com.example.data.local.ItemSerialEntity
 import com.example.data.local.ItemVariantEntity
 import com.example.data.local.LekhaDao
@@ -65,9 +66,10 @@ object BackupAndImportManager {
     partyAddresses: List<PartyAddressEntity> = emptyList(),
     itemVariants: List<ItemVariantEntity> = emptyList(),
     expenseLines: List<ExpenseLineEntity> = emptyList(),
+    itemBatches: List<ItemBatchEntity> = emptyList(),
   ): String {
     val root = JSONObject()
-    root.put("schemaVersion", 3)
+    root.put("schemaVersion", 4)
     root.put("exportedAtMs", System.currentTimeMillis())
     root.put(
       "business",
@@ -153,6 +155,10 @@ object BackupAndImportManager {
             put("openingBalancePaise", a.openingBalancePaise)
             put("currentBalancePaise", a.currentBalancePaise)
             put("isDefault", a.isDefault)
+            put("loanInterestRateBps", a.loanInterestRateBps)
+            put("loanTenureMonths", a.loanTenureMonths)
+            put("loanEmiDay", a.loanEmiDay)
+            put("loanStartMs", a.loanStartMs)
           }
         }
       ),
@@ -544,6 +550,19 @@ object BackupAndImportManager {
         }
       ),
     )
+    root.put(
+      "itemBatches",
+      JSONArray(
+        itemBatches.filter { !it.deleted }.map { b ->
+          JSONObject().apply {
+            put("id", b.id); put("itemId", b.itemId); put("batchNo", b.batchNo)
+            b.expiryMs?.let { put("expiryMs", it) }
+            put("qtyMilli", b.qtyMilli); put("mrpPaise", b.mrpPaise)
+            put("purchasePricePaise", b.purchasePricePaise); put("salePricePaise", b.salePricePaise)
+          }
+        }
+      ),
+    )
     return root.toString(2)
   }
 
@@ -663,6 +682,10 @@ object BackupAndImportManager {
                 openingBalancePaise = o.optLong("openingBalancePaise"),
                 currentBalancePaise = o.optLong("currentBalancePaise"),
                 isDefault = o.optBoolean("isDefault", false),
+                loanInterestRateBps = o.optInt("loanInterestRateBps", 0),
+                loanTenureMonths = o.optInt("loanTenureMonths", 0),
+                loanEmiDay = o.optInt("loanEmiDay", 5),
+                loanStartMs = o.optLong("loanStartMs", 0L),
                 syncStatus = SyncStatus.PENDING_UPSERT,
                 clientUpdatedAtMs = now,
               )
@@ -1188,6 +1211,27 @@ object BackupAndImportManager {
             )
           )
           extras++
+        }
+      }
+
+      root.optJSONArray("itemBatches")?.let { arr ->
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          val batchNo = o.optString("batchNo").trim()
+          if (batchNo.isNotEmpty()) {
+            dao.upsertItemBatch(
+              ItemBatchEntity(
+                id = o.optString("id").ifBlank { LekhaDao.newId() },
+                userId = userId, businessId = bizId,
+                itemId = o.optString("itemId"), batchNo = batchNo,
+                expiryMs = if (o.has("expiryMs") && !o.isNull("expiryMs")) o.optLong("expiryMs") else null,
+                qtyMilli = o.optLong("qtyMilli", 0L), mrpPaise = o.optLong("mrpPaise", 0L),
+                purchasePricePaise = o.optLong("purchasePricePaise", 0L), salePricePaise = o.optLong("salePricePaise", 0L),
+                syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now,
+              )
+            )
+            extras++
+          }
         }
       }
 

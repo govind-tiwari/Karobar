@@ -167,6 +167,7 @@ data class InvoiceExtendedConfig(
   val customColumnHeaders: List<String> = emptyList(),
   val invoiceCopyLabel: String = "Original for Recipient",
   val posAutoPrint: Boolean = false,
+  val useAppLanguageOnPdf: Boolean = false,
 )
 
 object BusinessConfigCodec {
@@ -229,6 +230,7 @@ object BusinessConfigCodec {
         customColumnHeaders = cols.take(3),
         invoiceCopyLabel = obj.optString("invoiceCopyLabel", "Original for Recipient").ifBlank { "Original for Recipient" },
         posAutoPrint = obj.optBoolean("posAutoPrint", false),
+        useAppLanguageOnPdf = obj.optBoolean("useAppLanguageOnPdf", false),
       )
     }.getOrDefault(InvoiceExtendedConfig())
   }
@@ -238,6 +240,7 @@ object BusinessConfigCodec {
       put("customColumnHeaders", org.json.JSONArray(cfg.customColumnHeaders.map { it.trim() }.filter { it.isNotEmpty() }.take(3)))
       put("invoiceCopyLabel", cfg.invoiceCopyLabel.trim().ifBlank { "Original for Recipient" })
       put("posAutoPrint", cfg.posAutoPrint)
+      put("useAppLanguageOnPdf", cfg.useAppLanguageOnPdf)
     }.toString()
 
   fun parseExtraCharges(json: String): List<NamedChargeItem> {

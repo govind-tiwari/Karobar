@@ -13,6 +13,7 @@ import com.example.data.local.InvoiceLineEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
+import com.example.data.local.ItemBatchEntity
 import com.example.data.local.ItemSerialEntity
 import com.example.data.local.ItemVariantEntity
 import com.example.data.local.JoinedBusinessEntity
@@ -542,6 +543,11 @@ class FirestoreSyncRepository(
         dao.markItemVariantSyncStatus(variant.id, SyncStatus.SYNCED)
         count++
       }
+      for (batch in dao.getDirtyItemBatchesForBusiness(businessId)) {
+        pushItemBatch(ownerUid, batch)
+        dao.markItemBatchSyncStatus(batch.id, SyncStatus.SYNCED)
+        count++
+      }
     }
 
     if (role.canRecordPaymentsAndExpenses) {
@@ -703,6 +709,11 @@ class FirestoreSyncRepository(
     for (variant in dao.getDirtyItemVariants(userId)) {
       pushItemVariant(userId, variant)
       dao.markItemVariantSyncStatus(variant.id, SyncStatus.SYNCED)
+      count++
+    }
+    for (batch in dao.getDirtyItemBatches(userId)) {
+      pushItemBatch(userId, batch)
+      dao.markItemBatchSyncStatus(batch.id, SyncStatus.SYNCED)
       count++
     }
     for (expLine in dao.getDirtyExpenseLines(userId)) {
@@ -1295,6 +1306,10 @@ class FirestoreSyncRepository(
         "openingBalancePaise" to acc.openingBalancePaise,
         "currentBalancePaise" to acc.currentBalancePaise,
         "isDefault" to acc.isDefault,
+        "loanInterestRateBps" to acc.loanInterestRateBps,
+        "loanTenureMonths" to acc.loanTenureMonths,
+        "loanEmiDay" to acc.loanEmiDay,
+        "loanStartMs" to acc.loanStartMs,
         "deleted" to (acc.deleted || acc.syncStatus == SyncStatus.PENDING_DELETE),
         "clientUpdatedAtMs" to acc.clientUpdatedAtMs,
         "updatedAt" to FieldValue.serverTimestamp(),
@@ -1644,6 +1659,15 @@ class FirestoreSyncRepository(
         val local = dao.getItemVariantById(remote.id)
         if (local == null || (local.syncStatus == SyncStatus.SYNCED && remote.clientUpdatedAtMs > local.clientUpdatedAtMs)) {
           dao.upsertItemVariant(remote)
+          pulled++
+        }
+      }
+
+      for (doc in bizRef.collection("itemBatches").get().await().documents) {
+        val remote = docToItemBatch(doc, userId, remoteBiz.id) ?: continue
+        val local = dao.getItemBatchById(remote.id)
+        if (local == null || (local.syncStatus == SyncStatus.SYNCED && remote.clientUpdatedAtMs > local.clientUpdatedAtMs)) {
+          dao.upsertItemBatch(remote)
           pulled++
         }
       }
@@ -2103,6 +2127,10 @@ class FirestoreSyncRepository(
       openingBalancePaise = doc.getLong("openingBalancePaise") ?: 0L,
       currentBalancePaise = doc.getLong("currentBalancePaise") ?: 0L,
       isDefault = doc.getBoolean("isDefault") ?: false,
+      loanInterestRateBps = (doc.getLong("loanInterestRateBps") ?: 0L).toInt(),
+      loanTenureMonths = (doc.getLong("loanTenureMonths") ?: 0L).toInt(),
+      loanEmiDay = (doc.getLong("loanEmiDay") ?: 5L).toInt(),
+      loanStartMs = doc.getLong("loanStartMs") ?: 0L,
       deleted = doc.getBoolean("deleted") ?: false,
       syncStatus = SyncStatus.SYNCED,
       clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
@@ -2287,6 +2315,29 @@ class FirestoreSyncRepository(
       itemName = doc.getString("itemName") ?: "", qtyMilli = doc.getLong("qtyMilli") ?: 1000L,
       ratePaise = doc.getLong("ratePaise") ?: 0L, taxRateBps = (doc.getLong("taxRateBps") ?: 0L).toInt(),
       amountPaise = doc.getLong("amountPaise") ?: 0L, deleted = doc.getBoolean("deleted") ?: false,
+      syncStatus = SyncStatus.SYNCED, clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
+    )
+  }
+
+  private suspend fun pushItemBatch(userId: String, batch: ItemBatchEntity) {
+    val ref = db.collection("users").document(userId).collection("businesses").document(batch.businessId).collection("itemBatches").document(batch.id)
+    val payload = mapOf(
+      "userId" to userId, "businessId" to batch.businessId, "itemId" to batch.itemId, "batchNo" to batch.batchNo,
+      "expiryMs" to batch.expiryMs, "qtyMilli" to batch.qtyMilli, "mrpPaise" to batch.mrpPaise,
+      "purchasePricePaise" to batch.purchasePricePaise, "salePricePaise" to batch.salePricePaise,
+      "deleted" to batch.deleted, "clientUpdatedAtMs" to batch.clientUpdatedAtMs, "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null }
+    ref.set(payload).await()
+  }
+
+  private fun docToItemBatch(doc: DocumentSnapshot, userId: String, businessId: String): ItemBatchEntity? {
+    val itemId = doc.getString("itemId") ?: return null
+    val batchNo = doc.getString("batchNo") ?: return null
+    return ItemBatchEntity(
+      id = doc.id, userId = userId, businessId = businessId, itemId = itemId, batchNo = batchNo,
+      expiryMs = doc.getLong("expiryMs"), qtyMilli = doc.getLong("qtyMilli") ?: 0L,
+      mrpPaise = doc.getLong("mrpPaise") ?: 0L, purchasePricePaise = doc.getLong("purchasePricePaise") ?: 0L,
+      salePricePaise = doc.getLong("salePricePaise") ?: 0L, deleted = doc.getBoolean("deleted") ?: false,
       syncStatus = SyncStatus.SYNCED, clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
     )
   }

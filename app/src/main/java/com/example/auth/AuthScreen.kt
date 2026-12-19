@@ -126,7 +126,7 @@ fun AuthScreen(
       ) {
         Image(
           painter = painterResource(id = R.drawable.img_auth_hero),
-          contentDescription = "LekhaBill GST invoicing and ledger illustration",
+          contentDescription = "Karobar GST invoicing and ledger illustration",
           modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(22.dp)),
           contentScale = ContentScale.Crop,
         )
@@ -135,7 +135,7 @@ fun AuthScreen(
       Spacer(modifier = Modifier.height(24.dp))
 
       Text(
-        text = "LekhaBill",
+        text = "Karobar",
         style = MaterialTheme.typography.displaySmall,
         color = MaterialTheme.colorScheme.primary,
       )

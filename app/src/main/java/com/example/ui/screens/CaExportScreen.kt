@@ -78,11 +78,12 @@ fun CaExportScreen(
   var caEmail by remember { mutableStateOf("") }
   var preset by remember { mutableStateOf(ReportDateRangePreset.THIS_MONTH) }
   var includeGstr1 by remember { mutableStateOf(true) }
+  var includeGstr3b by remember { mutableStateOf(true) }
   var includeExcel by remember { mutableStateOf(true) }
   var includeTally by remember { mutableStateOf(true) }
   var includeCsvs by remember { mutableStateOf(true) }
   var exportedMsg by remember { mutableStateOf<String?>(null) }
-  val hasAnyFormat = includeGstr1 || includeExcel || includeTally || includeCsvs
+  val hasAnyFormat = includeGstr1 || includeGstr3b || includeExcel || includeTally || includeCsvs
 
   val (startMs, endMs) = remember(preset) { resolveReportDateBounds(preset, null, null) }
   val filteredVouchers = remember(invoices, startMs, endMs) {
@@ -148,6 +149,7 @@ fun CaExportScreen(
                 includeExcel = includeExcel,
                 includeTallyXml = includeTally,
                 includeCsvs = includeCsvs,
+                includeGstr3b = includeGstr3b,
               )
               InvoicePdfGenerator.shareBinaryExportFile(
                 context = context,
@@ -227,6 +229,14 @@ fun CaExportScreen(
             subtitle = strings.gstr1JsonSubtitle,
             checked = includeGstr1,
             onCheckedChange = { includeGstr1 = it },
+            showDivider = true,
+          )
+          ActionTileRow(
+            icon = Icons.Filled.Description,
+            title = strings.gstr3bJsonTitle,
+            subtitle = strings.gstr3bJsonSubtitle,
+            checked = includeGstr3b,
+            onCheckedChange = { includeGstr3b = it },
             showDivider = true,
           )
           ActionTileRow(

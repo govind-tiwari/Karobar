@@ -383,6 +383,10 @@ data class BankAccountEntity(
   val openingBalancePaise: Long = 0L,
   val currentBalancePaise: Long = 0L,
   val isDefault: Boolean = false,
+  val loanInterestRateBps: Int = 0,
+  val loanTenureMonths: Int = 0,
+  val loanEmiDay: Int = 5,
+  val loanStartMs: Long = 0L,
   val deleted: Boolean = false,
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
@@ -675,4 +679,25 @@ data class JoinedBusinessEntity(
   val inviteCode: String = "",
   val active: Boolean = true,
   val joinedAtMs: Long = System.currentTimeMillis(),
+)
+
+/** Multi-batch inventory tracking with independent stock, pricing, and expiry (FEFO). */
+@Entity(
+  tableName = "item_batches",
+  indices = [Index("businessId"), Index("itemId"), Index("userId")],
+)
+data class ItemBatchEntity(
+  @PrimaryKey val id: String,
+  val userId: String,
+  val businessId: String,
+  val itemId: String,
+  val batchNo: String,
+  val expiryMs: Long? = null,
+  val qtyMilli: Long = 0L,
+  val mrpPaise: Long = 0L,
+  val purchasePricePaise: Long = 0L,
+  val salePricePaise: Long = 0L,
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )

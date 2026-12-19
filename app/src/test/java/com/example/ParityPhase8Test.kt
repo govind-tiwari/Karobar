@@ -33,6 +33,7 @@ import com.example.data.local.ExpenseLineEntity
 import com.example.data.local.InvoiceEntity
 import com.example.data.local.InvoiceLineEntity
 import com.example.data.local.InvoiceWithLines
+import com.example.data.local.ItemBatchEntity
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemVariantEntity
 import com.example.data.local.JoinedBusinessEntity
@@ -40,21 +41,27 @@ import com.example.data.local.LekhaDatabase
 import com.example.data.local.PartyAddressEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PaymentEntity
+import com.example.data.local.RecurringTemplateEntity
 import com.example.data.local.StaffAttendanceEntity
 import com.example.data.local.StaffMemberEntity
 import com.example.data.local.StaffSalaryPaymentEntity
 import com.example.data.local.VoucherSequenceEntity
+import com.example.data.remote.FreePublicApis
 import com.example.domain.BusinessConfigCodec
 import com.example.domain.BusinessCustomConfig
 import com.example.domain.InvoiceExtendedConfig
 import com.example.domain.InvoiceTheme
 import com.example.domain.NamedChargeItem
 import com.example.domain.OfflineProductLibrary
+import com.example.domain.RecurringLineSpec
+import com.example.domain.RecurringScheduleHelper
 import com.example.domain.ReportsAndComplianceEngine
 import com.example.domain.StaffRole
 import com.example.domain.VoucherType
 import com.example.pdf.EscPosThermalPrinter
 import com.example.pdf.InvoicePdfGenerator
+import com.example.pdf.InvoiceRenderOptions
+import com.example.pdf.pdfLabelsFor
 import com.example.pdf.QrAndBarcodeHelper
 import com.example.auth.AuthScreen
 import com.example.ui.AppLocalization
@@ -1401,6 +1408,347 @@ class ParityPhase8Test {
       assertTrue(s.themeAccentTitle.isNotBlank())
       assertTrue(s.itemDetailTitle.isNotBlank())
       assertTrue(s.shareCardPdfLabel.isNotBlank())
+      assertTrue(s.verifyGstinLabel.isNotBlank())
+      assertTrue(s.multiBatchLabel.isNotBlank())
+      assertTrue(s.convertedLabel.isNotBlank())
+      assertTrue(s.whatsappBillLabel.isNotBlank())
+      assertTrue(s.amortizationScheduleLabel.isNotBlank())
+      assertTrue(s.gstr3bJsonTitle.isNotBlank())
+      assertTrue(s.useAppLangPdfLabel.isNotBlank())
+      assertTrue(s.scanBarcodeTitle.isNotBlank())
     }
+  }
+
+  @Test
+  fun freePublicApis_parseGstinResponse_extractsLegalTradeNameAndStructuredAddress() {
+    val sampleJson =
+      """
+      {
+        "success": true,
+        "credits_used": 0.0,
+        "credits_remaining": null,
+        "data": {
+          "gstin": "10AFDPO0092A1ZB",
+          "lgnm": "LAL BIHARI OJHA",
+          "tradeNam": "Om Shree Lakshmipati Enterprises",
+          "sts": "Active",
+          "rgdt": "17/09/2022",
+          "ctb": "Proprietorship",
+          "dty": "Regular",
+          "nba": ["Retail Business", "Wholesale Business"],
+          "einvoiceStatus": "No",
+          "pradr": {
+            "adr": "Ground Floor, Adarsh Colony, Patna, Bihar, 800027"
+          },
+          "principal_address": "Ground Floor, Adarsh Colony, Patna, Bihar, 800027",
+          "structured_address": {
+            "address_line1": "Ground Floor",
+            "address_line2": "Adarsh Colony",
+            "city": "Patna",
+            "state": "Bihar",
+            "pincode": "800027"
+          }
+        }
+      }
+      """.trimIndent()
+    val parsed = FreePublicApis.parseGstinResponse(sampleJson)
+    assertEquals("10AFDPO0092A1ZB", parsed.gstin)
+    assertEquals("LAL BIHARI OJHA", parsed.legalName)
+    assertEquals("Om Shree Lakshmipati Enterprises", parsed.tradeName)
+    assertEquals("Active", parsed.status)
+    assertEquals("10", parsed.stateCode)
+    assertEquals("Bihar", parsed.stateName)
+    assertEquals("Patna", parsed.city)
+    assertEquals("800027", parsed.pincode)
+    assertEquals("Proprietorship", parsed.constitution)
+    assertEquals("Regular", parsed.taxpayerType)
+  }
+
+  @Test
+  fun migration8To9_addsLoanTermsToBankAccountsAndCreatesItemBatchesTable() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dbName = "parity_mig_8_9.db"
+    context.deleteDatabase(dbName)
+    val helper =
+      FrameworkSQLiteOpenHelperFactory().create(
+        SupportSQLiteOpenHelper.Configuration.builder(context)
+          .name(dbName)
+          .callback(
+            object : SupportSQLiteOpenHelper.Callback(8) {
+              override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                  "CREATE TABLE bank_accounts (id TEXT NOT NULL PRIMARY KEY, userId TEXT NOT NULL, businessId TEXT NOT NULL, accountType TEXT NOT NULL DEFAULT 'BANK', aliasName TEXT NOT NULL, accountNoMasked TEXT NOT NULL DEFAULT '', ifsc TEXT NOT NULL DEFAULT '', bankName TEXT NOT NULL DEFAULT '', branchName TEXT NOT NULL DEFAULT '', upiId TEXT NOT NULL DEFAULT '', openingBalancePaise INTEGER NOT NULL DEFAULT 0, currentBalancePaise INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, syncStatus TEXT NOT NULL DEFAULT 'SYNCED', clientUpdatedAtMs INTEGER NOT NULL DEFAULT 0)"
+                )
+                db.execSQL(
+                  "INSERT INTO bank_accounts (id, userId, businessId, accountType, aliasName) VALUES ('acc1','u1','b1','LOAN','OD Loan')"
+                )
+              }
+
+              override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            }
+          )
+          .build()
+      )
+    val db = helper.writableDatabase
+    LekhaDatabase.MIGRATION_8_9.migrate(db)
+
+    db.query("SELECT aliasName, loanInterestRateBps, loanTenureMonths, loanEmiDay, loanStartMs FROM bank_accounts WHERE id = 'acc1'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("OD Loan", c.getString(0))
+      assertEquals(0, c.getInt(1))
+      assertEquals(0, c.getInt(2))
+      assertEquals(5, c.getInt(3))
+      assertEquals(0L, c.getLong(4))
+    }
+    db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='item_batches'").use { c ->
+      assertTrue(c.moveToFirst())
+    }
+    db.close()
+    context.deleteDatabase(dbName)
+  }
+
+  @Test
+  fun dao_fefoBatchDeductionCategoryCleanupAndVoucherConvertedStatus() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val memDb = Room.inMemoryDatabaseBuilder(context, LekhaDatabase::class.java).allowMainThreadQueries().build()
+    val dao = memDb.lekhaDao()
+
+    dao.upsertBusiness(BusinessEntity(id = "b1", userId = "u1", legalName = "Karobar Stores"))
+    val cat = CategoryEntity(id = "cat1", userId = "u1", businessId = "b1", name = "Pharma", categoryType = "ITEM")
+    dao.upsertCategory(cat)
+    dao.upsertParty(PartyEntity(id = "p1", userId = "u1", businessId = "b1", name = "Asha Medical", categoryId = "cat1"))
+    dao.upsertItem(ItemEntity(id = "it1", userId = "u1", businessId = "b1", name = "Syrup 100ml", categoryId = "cat1", stockQtyMilli = 7_000L, salePricePaise = 10_000L))
+    dao.upsertItemBatch(ItemBatchEntity(id = "bat1", userId = "u1", businessId = "b1", itemId = "it1", batchNo = "B-OLD", expiryMs = 1_700_000_000_000L, qtyMilli = 2_000L))
+    dao.upsertItemBatch(ItemBatchEntity(id = "bat2", userId = "u1", businessId = "b1", itemId = "it1", batchNo = "B-NEW", expiryMs = 1_800_000_000_000L, qtyMilli = 5_000L))
+
+    val quote = InvoiceEntity(
+      id = "q1",
+      userId = "u1",
+      businessId = "b1",
+      voucherType = VoucherType.QUOTATION.code,
+      partyId = "p1",
+      partyName = "Asha Medical",
+      partyStateCode = "27",
+      invoiceNumber = "QTN-1",
+      invoiceSeq = 1L,
+      invoiceDateMs = 1_700_000_000_000L,
+      supplyType = "INTRA",
+      gstInvoice = true,
+      subtotalPaise = 10_000L,
+      discountPaise = 0L,
+      additionalChargesPaise = 0L,
+      cgstPaise = 0L,
+      sgstPaise = 0L,
+      igstPaise = 0L,
+      roundOffPaise = 0L,
+      grandTotalPaise = 10_000L,
+      paidPaise = 0L,
+      status = "OPEN",
+    )
+    dao.createInvoiceAtomically(quote, emptyList(), null)
+    dao.markInvoiceConverted("q1", 1_700_000_010_000L)
+    assertEquals("CONVERTED", dao.getInvoiceWithLines("q1")?.invoice?.status)
+
+    val sale = InvoiceEntity(
+      id = "inv_fefo",
+      userId = "u1",
+      businessId = "b1",
+      voucherType = VoucherType.SALES_INVOICE.code,
+      partyId = "p1",
+      partyName = "Asha Medical",
+      partyStateCode = "27",
+      invoiceNumber = "INV-1",
+      invoiceSeq = 1L,
+      invoiceDateMs = 1_700_000_020_000L,
+      supplyType = "INTRA",
+      gstInvoice = true,
+      subtotalPaise = 30_000L,
+      discountPaise = 0L,
+      additionalChargesPaise = 0L,
+      cgstPaise = 0L,
+      sgstPaise = 0L,
+      igstPaise = 0L,
+      roundOffPaise = 0L,
+      grandTotalPaise = 30_000L,
+      paidPaise = 0L,
+      status = "UNPAID",
+      sourceVoucherId = "q1",
+    )
+    val line = InvoiceLineEntity(
+      id = "ln_fefo",
+      invoiceId = "inv_fefo",
+      itemId = "it1",
+      name = "Syrup 100ml",
+      hsnSac = "3004",
+      unit = "PCS",
+      qtyMilli = 3_000L,
+      ratePaise = 10_000L,
+      discountPaise = 0L,
+      taxRateBps = 0,
+      batchNo = "",
+      taxablePaise = 30_000L,
+      cgstPaise = 0L,
+      sgstPaise = 0L,
+      igstPaise = 0L,
+      totalPaise = 30_000L,
+    )
+    dao.createInvoiceAtomically(sale, listOf(line), null)
+    assertEquals(0L, dao.getItemBatchById("bat1")?.qtyMilli)
+    assertEquals(4_000L, dao.getItemBatchById("bat2")?.qtyMilli)
+
+    dao.deleteCategoryAndClearRefsAtomically(cat)
+    assertEquals("", dao.getItemById("it1")?.categoryId)
+    assertEquals("", dao.getPartyById("p1")?.categoryId)
+
+    memDb.close()
+    Unit
+  }
+
+  @Test
+  fun reportsAndRecurringExpenseAndPaymentReceiptAndHindiPdf_workEndToEnd() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val memDb = Room.inMemoryDatabaseBuilder(context, LekhaDatabase::class.java).allowMainThreadQueries().build()
+    val dao = memDb.lekhaDao()
+
+    val biz = BusinessEntity(id = "b1", userId = "u1", legalName = "Karobar Mart", gstin = "27AABCU9603R1ZM", stateCode = "27", stateName = "Maharashtra")
+    dao.upsertBusiness(biz)
+
+    val tpl = RecurringTemplateEntity(
+      id = "rec_exp",
+      userId = "u1",
+      businessId = "b1",
+      title = "Monthly Shop Rent",
+      voucherType = "EXPENSE",
+      partyId = "p_landlord",
+      partyName = "Sharma Estates",
+      frequency = "MONTHLY",
+      intervalCount = 1,
+      nextRunMs = System.currentTimeMillis() - 60_000L,
+      linesJson = RecurringScheduleHelper.encodeLines(
+        listOf(RecurringLineSpec(itemId = "", name = "Shop Rent", hsnSac = "9972", unit = "NOS", qtyMilli = 1_000L, ratePaise = 1_500_000L, taxRateBps = 0))
+      ),
+      active = true,
+    )
+    dao.upsertRecurringTemplate(tpl)
+    val generated = RecurringScheduleHelper.processDueTemplates(dao)
+    assertEquals(1, generated)
+    val expenses = dao.observeExpenses("u1", "b1").first()
+    assertEquals(1, expenses.size)
+    assertEquals(1_500_000L, expenses.first().amountPaise)
+
+    val gstr3bJson = ReportsAndComplianceEngine.buildGstr3bJson(biz, emptyList(), expenses, "042026")
+    assertTrue(gstr3bJson.contains("\"ret_period\""))
+    assertTrue(gstr3bJson.contains("\"itc_elg\""))
+
+    val zipBytes = ReportsAndComplianceEngine.buildCaBundleZip(
+      business = biz,
+      periodLabel = "THIS_MONTH",
+      caName = "CA Verma",
+      caEmail = "",
+      vouchers = emptyList(),
+      expenses = expenses,
+      parties = emptyList(),
+      items = emptyList(),
+      bankAccounts = emptyList(),
+      partyBalances = emptyList(),
+      includeGstr3b = true,
+    )
+    val entryNames = mutableListOf<String>()
+    ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+      while (true) {
+        val e = zis.nextEntry ?: break
+        entryNames += e.name
+        zis.closeEntry()
+      }
+    }
+    assertTrue(entryNames.any { it.startsWith("01B_GSTR3B_Summary_") && it.endsWith(".json") })
+
+    val pay = PaymentEntity(
+      id = "pay_rec",
+      userId = "u1",
+      businessId = "b1",
+      partyId = "p1",
+      partyName = "Kiran Traders",
+      direction = "IN",
+      paymentMode = "UPI",
+      receiptNumber = "REC-007",
+      amountPaise = 250_000L,
+      paymentDateMs = 1_700_000_000_000L,
+    )
+    val thermalBytes = EscPosThermalPrinter.buildPaymentReceiptBytes(biz, pay, null, 58, includeRasterImages = false)
+    val thermalText = String(thermalBytes, Charsets.US_ASCII)
+    assertTrue(thermalText.contains("REC-007"))
+    assertTrue(thermalText.contains("Kiran Traders"))
+
+    val invWithLines = InvoiceWithLines(
+      invoice = InvoiceEntity(
+        id = "inv_hi",
+        userId = "u1",
+        businessId = "b1",
+        partyId = "p1",
+        partyName = "Kiran Traders",
+        partyStateCode = "27",
+        invoiceNumber = "INV-HI-1",
+        invoiceSeq = 1L,
+        invoiceDateMs = 1_700_000_000_000L,
+        supplyType = "INTRA",
+        gstInvoice = true,
+        subtotalPaise = 10_000L,
+        discountPaise = 0L,
+        additionalChargesPaise = 0L,
+        cgstPaise = 900L,
+        sgstPaise = 900L,
+        igstPaise = 0L,
+        roundOffPaise = 0L,
+        grandTotalPaise = 11_800L,
+        paidPaise = 0L,
+        status = "UNPAID",
+      ),
+      lines = emptyList(),
+    )
+    val hiPdf = pdfLabelsFor("hi")
+    assertEquals("आइटम", hiPdf.item)
+    assertEquals("कुल राशि (INR)", hiPdf.grandTotal)
+    val guPdf = pdfLabelsFor("gu")
+    assertEquals("આઇટમ", guPdf.item)
+    val higPdf = pdfLabelsFor("hig")
+    assertEquals("Baaki Balance", higPdf.balanceDue)
+
+    memDb.close()
+    Unit
+  }
+
+  @Test
+  fun wave7Ui_itemBatchesTabAndCashBankFilterRenderCorrectly() {
+    val item = ItemEntity(id = "it1", userId = "u1", businessId = "b1", name = "Paracetamol 500mg", stockQtyMilli = 5_000L, salePricePaise = 2_000L)
+    val batch = ItemBatchEntity(id = "bat1", userId = "u1", businessId = "b1", itemId = "it1", batchNo = "BATCH-A1", qtyMilli = 5_000L, mrpPaise = 2_500L)
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        ItemDetailScreen(
+          item = item,
+          categories = emptyList(),
+          godowns = emptyList(),
+          itemGodownStocks = emptyList(),
+          stockMovements = emptyList(),
+          itemSerials = emptyList(),
+          partyItemPrices = emptyList(),
+          parties = emptyList(),
+          invoices = emptyList(),
+          onBack = {},
+          onEditItem = {},
+          onDeleteItem = {},
+          onAdjustStock = { _, _ -> },
+          onAddSerial = { _, _ -> },
+          onOpenGodowns = {},
+          batches = listOf(batch),
+          onSaveBatch = { _, _, _, _, _, _, _, _ -> },
+          onDeleteBatch = {},
+          strings = AppLocalization.forLang("en"),
+        )
+      }
+    }
+    composeTestRule.onNodeWithText("Batches (1)").performClick()
+    composeTestRule.onNodeWithTag("add_item_batch_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithText("BATCH-A1", substring = true).assertIsDisplayed()
   }
 }

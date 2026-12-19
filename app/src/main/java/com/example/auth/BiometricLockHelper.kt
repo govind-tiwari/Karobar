@@ -36,7 +36,7 @@ object BiometricLockHelper {
       )
     val info =
       BiometricPrompt.PromptInfo.Builder()
-        .setTitle("Unlock LekhaBill")
+        .setTitle("Unlock Karobar")
         .setSubtitle("Verify your fingerprint, face, or device PIN")
         .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
         .build()

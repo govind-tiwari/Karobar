@@ -128,6 +128,7 @@ fun InvoiceSettingsScreen(
   var col3 by remember(initialExt) { mutableStateOf(initialExt.customColumnHeaders.getOrElse(2) { "" }) }
   var copyLabel by remember(initialExt) { mutableStateOf(initialExt.invoiceCopyLabel) }
   var posAutoPrint by remember(initialExt) { mutableStateOf(initialExt.posAutoPrint) }
+  var useAppLanguageOnPdf by remember(initialExt) { mutableStateOf(initialExt.useAppLanguageOnPdf) }
   var editingVoucherSeq by remember { mutableStateOf<VoucherType?>(null) }
 
   val paletteSwatches = listOf("#4C3CCE", "#DB631A", "#0B6A9F", "#407400", "#840BB2", "#C11111", "#111827")
@@ -160,6 +161,7 @@ fun InvoiceSettingsScreen(
                   customColumnHeaders = headers,
                   invoiceCopyLabel = copyLabel,
                   posAutoPrint = posAutoPrint,
+                  useAppLanguageOnPdf = useAppLanguageOnPdf,
                 )
               )
               if (onSaveSettingsWithConfig != null) {
@@ -420,6 +422,18 @@ fun InvoiceSettingsScreen(
                 Text("Open thermal/PDF print chooser right after POS Save & Print", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
               }
               Switch(checked = posAutoPrint, onCheckedChange = { posAutoPrint = it })
+            }
+            HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(strings.useAppLangPdfLabel, style = MaterialTheme.typography.titleSmall)
+                Text("Translate PDF invoice headings into selected app language", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              Switch(
+                checked = useAppLanguageOnPdf,
+                onCheckedChange = { useAppLanguageOnPdf = it },
+                modifier = Modifier.testTag("use_app_lang_pdf_switch"),
+              )
             }
           }
         }

@@ -82,6 +82,7 @@ import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
 import com.example.data.local.GodownEntity
 import com.example.data.local.InvoiceWithLines
+import com.example.data.local.ItemBatchEntity
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemSerialEntity
 import com.example.data.local.ItemVariantEntity
@@ -223,6 +224,7 @@ fun CreateInvoiceScreen(
   ) -> Unit)? = null,
   partyAddresses: List<PartyAddressEntity> = emptyList(),
   itemVariants: List<ItemVariantEntity> = emptyList(),
+  itemBatches: List<ItemBatchEntity> = emptyList(),
   onUpdateVoucherFull: ((
     invoiceId: String,
     party: PartyEntity,
@@ -2009,6 +2011,7 @@ fun CreateInvoiceScreen(
       partyItemPrices = partyItemPrices,
       itemSerials = itemSerials,
       itemVariants = itemVariants,
+      itemBatches = itemBatches,
       godownId = selectedGodownId,
       customColumnHeaders = invExtConfig.customColumnHeaders,
       strings = strings,
@@ -2220,6 +2223,7 @@ private fun AddInvoiceLineBottomSheet(
   partyItemPrices: List<PartyItemPriceEntity> = emptyList(),
   itemSerials: List<ItemSerialEntity> = emptyList(),
   itemVariants: List<ItemVariantEntity> = emptyList(),
+  itemBatches: List<ItemBatchEntity> = emptyList(),
   godownId: String = "",
   customColumnHeaders: List<String> = emptyList(),
   strings: AppStrings = AppLocalization.forLang("en"),
@@ -2586,6 +2590,34 @@ private fun AddInvoiceLineBottomSheet(
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
+      }
+
+      val matchingBatches =
+        remember(itemBatches, selectedItemId) {
+          if (selectedItemId.isBlank()) emptyList()
+          else itemBatches.filter { it.itemId == selectedItemId && !it.deleted }
+        }
+      if (matchingBatches.isNotEmpty()) {
+        Text(strings.multiBatchLabel, style = MaterialTheme.typography.labelMedium)
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          matchingBatches.forEachIndexed { idx, b ->
+            FilterChip(
+              selected = batchNo == b.batchNo,
+              onClick = {
+                batchNo = b.batchNo
+                if (b.salePricePaise > 0L && !isPurchaseVoucher) {
+                  rateText = GstCalculator.paiseToPlainRupees(b.salePricePaise)
+                  rateManuallyEdited = true
+                }
+              },
+              label = { Text("${if (idx == 0) "FEFO • " else ""}${b.batchNo} (${GstCalculator.formatQty(b.qtyMilli)})") },
+              modifier = Modifier.testTag("pick_batch_${b.batchNo}"),
+            )
+          }
+        }
       }
 
       Text("GST Slab", style = MaterialTheme.typography.labelMedium)

@@ -323,6 +323,70 @@ object EscPosThermalPrinter {
     return out.toByteArray()
   }
 
+  /**
+   * Builds ESC/POS receipt bytes for a standalone Payment In / Out receipt voucher.
+   */
+  fun buildPaymentReceiptBytes(
+    business: BusinessEntity,
+    payment: com.example.data.local.PaymentEntity,
+    party: com.example.data.local.PartyEntity?,
+    paperWidthMm: Int = 80,
+    includeRasterImages: Boolean = true,
+  ): ByteArray {
+    val cols = if (paperWidthMm <= 58) 32 else 48
+    val maxImgW = if (paperWidthMm <= 58) 192 else 256
+    val sep = "-".repeat(cols)
+    val df = SimpleDateFormat("dd-MM-yyyy hh:mm a", Locale.ENGLISH)
+    val out = ByteArrayOutputStream()
+
+    fun writeCmd(vararg bytes: Int) { bytes.forEach { out.write(it) } }
+    fun line(text: String) { out.write((text + "\n").toByteArray(Charsets.UTF_8)) }
+    fun twoCol(left: String, right: String) {
+      val r = right.take(cols / 2)
+      val maxL = (cols - r.length - 1).coerceAtLeast(1)
+      val l = left.take(maxL)
+      val spaces = (cols - l.length - r.length).coerceAtLeast(1)
+      line(l + " ".repeat(spaces) + r)
+    }
+
+    writeCmd(0x1B, 0x40)
+    writeCmd(0x1B, 0x61, 0x01)
+    if (includeRasterImages && business.logoPath.isNotBlank()) {
+      runCatching {
+        val f = File(business.logoPath)
+        if (f.exists()) {
+          android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.let { logoBmp ->
+            out.write(bitmapToEscPosRaster(logoBmp, maxImgW))
+            line("")
+          }
+        }
+      }
+    }
+    writeCmd(0x1B, 0x45, 0x01)
+    line(business.legalName.take(cols))
+    writeCmd(0x1B, 0x45, 0x00)
+    if (business.phone.isNotBlank()) line("Ph: ${business.phone}")
+    line(sep)
+    line(if (payment.direction == "IN") "PAYMENT RECEIPT" else "PAYMENT VOUCHER")
+    writeCmd(0x1B, 0x61, 0x00)
+    twoCol(payment.receiptNumber.ifBlank { payment.id.take(8) }, df.format(Date(payment.paymentDateMs)))
+    line("Party: ${party?.name ?: payment.partyName}")
+    twoCol("Mode", "${payment.paymentMode}${if (payment.paymentMode == "CHEQUE") " (${payment.chequeStatus})" else ""}")
+    if (payment.referenceNo.isNotBlank()) twoCol("Ref #", payment.referenceNo)
+    if (payment.discountPaise > 0L) twoCol("Discount", GstCalculator.paiseToPlainRupees(payment.discountPaise))
+    line(sep)
+    writeCmd(0x1B, 0x45, 0x01)
+    twoCol("AMOUNT", "Rs.${GstCalculator.paiseToPlainRupees(payment.amountPaise)}")
+    writeCmd(0x1B, 0x45, 0x00)
+    if (payment.notes.isNotBlank()) line("Notes: ${payment.notes.take(cols - 7)}")
+    line(sep)
+    writeCmd(0x1B, 0x61, 0x01)
+    line("Thank you!")
+    line("\n\n\n")
+    writeCmd(0x1D, 0x56, 0x41, 0x10)
+    return out.toByteArray()
+  }
+
   @SuppressLint("MissingPermission")
   suspend fun printBytes(device: BluetoothDevice, bytes: ByteArray): Result<Unit> =
     withContext(Dispatchers.IO) {

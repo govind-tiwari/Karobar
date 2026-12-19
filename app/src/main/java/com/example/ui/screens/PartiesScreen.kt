@@ -663,6 +663,8 @@ fun PartyEditorBottomSheet(
   }
   var pincode by remember { mutableStateOf("") }
   var pinStatus by remember { mutableStateOf<String?>(null) }
+  var isLookingUpGstin by remember { mutableStateOf(false) }
+  var gstinStatus by remember { mutableStateOf<String?>(null) }
   var address by remember(existing) { mutableStateOf(existing?.billingAddress ?: "") }
   var shippingAddress by remember(existing) { mutableStateOf(existing?.shippingAddress ?: "") }
   var pan by remember(existing) { mutableStateOf(existing?.pan ?: "") }
@@ -794,26 +796,56 @@ fun PartyEditorBottomSheet(
         modifier = Modifier.fillMaxWidth().testTag("party_contact_person_input"),
       )
 
-      OutlinedTextField(
-        value = gstin,
-        onValueChange = { raw ->
-          val upper = raw.uppercase().take(15)
-          gstin = upper
-          IndianStates.fromGstin(upper)?.let { matched -> stateCode = matched.code }
-          val autoPan = IndianStates.extractPanFromGstin(upper).orEmpty()
-          if (autoPan.isNotBlank() && pan.isBlank()) pan = autoPan
-        },
-        label = { Text("Party GSTIN (Optional)") },
-        isError = gstin.isNotBlank() && !IndianStates.isValidGstin(gstin),
-        supportingText = {
-          if (gstin.isNotBlank() && !IndianStates.isValidGstin(gstin)) {
-            Text("Invalid 15-character GSTIN format")
-          }
-        },
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth().testTag("party_gstin_input"),
-      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+          value = gstin,
+          onValueChange = { raw ->
+            val upper = raw.uppercase().take(15)
+            gstin = upper
+            gstinStatus = null
+            IndianStates.fromGstin(upper)?.let { matched -> stateCode = matched.code }
+            val autoPan = IndianStates.extractPanFromGstin(upper).orEmpty()
+            if (autoPan.isNotBlank() && pan.isBlank()) pan = autoPan
+          },
+          label = { Text("Party GSTIN (Optional)") },
+          isError = gstin.isNotBlank() && !IndianStates.isValidGstin(gstin),
+          supportingText = {
+            when {
+              gstin.isNotBlank() && !IndianStates.isValidGstin(gstin) -> Text("Invalid 15-character GSTIN format")
+              gstinStatus != null -> Text(gstinStatus!!)
+            }
+          },
+          keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+          singleLine = true,
+          modifier = Modifier.weight(1f).testTag("party_gstin_input"),
+        )
+        TextButton(
+          enabled = gstin.length == 15 && IndianStates.isValidGstin(gstin) && !isLookingUpGstin,
+          onClick = {
+            isLookingUpGstin = true
+            gstinStatus = strings.fetchingGstinLabel
+            scope.launch {
+              FreePublicApis.lookupGstin(gstin).fold(
+                onSuccess = { info ->
+                  isLookingUpGstin = false
+                  if (name.isBlank()) {
+                    name = info.tradeName.ifBlank { info.legalName }
+                  }
+                  if (info.address.isNotBlank()) address = info.address
+                  if (info.stateCode.isNotBlank()) stateCode = info.stateCode
+                  if (info.pincode.isNotBlank()) pincode = info.pincode
+                  gstinStatus = "${info.status.ifBlank { "Active" }} • ${info.taxpayerType}".trim(' ', '•')
+                },
+                onFailure = { e ->
+                  isLookingUpGstin = false
+                  gstinStatus = e.message ?: "Lookup failed"
+                },
+              )
+            }
+          },
+          modifier = Modifier.testTag("verify_party_gstin_btn"),
+        ) { Text(if (isLookingUpGstin) "..." else strings.verifyGstinLabel) }
+      }
 
       IndianStatePicker(
         selectedStateCode = stateCode,

@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.data.local.ExpenseEntity
 import com.example.data.local.InvoiceEntity
 import com.example.data.local.InvoiceLineEntity
 import com.example.data.local.LekhaDao
@@ -87,9 +88,46 @@ object RecurringScheduleHelper {
     var generated = 0
     for (tpl in due) {
       val biz = dao.getBusinessById(tpl.businessId) ?: continue
-      val party = dao.getPartyById(tpl.partyId) ?: continue
       val specs = decodeLines(tpl.linesJson)
       if (specs.isEmpty()) continue
+      if (tpl.voucherType == "EXPENSE") {
+        val totalPaise = specs.sumOf { (it.qtyMilli * it.ratePaise) / 1000L }
+        val avgGstBps = specs.firstOrNull()?.taxRateBps ?: 0
+        val gstPaise =
+          if (avgGstBps > 0) (totalPaise * avgGstBps) / (10000 + avgGstBps)
+          else 0L
+        val exp =
+          ExpenseEntity(
+            id = LekhaDao.newId(),
+            userId = tpl.userId,
+            businessId = tpl.businessId,
+            expenseNumber = "EXP-${(nowMs % 100_000L).toString().padStart(4, '0')}",
+            categoryName = tpl.title.ifBlank { "Recurring Expense" }.take(80),
+            partyId = tpl.partyId,
+            partyName = tpl.partyName,
+            paymentMode = "CASH",
+            amountPaise = totalPaise.coerceAtLeast(0L),
+            gstPaise = gstPaise,
+            gstRateBps = avgGstBps,
+            notes = tpl.notes.ifBlank { "Auto-recurring expense (${tpl.title})" }.take(250),
+            expenseDateMs = nowMs,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = nowMs,
+          )
+        dao.recordExpenseAtomically(exp)
+        val nextRun = computeNextRunMs(tpl.nextRunMs.coerceAtLeast(nowMs), tpl.frequency, tpl.intervalCount)
+        dao.upsertRecurringTemplate(
+          tpl.copy(
+            lastRunMs = nowMs,
+            nextRunMs = nextRun,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = nowMs,
+          )
+        )
+        generated++
+        continue
+      }
+      val party = dao.getPartyById(tpl.partyId) ?: continue
       val vType = VoucherType.fromCode(tpl.voucherType)
       val gstAllowed = biz.gstRegistered && biz.gstRegType == "REGULAR" && vType.isGstDocument
       val lineInputs =

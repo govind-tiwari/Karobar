@@ -62,7 +62,7 @@ class ExampleRobolectricTest {
   fun `app_name and firestore_database_id resources are configured`() {
     val appName = context.getString(R.string.app_name)
     val dbId = context.getString(R.string.firestore_database_id)
-    assertEquals("LekhaBill", appName)
+    assertEquals("Karobar", appName)
     assertTrue("Expected non-blank firestore_database_id", dbId.isNotBlank())
   }
 

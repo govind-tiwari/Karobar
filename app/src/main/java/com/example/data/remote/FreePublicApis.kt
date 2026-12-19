@@ -27,6 +27,22 @@ data class PincodeLookupResult(
   val postOffice: String,
 )
 
+data class GstinLookupResult(
+  val gstin: String,
+  val legalName: String,
+  val tradeName: String,
+  val status: String,
+  val registrationDate: String,
+  val constitution: String,
+  val taxpayerType: String,
+  val address: String,
+  val city: String,
+  val stateName: String,
+  val stateCode: String,
+  val pincode: String,
+  val businessActivities: List<String>,
+)
+
 object FreePublicApis {
   private val client =
     OkHttpClient.Builder()
@@ -139,4 +155,81 @@ object FreePublicApis {
         Result.failure(e)
       }
     }
+
+  /**
+   * Free GSTIN public verification & auto-fill API (`https://api.gstverify.dubey.app`).
+   */
+  suspend fun lookupGstin(gstinInput: String): Result<GstinLookupResult> =
+    withContext(Dispatchers.IO) {
+      val clean = gstinInput.trim().uppercase()
+      if (!IndianStates.isValidGstin(clean)) {
+        return@withContext Result.failure(IllegalArgumentException("Enter a valid 15-character GSTIN"))
+      }
+      try {
+        val req = Request.Builder()
+          .url("https://api.gstverify.dubey.app/api/v1/gst/details?gstin=$clean&full=false")
+          .addHeader("Content-Type", "application/json")
+          .get()
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) {
+            return@withContext Result.failure(IllegalStateException("GSTIN lookup failed (${resp.code})"))
+          }
+          Result.success(parseGstinResponse(body, clean))
+        }
+      } catch (e: Exception) {
+        Result.failure(e)
+      }
+    }
+
+  fun parseGstinResponse(body: String, fallbackGstin: String = ""): GstinLookupResult {
+    val root = JSONObject(body)
+    if (!root.optBoolean("success", false)) {
+      throw IllegalStateException(root.optString("message", "GSTIN lookup unsuccessful"))
+    }
+    val d = root.optJSONObject("data") ?: throw IllegalStateException("GSTIN data unavailable")
+    val gstin = d.optString("gstin", fallbackGstin).trim().uppercase()
+    val pradr = d.optJSONObject("pradr")
+    val struct = d.optJSONObject("structured_address")
+    val fullAddr = d.optString("principal_address")
+      .ifBlank { pradr?.optString("adr").orEmpty() }
+      .ifBlank {
+        listOf(
+          struct?.optString("address_line1").orEmpty(),
+          struct?.optString("address_line2").orEmpty(),
+          struct?.optString("city").orEmpty(),
+          struct?.optString("state").orEmpty(),
+          struct?.optString("pincode").orEmpty(),
+        ).filter { it.isNotBlank() }.joinToString(", ")
+      }
+    val stateStr = struct?.optString("state").orEmpty()
+    val matchedState =
+      IndianStates.fromGstin(gstin)
+        ?: IndianStates.all.firstOrNull { it.name.equals(stateStr, ignoreCase = true) }
+    val nbaArr = d.optJSONArray("nba")
+    val nbaList = buildList {
+      if (nbaArr != null) {
+        for (i in 0 until nbaArr.length()) {
+          val v = nbaArr.optString(i).trim()
+          if (v.isNotEmpty()) add(v)
+        }
+      }
+    }
+    return GstinLookupResult(
+      gstin = gstin,
+      legalName = d.optString("lgnm").trim(),
+      tradeName = d.optString("tradeNam").trim(),
+      status = d.optString("sts").trim(),
+      registrationDate = d.optString("rgdt").trim(),
+      constitution = d.optString("ctb").trim(),
+      taxpayerType = d.optString("dty").trim(),
+      address = fullAddr.trim(),
+      city = struct?.optString("city").orEmpty().trim(),
+      stateName = matchedState?.name ?: stateStr.ifBlank { "Maharashtra" },
+      stateCode = matchedState?.code ?: gstin.take(2),
+      pincode = struct?.optString("pincode").orEmpty().trim(),
+      businessActivities = nbaList,
+    )
+  }
 }

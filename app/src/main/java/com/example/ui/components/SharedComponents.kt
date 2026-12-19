@@ -104,7 +104,7 @@ fun InvoiceStatusPill(status: String) {
   val ledgerColors = LocalLedgerColors.current
   val (bg, fg) =
     when (status.uppercase()) {
-      "PAID" -> ledgerColors.collectContainer to ledgerColors.onCollectContainer
+      "PAID", "CONVERTED" -> ledgerColors.collectContainer to ledgerColors.onCollectContainer
       "PARTIAL" -> ledgerColors.gstContainer to ledgerColors.onGstContainer
       "CANCELLED" -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
       else -> ledgerColors.payContainer to ledgerColors.onPayContainer

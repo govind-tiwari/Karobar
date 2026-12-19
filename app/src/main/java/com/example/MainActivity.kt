@@ -245,7 +245,7 @@ fun LekhaRoot(
           modifier = Modifier.padding(24.dp),
         ) {
           Icon(Icons.Filled.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-          Text("LekhaBill is Locked", style = MaterialTheme.typography.headlineSmall)
+          Text("Karobar is Locked", style = MaterialTheme.typography.headlineSmall)
           Button(
             onClick = {
               BiometricLockHelper.promptUnlock(
@@ -348,6 +348,7 @@ private fun LekhaAuthenticatedShell(
   val staffSalaryPayments by viewModel.staffSalaryPayments.collectAsStateWithLifecycle()
   val partyAddresses by viewModel.partyAddresses.collectAsStateWithLifecycle()
   val itemVariants by viewModel.itemVariants.collectAsStateWithLifecycle()
+  val itemBatches by viewModel.itemBatches.collectAsStateWithLifecycle()
   val expenseLines by viewModel.expenseLines.collectAsStateWithLifecycle()
   val voucherSequences by viewModel.voucherSequences.collectAsStateWithLifecycle()
   val overdueAlertsEnabled by viewModel.overdueAlertsEnabled.collectAsStateWithLifecycle()
@@ -398,6 +399,7 @@ private fun LekhaAuthenticatedShell(
           canNavigateBack = false,
           onNavigateBack = {},
           strings = strings,
+          onLookupGstin = { gstin, cb -> viewModel.lookupGstin(gstin, cb) },
           onImportStarterCatalog = { templates -> pendingTemplates = templates },
           onSaveFullSetup = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy, bizType, logoPath, sigPath ->
             viewModel.saveBusiness(
@@ -1132,6 +1134,7 @@ private fun LekhaAuthenticatedShell(
               onRefreshFxRates = { viewModel.refreshFxRates() },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
               itemSerials = itemSerials,
+              itemBatches = itemBatches,
               strings = strings,
               editingInvoice = editingInv,
               initialPosMode = posMode,
@@ -1317,7 +1320,10 @@ private fun LekhaAuthenticatedShell(
                   showBank = showBankOnInvoice,
                   showSignature = showSignatureOnInvoice,
                   showFreeQty = showFreeQtyColumn,
+                  languageCode = if (com.example.domain.BusinessConfigCodec.parseInvoiceConfig(activeBiz.invoiceSettingsJson).useAppLanguageOnPdf) appLanguage else "en",
                 ),
+                allInvoices = invoices,
+                onOpenVoucher = { targetId -> navController.navigate("$ROUTE_INVOICE_DETAIL/$targetId") },
                 onEditInvoice = { editInvId ->
                   navController.navigate("$ROUTE_CREATE_INVOICE?editId=$editInvId")
                 },
@@ -1403,6 +1409,19 @@ private fun LekhaAuthenticatedShell(
               strings = strings,
               onUpdateTemplate = { exId, title, party, vt, freq, interval, lines, notes ->
                 viewModel.saveRecurringTemplate(title, party, vt, freq, interval, lines, notes, existingId = exId)
+              },
+              onSaveTemplateWithType = { exId, title, party, typeCode, freq, interval, lines, notes ->
+                viewModel.saveRecurringTemplate(
+                  title = title,
+                  party = party,
+                  voucherType = VoucherType.fromCode(typeCode),
+                  frequency = freq,
+                  intervalCount = interval,
+                  lines = lines,
+                  notes = notes,
+                  existingId = exId,
+                  typeCodeOverride = typeCode,
+                )
               },
             )
           }
@@ -1550,6 +1569,11 @@ private fun LekhaAuthenticatedShell(
                 )
               },
               onCreateCategory = { name -> viewModel.saveCategory(name, "ITEM") },
+              batches = itemBatches,
+              onSaveBatch = { iid, batchNo, expMs, qtyM, mrpP, purchP, saleP, exId ->
+                viewModel.saveItemBatch(iid, batchNo, expMs, qtyM, mrpP, purchP, saleP, exId)
+              },
+              onDeleteBatch = { batch -> viewModel.deleteItemBatch(batch) },
               strings = strings,
             )
           }
@@ -1695,6 +1719,12 @@ private fun LekhaAuthenticatedShell(
               },
               onRecordLoanEmi = { loanAcc, srcAccId, principalPaise, interestPaise, notes ->
                 viewModel.recordLoanEmiPayment(loanAcc, srcAccId, principalPaise, interestPaise, notes)
+              },
+              onSaveAccountWithLoanTerms = { accType, alias, masked, ifsc, bank, branch, upi, openBal, rateBps, tenureMo, emiDay ->
+                viewModel.saveBankAccount(accType, alias, masked, ifsc, bank, branch, upi, openBal, rateBps, tenureMo, emiDay)
+              },
+              onUpdateAccountWithLoanTerms = { existing, accType, alias, masked, ifsc, bank, branch, upi, rateBps, tenureMo, emiDay ->
+                viewModel.updateBankAccount(existing, accType, alias, masked, ifsc, bank, branch, upi, rateBps, tenureMo, emiDay)
               },
             )
           }
@@ -1854,6 +1884,7 @@ private fun LekhaAuthenticatedShell(
               canNavigateBack = true,
               onNavigateBack = { navController.popBackStack() },
               strings = strings,
+              onLookupGstin = { gstin, cb -> viewModel.lookupGstin(gstin, cb) },
               onImportStarterCatalog = { templates -> pendingTemplates = templates },
               onSaveFullSetup = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy, bizType, logoPath, sigPath ->
                 viewModel.saveBusiness(
@@ -1958,6 +1989,7 @@ private fun LekhaAuthenticatedShell(
         pendingBillDraft = draft
         navController.navigate(ROUTE_CREATE_INVOICE)
       },
+      strings = strings,
     )
   }
 
@@ -1969,6 +2001,7 @@ private fun LekhaAuthenticatedShell(
         pendingBillDraft = draft
         navController.navigate(ROUTE_CREATE_INVOICE)
       },
+      strings = strings,
     )
   }
 }

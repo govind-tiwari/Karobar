@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.bluetooth.BluetoothDevice
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -151,6 +153,8 @@ fun InvoiceDetailScreen(
   onDeletePayment: ((PaymentEntity) -> Unit)? = null,
   onUpdatePayment: ((PaymentEntity, Long, String, String, String, Long) -> Unit)? = null,
   onConvertVoucherPartial: ((sourceId: String, targetType: VoucherType, selectedLines: List<InvoiceLineInput>, returnReason: String) -> Unit)? = null,
+  allInvoices: List<InvoiceWithLines> = emptyList(),
+  onOpenVoucher: ((String) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -287,6 +291,26 @@ fun InvoiceDetailScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+            }
+            if (inv.sourceVoucherId.isNotBlank()) {
+              val srcInv = allInvoices.firstOrNull { it.invoice.id == inv.sourceVoucherId }?.invoice
+              TextButton(
+                onClick = { onOpenVoucher?.invoke(inv.sourceVoucherId) },
+                enabled = onOpenVoucher != null,
+              ) {
+                Text("Source Voucher: #${srcInv?.invoiceNumber ?: inv.sourceVoucherId.take(8)} ->")
+              }
+            }
+            val convertedChildren = remember(allInvoices, inv.id) {
+              allInvoices.filter { it.invoice.sourceVoucherId == inv.id && !it.invoice.deleted }
+            }
+            convertedChildren.forEach { child ->
+              TextButton(
+                onClick = { onOpenVoucher?.invoke(child.invoice.id) },
+                enabled = onOpenVoucher != null,
+              ) {
+                Text("${strings.convertedLabel} -> #${child.invoice.invoiceNumber} (${VoucherType.fromCode(child.invoice.voucherType).shortLabel})")
+              }
             }
             if (inv.dueDateMs != null) {
               val isOverdue = balanceDue > 0L && inv.status != "CANCELLED" && inv.dueDateMs < System.currentTimeMillis()
@@ -440,19 +464,58 @@ fun InvoiceDetailScreen(
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
                 Text("E-Way")
               }
+              OutlinedButton(
+                onClick = {
+                  val upiLink =
+                    if (business.upiId.isNotBlank() && balanceDue > 0L)
+                      "\nPay via UPI: ${QrAndBarcodeHelper.buildUpiPaymentUri(business.upiId, business.legalName, balanceDue, inv.invoiceNumber)}"
+                    else ""
+                  val summary = buildString {
+                    appendLine("*${business.legalName}*")
+                    appendLine("${voucherType.label} #${inv.invoiceNumber} (${dateFmt.format(Date(inv.invoiceDateMs))})")
+                    appendLine("Party: ${inv.partyName}")
+                    invoiceWithLines.lines.take(8).forEach { l ->
+                      appendLine("• ${l.name} x ${GstCalculator.formatQty(l.qtyMilli)} ${l.unit} = ${GstCalculator.formatInr(l.totalPaise)}")
+                    }
+                    appendLine("Total: ${GstCalculator.formatInr(inv.grandTotalPaise)}")
+                    if (balanceDue > 0L) append("Balance Due: ${GstCalculator.formatInr(balanceDue)}$upiLink")
+                  }
+                  val phoneDigits = party?.phone.orEmpty().filter { it.isDigit() }.let { d -> if (d.length == 10) "91$d" else d }
+                  val waLaunched =
+                    if (phoneDigits.length >= 10) {
+                      runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$phoneDigits?text=${Uri.encode(summary)}")))
+                      }.isSuccess
+                    } else false
+                  if (!waLaunched) {
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                      type = "text/plain"
+                      putExtra(Intent.EXTRA_TEXT, summary)
+                    }, strings.whatsappBillLabel))
+                  }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("invoice_whatsapp_share_btn"),
+              ) {
+                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("WhatsApp")
+              }
             }
 
             if (voucherType.convertsTo != null && inv.status != "CANCELLED") {
               val targetType = VoucherType.fromCode(voucherType.convertsTo)
+              val alreadyConverted = inv.status == "CONVERTED"
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                   onClick = { onConvertVoucher(inv.id, targetType.code) },
+                  enabled = !alreadyConverted,
                   shape = RoundedCornerShape(12.dp),
                   modifier = Modifier.weight(1f),
                 ) {
                   Icon(Icons.Filled.SwapHoriz, contentDescription = null)
                   Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                  Text("Convert to ${targetType.shortLabel}")
+                  Text(if (alreadyConverted) "${strings.convertedLabel} (${targetType.shortLabel})" else "Convert to ${targetType.shortLabel}")
                 }
                 if (onConvertVoucherPartial != null && invoiceWithLines.lines.isNotEmpty()) {
                   OutlinedButton(
@@ -669,6 +732,31 @@ fun InvoiceDetailScreen(
                     .onFailure { onShowMessage("Receipt PDF error: ${it.message}") }
                 }) {
                   Icon(Icons.Filled.PictureAsPdf, contentDescription = "Share Receipt PDF")
+                }
+                IconButton(
+                  onClick = {
+                    val btGranted =
+                      Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                    if (!btGranted) {
+                      btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    } else {
+                      val devices = EscPosThermalPrinter.getPairedDevices(context)
+                      val savedDev = devices.firstOrNull { it.address.equals(savedPrinterMac, ignoreCase = true) } ?: devices.firstOrNull()
+                      if (savedDev == null) {
+                        onShowMessage("No paired Bluetooth printer found. Pair one in Settings.")
+                      } else {
+                        scope.launch {
+                          val bytes = EscPosThermalPrinter.buildPaymentReceiptBytes(business, pay, party, printerPaperWidthMm)
+                          val res = EscPosThermalPrinter.printBytes(savedDev, bytes)
+                          onShowMessage(if (res.isSuccess) "Payment receipt sent to printer" else "Print failed: ${res.exceptionOrNull()?.message}")
+                        }
+                      }
+                    }
+                  },
+                  modifier = Modifier.testTag("thermal_linked_pay_${pay.id}"),
+                ) {
+                  Icon(Icons.Filled.Print, contentDescription = strings.thermalPrintReceiptLabel)
                 }
                 if (onUpdatePayment != null) {
                   IconButton(

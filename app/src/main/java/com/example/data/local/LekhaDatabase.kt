@@ -35,8 +35,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     ItemVariantEntity::class,
     ExpenseLineEntity::class,
     JoinedBusinessEntity::class,
+    ItemBatchEntity::class,
   ],
-  version = 8,
+  version = 9,
   exportSchema = false,
 )
 abstract class LekhaDatabase : RoomDatabase() {
@@ -471,6 +472,32 @@ abstract class LekhaDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_8_9 =
+      object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE bank_accounts ADD COLUMN loanInterestRateBps INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE bank_accounts ADD COLUMN loanTenureMonths INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE bank_accounts ADD COLUMN loanEmiDay INTEGER NOT NULL DEFAULT 5")
+          db.execSQL("ALTER TABLE bank_accounts ADD COLUMN loanStartMs INTEGER NOT NULL DEFAULT 0")
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `item_batches` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `itemId` TEXT NOT NULL, `batchNo` TEXT NOT NULL, `expiryMs` INTEGER,
+              `qtyMilli` INTEGER NOT NULL, `mrpPaise` INTEGER NOT NULL,
+              `purchasePricePaise` INTEGER NOT NULL, `salePricePaise` INTEGER NOT NULL,
+              `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL,
+              `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_batches_businessId` ON `item_batches` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_batches_itemId` ON `item_batches` (`itemId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_batches_userId` ON `item_batches` (`userId`)")
+        }
+      }
+
     @Volatile private var instance: LekhaDatabase? = null
 
     fun getInstance(context: Context): LekhaDatabase {
@@ -482,7 +509,7 @@ abstract class LekhaDatabase : RoomDatabase() {
                 LekhaDatabase::class.java,
                 "lekhabill.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
               .build()
               .also { instance = it }
         }

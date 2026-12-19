@@ -28,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -47,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +59,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
+import com.example.data.remote.FreePublicApis
+import com.example.data.remote.GstinLookupResult
 import com.example.domain.BusinessConfigCodec
 import com.example.domain.IndianStates
 import com.example.domain.OfflineProductLibrary
@@ -64,6 +68,7 @@ import com.example.domain.StarterProductTemplate
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.components.IndianStatePicker
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 
@@ -123,8 +128,10 @@ fun BusinessSetupScreen(
     signaturePath: String,
   ) -> Unit)? = null,
   onJoinByCode: ((code: String, onJoined: () -> Unit) -> Unit)? = null,
+  onLookupGstin: ((String, (Result<GstinLookupResult>) -> Unit) -> Unit)? = null,
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   var currentStep by rememberSaveable { mutableIntStateOf(0) }
   var legalName by remember(existingBusiness) { mutableStateOf(existingBusiness?.legalName ?: "") }
   var tradeName by remember(existingBusiness) { mutableStateOf(existingBusiness?.tradeName ?: "") }
@@ -162,6 +169,8 @@ fun BusinessSetupScreen(
   var logoPath by remember(existingBusiness) { mutableStateOf(existingBusiness?.logoPath.orEmpty()) }
   var signaturePath by remember(existingBusiness) { mutableStateOf(existingBusiness?.signaturePath.orEmpty()) }
   var showSignaturePad by remember { mutableStateOf(false) }
+  var isLookingUpGstin by remember { mutableStateOf(false) }
+  var gstinLookupStatus by remember { mutableStateOf<String?>(null) }
   var showValidationError by remember { mutableStateOf(false) }
   var showJoinDialog by remember { mutableStateOf(false) }
   var joinCodeInput by remember { mutableStateOf("") }
@@ -435,27 +444,67 @@ fun BusinessSetupScreen(
                 }
 
                 if (gstRegistered) {
-                  OutlinedTextField(
-                    value = gstin,
-                    onValueChange = { raw ->
-                      val upper = raw.uppercase().take(15)
-                      gstin = upper
-                      IndianStates.fromGstin(upper)?.let { matched -> stateCode = matched.code }
-                    },
-                    label = { Text("15-Digit GSTIN (Optional)") },
-                    placeholder = { Text("e.g. 27ABCDE1234F1Z5") },
-                    singleLine = true,
-                    isError = gstinInvalid,
-                    supportingText = {
-                      when {
-                        gstinInvalid -> Text("Invalid 15-character GSTIN format")
-                        derivedPan.isNotBlank() -> Text("Auto-detected PAN: $derivedPan")
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    OutlinedTextField(
+                      value = gstin,
+                      onValueChange = { raw ->
+                        val upper = raw.uppercase().take(15)
+                        gstin = upper
+                        gstinLookupStatus = null
+                        IndianStates.fromGstin(upper)?.let { matched -> stateCode = matched.code }
+                      },
+                      label = { Text("15-Digit GSTIN (Optional)") },
+                      placeholder = { Text("e.g. 27ABCDE1234F1Z5") },
+                      singleLine = true,
+                      isError = gstinInvalid,
+                      supportingText = {
+                        when {
+                          gstinInvalid -> Text("Invalid 15-character GSTIN format")
+                          gstinLookupStatus != null -> Text(gstinLookupStatus!!)
+                          derivedPan.isNotBlank() -> Text("Auto-detected PAN: $derivedPan")
+                        }
+                      },
+                      keyboardOptions =
+                        KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                      modifier = Modifier.weight(1f).testTag("business_gstin_input"),
+                    )
+                    TextButton(
+                      enabled = gstin.length == 15 && !gstinInvalid && !isLookingUpGstin,
+                      onClick = {
+                        isLookingUpGstin = true
+                        gstinLookupStatus = strings.fetchingGstinLabel
+                        val handler: (Result<GstinLookupResult>) -> Unit = { res ->
+                          isLookingUpGstin = false
+                          res.fold(
+                            onSuccess = { info ->
+                              if (info.legalName.isNotBlank()) legalName = info.legalName
+                              if (info.tradeName.isNotBlank()) tradeName = info.tradeName
+                              if (info.address.isNotBlank()) address = info.address
+                              if (info.stateCode.isNotBlank()) stateCode = info.stateCode
+                              gstinLookupStatus = "${info.status.ifBlank { "Active" }} • ${info.taxpayerType}".trim(' ', '•')
+                            },
+                            onFailure = { e -> gstinLookupStatus = e.message ?: "Lookup failed" },
+                          )
+                        }
+                        if (onLookupGstin != null) {
+                          onLookupGstin(gstin, handler)
+                        } else {
+                          scope.launch { handler(FreePublicApis.lookupGstin(gstin)) }
+                        }
+                      },
+                      modifier = Modifier.testTag("verify_business_gstin_btn"),
+                    ) {
+                      if (isLookingUpGstin) {
+                        CircularProgressIndicator(modifier = Modifier.height(18.dp))
+                      } else {
+                        Text(strings.verifyGstinLabel)
                       }
-                    },
-                    keyboardOptions =
-                      KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                    modifier = Modifier.fillMaxWidth().testTag("business_gstin_input"),
-                  )
+                    }
+                  }
                 }
 
                 IndianStatePicker(

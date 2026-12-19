@@ -127,6 +127,16 @@ fun RecurringBillsScreen(
     lines: List<RecurringLineSpec>,
     notes: String,
   ) -> Unit)? = null,
+  onSaveTemplateWithType: ((
+    existingId: String?,
+    title: String,
+    party: PartyEntity,
+    typeCode: String,
+    frequency: String,
+    intervalCount: Int,
+    lines: List<RecurringLineSpec>,
+    notes: String,
+  ) -> Unit)? = null,
 ) {
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var showAddSheet by remember { mutableStateOf(false) }
@@ -198,9 +208,10 @@ fun RecurringBillsScreen(
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Column(modifier = Modifier.weight(1f)) {
+                  val typeLabel = if (tpl.voucherType == "EXPENSE") strings.recurringExpenseLabel else VoucherType.fromCode(tpl.voucherType).shortLabel
                   Text(tpl.title, style = MaterialTheme.typography.titleMedium)
                   Text(
-                    "${tpl.partyName} • ${VoucherType.fromCode(tpl.voucherType).shortLabel} • $lineCount item(s)",
+                    "${tpl.partyName} • $typeLabel • $lineCount item(s)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -249,11 +260,16 @@ fun RecurringBillsScreen(
         editingTemplate = null
       },
       strings = strings,
-      onSave = { title, party, vType, freq, interval, lines, notes ->
-        if (editTarget != null && onUpdateTemplate != null) {
-          onUpdateTemplate(editTarget.id, title, party, vType, freq, interval, lines, notes)
+      onSave = { title, party, typeCode, freq, interval, lines, notes ->
+        if (onSaveTemplateWithType != null) {
+          onSaveTemplateWithType(editTarget?.id, title, party, typeCode, freq, interval, lines, notes)
         } else {
-          onSaveTemplate(title, party, vType, freq, interval, lines, notes)
+          val vType = VoucherType.fromCode(typeCode)
+          if (editTarget != null && onUpdateTemplate != null) {
+            onUpdateTemplate(editTarget.id, title, party, vType, freq, interval, lines, notes)
+          } else {
+            onSaveTemplate(title, party, vType, freq, interval, lines, notes)
+          }
         }
         showAddSheet = false
         editingTemplate = null
@@ -270,7 +286,7 @@ private fun AddRecurringTemplateSheet(
   items: List<ItemEntity>,
   onDismiss: () -> Unit,
   strings: AppStrings = AppLocalization.forLang("en"),
-  onSave: (String, PartyEntity, VoucherType, String, Int, List<RecurringLineSpec>, String) -> Unit,
+  onSave: (String, PartyEntity, String, String, Int, List<RecurringLineSpec>, String) -> Unit,
 ) {
   var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
   var selectedParty by remember(parties, existing) {
@@ -279,8 +295,8 @@ private fun AddRecurringTemplateSheet(
       else parties.firstOrNull()
     )
   }
-  var voucherType by remember(existing) {
-    mutableStateOf(if (existing != null) VoucherType.fromCode(existing.voucherType) else VoucherType.SALES_INVOICE)
+  var typeCode by remember(existing) {
+    mutableStateOf(existing?.voucherType ?: VoucherType.SALES_INVOICE.code)
   }
   var frequency by remember(existing) { mutableStateOf(existing?.frequency ?: "MONTHLY") }
   var intervalStr by remember(existing) { mutableStateOf((existing?.intervalCount ?: 1).toString()) }
@@ -327,11 +343,17 @@ private fun AddRecurringTemplateSheet(
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           listOf(VoucherType.SALES_INVOICE, VoucherType.PURCHASE, VoucherType.QUOTATION, VoucherType.DELIVERY_CHALLAN).forEach { vt ->
             FilterChip(
-              selected = voucherType == vt,
-              onClick = { voucherType = vt },
+              selected = typeCode == vt.code,
+              onClick = { typeCode = vt.code },
               label = { Text(vt.shortLabel) },
             )
           }
+          FilterChip(
+            selected = typeCode == "EXPENSE",
+            onClick = { typeCode = "EXPENSE" },
+            label = { Text(strings.recurringExpenseLabel) },
+            modifier = Modifier.testTag("recurring_type_expense"),
+          )
         }
       }
       item {
@@ -444,7 +466,7 @@ private fun AddRecurringTemplateSheet(
             onSave(
               title,
               party,
-              voucherType,
+              typeCode,
               frequency,
               intervalStr.toIntOrNull()?.coerceAtLeast(1) ?: 1,
               chosenLines.toList(),
@@ -1078,7 +1100,60 @@ fun StaffAndAuditScreen(
       }
 
       item {
-        Text(strings.auditTrailLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
+        Row(
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(strings.auditTrailLabel, style = MaterialTheme.typography.titleMedium)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+              enabled = filteredLogs.isNotEmpty(),
+              onClick = {
+                val csv = buildString {
+                  appendLine("Timestamp,Action,Entity,Staff,Summary")
+                  filteredLogs.forEach { log ->
+                    val ts = dateFmt.format(Date(log.occurredAtMs))
+                    val safeSummary = log.summary.replace("\"", "\"\"")
+                    val safeStaff = log.staffName.replace("\"", "\"\"")
+                    appendLine("\"$ts\",${log.action},${log.entityType},\"$safeStaff\",\"$safeSummary\"")
+                  }
+                }
+                InvoicePdfGenerator.shareExportFile(
+                  context = context,
+                  fileName = "karobar_audit_trail.csv",
+                  mimeType = "text/csv",
+                  content = csv,
+                  chooserTitle = "${strings.auditTrailLabel} CSV",
+                )
+              },
+              modifier = Modifier.testTag("audit_export_csv_btn"),
+            ) { Text(strings.exportCsvLabel) }
+            OutlinedButton(
+              enabled = filteredLogs.isNotEmpty(),
+              onClick = {
+                val rows = filteredLogs.take(150).map { log ->
+                  listOf(
+                    dateFmt.format(Date(log.occurredAtMs)),
+                    "${log.action} (${log.entityType})",
+                    log.staffName.take(16),
+                    log.summary.take(48),
+                  )
+                }
+                InvoicePdfGenerator.generateAndShareTabularReportPdf(
+                  context = context,
+                  fileName = "karobar_audit_trail.pdf",
+                  title = "${strings.auditTrailLabel} • ${business.legalName}",
+                  subtitle = "${filteredLogs.size} audit event(s)",
+                  headers = listOf("Timestamp", "Event", "Staff", "Summary"),
+                  rows = rows,
+                )
+              },
+              modifier = Modifier.testTag("audit_export_pdf_btn"),
+            ) { Text(strings.exportPdfLabel) }
+          }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
         OutlinedTextField(
           value = auditQuery,
           onValueChange = { auditQuery = it },
@@ -1178,7 +1253,7 @@ fun StaffAndAuditScreen(
             }
             Button(
               onClick = {
-                val msg = "Join ${business.legalName} on LekhaBill!\n1. Sign in with your Google Account\n2. Tap '${strings.joinBusinessLabel}'\n3. Enter code: $code"
+                val msg = "Join ${business.legalName} on Karobar!\n1. Sign in with your Google Account\n2. Tap '${strings.joinBusinessLabel}'\n3. Enter code: $code"
                 context.startActivity(
                   Intent.createChooser(
                     Intent(Intent.ACTION_SEND).apply {

@@ -1308,6 +1308,7 @@ object ReportsAndComplianceEngine {
    * Generates an offline CA / Accountant ZIP archive containing GSTR-1 JSON, multi-sheet Excel,
    * Tally XML, CSVs, and a summary cover note using standard `ZipOutputStream`.
    */
+
   fun buildCaBundleZip(
     business: BusinessEntity,
     periodLabel: String,
@@ -1323,6 +1324,7 @@ object ReportsAndComplianceEngine {
     includeExcel: Boolean = true,
     includeTallyXml: Boolean = true,
     includeCsvs: Boolean = true,
+    includeGstr3b: Boolean = true,
   ): ByteArray {
     val bos = ByteArrayOutputStream()
     val itemsById = items.associateBy { it.id }
@@ -1341,7 +1343,7 @@ object ReportsAndComplianceEngine {
       }
 
       val cover = buildString {
-        appendLine("KAROBAR / LEKHABILL — CA COMPLIANCE PACK")
+        appendLine("KAROBAR — CA COMPLIANCE PACK")
         appendLine("Business: ${business.legalName} (GSTIN: ${business.gstin.ifBlank { "Unregistered" }})")
         appendLine("Period: $periodLabel")
         if (caName.isNotBlank()) appendLine("Prepared For CA: $caName ${caEmail.takeIf { it.isNotBlank() }?.let { "<$it>" } ?: ""}")
@@ -1358,10 +1360,19 @@ object ReportsAndComplianceEngine {
       if (includeGstr1) {
         addEntry("01_GSTR1_OfficialSchema_$fp.json", buildGstr1Json(business, vouchers, fp).toByteArray(Charsets.UTF_8))
       }
+      if (includeGstr3b) {
+        addEntry("01B_GSTR3B_Summary_$fp.json", buildGstr3bJson(business, vouchers, expenses, fp).toByteArray(Charsets.UTF_8))
+      }
       if (includeTallyXml) {
         addEntry("02_TallyPrime_Vouchers.xml", buildTallyXml(business, vouchers).toByteArray(Charsets.UTF_8))
       }
       if (includeExcel) {
+        val cdnrVouchers =
+          vouchers.filter {
+            !it.invoice.deleted &&
+              it.invoice.status != "CANCELLED" &&
+              (it.invoice.voucherType == VoucherType.CREDIT_NOTE.code || it.invoice.voucherType == VoucherType.DEBIT_NOTE.code)
+          }
         val sheets = listOf(
           XlsxSheet("P&L", listOf("Metric", "Amount"), listOf(
             listOf("Net Sales", GstCalculator.paiseToPlainRupees(pnl.netSalesPaise)),
@@ -1374,6 +1385,10 @@ object ReportsAndComplianceEngine {
           }),
           XlsxSheet("Ageing", listOf("Party", "0-30d", "31-60d", "61-90d", "90+d", "Total"), ageing.map {
             listOf(it.partyName, GstCalculator.paiseToPlainRupees(it.bucket0To30Paise), GstCalculator.paiseToPlainRupees(it.bucket31To60Paise), GstCalculator.paiseToPlainRupees(it.bucket61To90Paise), GstCalculator.paiseToPlainRupees(it.bucketOver90Paise), GstCalculator.paiseToPlainRupees(it.totalOutstandingPaise))
+          }),
+          XlsxSheet("Credit Debit Notes", listOf("Note #", "Type", "Party", "GSTIN", "Taxable", "Total", "Reason/Notes"), cdnrVouchers.map { iw ->
+            val v = iw.invoice
+            listOf(v.invoiceNumber, v.voucherType, v.partyName, v.partyGstin, GstCalculator.paiseToPlainRupees(v.subtotalPaise), GstCalculator.paiseToPlainRupees(v.grandTotalPaise), v.notes)
           }),
         )
         addEntry("03_Financial_Reports.xlsx", XlsxWorkbookWriter.writeWorkbookBytes(sheets))

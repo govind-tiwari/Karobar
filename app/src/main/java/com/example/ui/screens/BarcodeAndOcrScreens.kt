@@ -64,6 +64,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.domain.GstCalculator
 import com.example.ocr.OnDeviceOcrAndVoiceParser
 import com.example.ocr.ParsedBillDraft
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.components.PermissionDeniedRecoveryCard
 import com.example.ui.components.openAppPermissionSettings
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -78,6 +80,7 @@ fun BarcodeScannerSheet(
   title: String = "Scan Barcode / QR",
   onDismiss: () -> Unit,
   onBarcodeDetected: (String) -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -104,7 +107,7 @@ fun BarcodeScannerSheet(
     ) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(if (title == "Scan Barcode / QR") strings.scanBarcodeTitle else title, style = MaterialTheme.typography.titleLarge)
       }
 
       if (hasPermission) {
@@ -178,17 +181,17 @@ fun BarcodeScannerSheet(
       OutlinedTextField(
         value = manualCode,
         onValueChange = { manualCode = it },
-        label = { Text("Or enter barcode / SKU manually") },
+        label = { Text(strings.enterBarcodeManualHint) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
       )
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
+        TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(strings.cancelLabel) }
         Button(
           onClick = { if (manualCode.isNotBlank()) onBarcodeDetected(manualCode.trim()) },
           enabled = manualCode.isNotBlank(),
           modifier = Modifier.weight(1f),
-        ) { Text("Use Code") }
+        ) { Text(strings.applyLabel) }
       }
       Spacer(modifier = Modifier.height(12.dp))
     }
@@ -201,6 +204,7 @@ fun OcrBillScannerSheet(
   initialImageUri: Uri? = null,
   onDismiss: () -> Unit,
   onApplyDraft: (ParsedBillDraft) -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -240,7 +244,7 @@ fun OcrBillScannerSheet(
       modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Free On-Device Bill OCR Scanner", style = MaterialTheme.typography.titleLarge)
+      Text(strings.scanBillOcrTitle, style = MaterialTheme.typography.titleLarge)
       Text(
         "Uses offline Google ML Kit Text Recognition (100% free, zero API cost) to extract GSTIN, invoice #, and items from a bill photo.",
         style = MaterialTheme.typography.bodySmall,
@@ -316,6 +320,7 @@ fun OcrBillScannerSheet(
 fun VoiceInvoiceSheet(
   onDismiss: () -> Unit,
   onApplyDraft: (ParsedBillDraft) -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   var hasMic by remember {
@@ -347,9 +352,9 @@ fun VoiceInvoiceSheet(
       modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Free Voice-to-Invoice", style = MaterialTheme.typography.titleLarge)
+      Text(strings.voiceInvoiceTitle, style = MaterialTheme.typography.titleLarge)
       Text(
-        "Say naturally, e.g. \"5 kg sugar at 45 rupees and 2 box oil at 150 for Ramesh Traders\"",
+        strings.speakInvoiceHint,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -445,7 +450,7 @@ fun VoiceInvoiceSheet(
         onClick = { onApplyDraft(parsed) },
         enabled = parsed.detectedLines.isNotEmpty(),
         modifier = Modifier.fillMaxWidth(),
-      ) { Text("Create Bill Draft") }
+      ) { Text(strings.parseVoiceDraftLabel) }
       Spacer(modifier = Modifier.height(12.dp))
     }
   }

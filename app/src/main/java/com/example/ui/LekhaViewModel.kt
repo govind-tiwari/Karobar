@@ -15,6 +15,7 @@ import com.example.data.local.InvoiceLineEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
+import com.example.data.local.ItemBatchEntity
 import com.example.data.local.ItemSerialEntity
 import com.example.data.local.JoinedBusinessEntity
 import com.example.data.local.LekhaDao
@@ -36,6 +37,7 @@ import com.example.data.local.UserPreferences
 import com.example.data.local.VoucherSequenceEntity
 import com.example.data.remote.FirestoreSyncRepository
 import com.example.data.remote.FreePublicApis
+import com.example.data.remote.GstinLookupResult
 import com.example.data.remote.SyncSummary
 import com.example.domain.BackupAndImportManager
 import com.example.domain.BankStatementRow
@@ -301,6 +303,34 @@ class LekhaViewModel(
         if (scope == null) flowOf(emptyList()) else dao.observeItemVariants(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val itemBatches: StateFlow<List<ItemBatchEntity>> =
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeItemBatches(scope.first, scope.second)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val appLanguageState: StateFlow<String> =
+    prefs.appLanguage.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "en")
+
+  private fun tr(en: String, hi: String, gu: String, hig: String): String =
+    when (appLanguageState.value) {
+      "hi" -> hi
+      "gu" -> gu
+      "hig" -> hig
+      else -> en
+    }
+
+  fun lookupGstin(gstin: String, onResult: (Result<GstinLookupResult>) -> Unit) {
+    viewModelScope.launch {
+      val res = FreePublicApis.lookupGstin(gstin)
+      res.onFailure { err ->
+        _snackbarMessage.value = err.message ?: tr("GSTIN lookup failed", "GSTIN सत्यापन विफल", "GSTIN ચકાસણી નિષ્ફળ", "GSTIN verify fail hua")
+      }
+      onResult(res)
+    }
+  }
 
   val expenseLines: StateFlow<List<ExpenseLineEntity>> =
     activeBusinessScopeFlow
@@ -1545,7 +1575,12 @@ class LekhaViewModel(
         shippingAddress = src.invoice.shippingAddress,
         poNumber = src.invoice.poNumber,
         sourceVoucherId = src.invoice.id,
-        onCreated = onConverted,
+        onCreated = { newId ->
+          if (VoucherType.fromCode(src.invoice.voucherType).convertsTo != null) {
+            viewModelScope.launch { dao.markInvoiceConverted(src.invoice.id) }
+          }
+          onConverted(newId)
+        },
       )
     }
   }
@@ -1558,7 +1593,7 @@ class LekhaViewModel(
     onConverted: (String) -> Unit,
   ) {
     if (selectedLines.isEmpty()) {
-      _snackbarMessage.value = "Select at least one item with positive quantity"
+      _snackbarMessage.value = tr("Select at least one item with positive quantity", "कम से कम 1 आइटम मात्रा चुनें", "ઓછામાં ઓછી 1 આઇટમ જથ્થો પસંદ કરો", "Kam se kam 1 item qty select karo")
       return
     }
     viewModelScope.launch {
@@ -1580,7 +1615,12 @@ class LekhaViewModel(
         shippingAddress = src.invoice.shippingAddress,
         poNumber = src.invoice.poNumber,
         sourceVoucherId = src.invoice.id,
-        onCreated = onConverted,
+        onCreated = { newId ->
+          if (VoucherType.fromCode(src.invoice.voucherType).convertsTo != null) {
+            viewModelScope.launch { dao.markInvoiceConverted(src.invoice.id) }
+          }
+          onConverted(newId)
+        },
       )
     }
   }
@@ -1595,7 +1635,7 @@ class LekhaViewModel(
       val first = sources.firstOrNull() ?: return@launch
       val partyId = first.invoice.partyId
       if (sources.any { it.invoice.partyId != partyId }) {
-        _snackbarMessage.value = "Select challans belonging to the same party"
+        _snackbarMessage.value = tr("Select challans belonging to the same party", "एक ही पार्टी के चालान चुनें", "એક જ પાર્ટીના ચલણ પસંદ કરો", "Ek hi party ke challans select karo")
         return@launch
       }
       val party = dao.getPartyById(partyId) ?: return@launch
@@ -1634,7 +1674,12 @@ class LekhaViewModel(
         shippingAddress = first.invoice.shippingAddress,
         poNumber = first.invoice.poNumber,
         sourceVoucherId = first.invoice.id,
-        onCreated = onCreated,
+        onCreated = { newId ->
+          viewModelScope.launch {
+            sources.forEach { s -> dao.markInvoiceConverted(s.invoice.id) }
+          }
+          onCreated(newId)
+        },
       )
     }
   }
@@ -1844,15 +1889,9 @@ class LekhaViewModel(
 
   fun deleteCategory(category: CategoryEntity) {
     viewModelScope.launch {
-      dao.upsertCategory(
-        category.copy(
-          deleted = true,
-          syncStatus = SyncStatus.PENDING_UPSERT,
-          clientUpdatedAtMs = System.currentTimeMillis(),
-        )
-      )
+      dao.deleteCategoryAndClearRefsAtomically(category)
       syncNow(silent = true)
-      _snackbarMessage.value = "Category '${category.name}' removed"
+      _snackbarMessage.value = tr("Category '${category.name}' removed", "श्रेणी '${category.name}' हटाई गई", "કેટેગરી '${category.name}' દૂર કરી", "Category '${category.name}' hatayi gayi")
     }
   }
 
@@ -2109,14 +2148,18 @@ class LekhaViewModel(
     branchName: String,
     upiId: String,
     openingBalancePaise: Long,
+    loanInterestRateBps: Int = 0,
+    loanTenureMonths: Int = 0,
+    loanEmiDay: Int = 5,
   ) {
     val biz = activeBusiness.value ?: return
     val clean = aliasName.trim()
     if (clean.isEmpty()) {
-      _snackbarMessage.value = "Account name is required"
+      _snackbarMessage.value = tr("Account name is required", "खाते का नाम आवश्यक है", "ખાતાનું નામ જરૂરી છે", "Account naam zaroori hai")
       return
     }
     viewModelScope.launch {
+      val now = System.currentTimeMillis()
       dao.upsertBankAccount(
         BankAccountEntity(
           id = LekhaDao.newId(),
@@ -2131,10 +2174,14 @@ class LekhaViewModel(
           upiId = upiId.trim().take(100),
           openingBalancePaise = openingBalancePaise,
           currentBalancePaise = openingBalancePaise,
+          loanInterestRateBps = loanInterestRateBps.coerceIn(0, 6000),
+          loanTenureMonths = loanTenureMonths.coerceIn(0, 360),
+          loanEmiDay = loanEmiDay.coerceIn(1, 28),
+          loanStartMs = if (accountType == "LOAN") now else 0L,
         )
       )
       syncNow(silent = true)
-      _snackbarMessage.value = "Account '$clean' added"
+      _snackbarMessage.value = tr("Account '$clean' added", "खाता '$clean' जोड़ा गया", "ખાતું '$clean' ઉમેરાયું", "Account '$clean' joda gaya")
     }
   }
 
@@ -2147,10 +2194,13 @@ class LekhaViewModel(
     bankName: String,
     branchName: String,
     upiId: String,
+    loanInterestRateBps: Int = existing.loanInterestRateBps,
+    loanTenureMonths: Int = existing.loanTenureMonths,
+    loanEmiDay: Int = existing.loanEmiDay,
   ) {
     val clean = aliasName.trim()
     if (clean.isEmpty()) {
-      _snackbarMessage.value = "Account name is required"
+      _snackbarMessage.value = tr("Account name is required", "खाते का नाम आवश्यक है", "ખાતાનું નામ જરૂરી છે", "Account naam zaroori hai")
       return
     }
     viewModelScope.launch {
@@ -2163,12 +2213,15 @@ class LekhaViewModel(
           bankName = bankName.trim().take(120),
           branchName = branchName.trim().take(120),
           upiId = upiId.trim().take(100),
+          loanInterestRateBps = loanInterestRateBps.coerceIn(0, 6000),
+          loanTenureMonths = loanTenureMonths.coerceIn(0, 360),
+          loanEmiDay = loanEmiDay.coerceIn(1, 28),
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = System.currentTimeMillis(),
         )
       )
       syncNow(silent = true)
-      _snackbarMessage.value = "Account '$clean' updated"
+      _snackbarMessage.value = tr("Account '$clean' updated", "खाता '$clean' अपडेट हुआ", "ખાતું '$clean' અપડેટ થયું", "Account '$clean' update hua")
     }
   }
 
@@ -2382,6 +2435,7 @@ class LekhaViewModel(
       partyAddresses = partyAddresses.value,
       itemVariants = itemVariants.value,
       expenseLines = expenseLines.value,
+      itemBatches = itemBatches.value,
     )
   }
 
@@ -2399,7 +2453,7 @@ class LekhaViewModel(
     }
   }
 
-  // Recurring Templates (M-E02)
+  // Recurring Templates (M-E02 + Recurring Expenses)
   fun saveRecurringTemplate(
     title: String,
     party: PartyEntity,
@@ -2409,10 +2463,11 @@ class LekhaViewModel(
     lines: List<RecurringLineSpec>,
     notes: String,
     existingId: String? = null,
+    typeCodeOverride: String? = null,
   ) {
     val biz = activeBusiness.value ?: return
     if (title.isBlank() || lines.isEmpty()) {
-      _snackbarMessage.value = "Title and at least 1 line item required"
+      _snackbarMessage.value = tr("Title and at least 1 line item required", "शीर्षक और कम से कम 1 आइटम आवश्यक है", "શીર્ષક અને ઓછામાં ઓછી 1 આઇટમ જરૂરી છે", "Title aur kam se kam 1 line item zaroori hai")
       return
     }
     viewModelScope.launch {
@@ -2426,7 +2481,7 @@ class LekhaViewModel(
           title = title.trim().take(120),
           partyId = party.id,
           partyName = party.name,
-          voucherType = voucherType.code,
+          voucherType = typeCodeOverride ?: voucherType.code,
           frequency = frequency,
           intervalCount = intervalCount.coerceAtLeast(1),
           nextRunMs = nextRun,
@@ -2436,7 +2491,7 @@ class LekhaViewModel(
         )
       dao.upsertRecurringTemplate(tpl)
       syncNow(silent = true)
-      _snackbarMessage.value = "Recurring schedule '${tpl.title}' saved"
+      _snackbarMessage.value = tr("Recurring schedule '${tpl.title}' saved", "आवर्ती शेड्यूल '${tpl.title}' सेव हुआ", "રિકરિંગ શેડ્યૂલ '${tpl.title}' સાચવ્યું", "Recurring schedule '${tpl.title}' save hua")
     }
   }
 
@@ -2978,6 +3033,63 @@ class LekhaViewModel(
       )
       syncNow(silent = true)
       _snackbarMessage.value = if (existing == null) "Variant '$variantName' added" else "Variant '$variantName' updated"
+    }
+  }
+
+  /** Saves or updates a product batch entry (multi-batch inventory / FEFO). */
+  fun saveItemBatch(
+    itemId: String,
+    batchNo: String,
+    expiryMs: Long?,
+    qtyMilli: Long,
+    mrpPaise: Long,
+    purchasePricePaise: Long,
+    salePricePaise: Long,
+    existingId: String? = null,
+  ) {
+    val biz = activeBusiness.value ?: return
+    val cleanBatch = batchNo.trim().take(64)
+    if (cleanBatch.isEmpty()) {
+      _snackbarMessage.value = tr("Batch number is required", "बैच नंबर आवश्यक है", "બેચ નંબર જરૂરી છે", "Batch number zaroori hai")
+      return
+    }
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val existing = existingId?.let { dao.getItemBatchById(it) }
+      dao.upsertItemBatch(
+        (existing ?: ItemBatchEntity(
+          id = LekhaDao.newId(),
+          userId = biz.userId,
+          businessId = biz.id,
+          itemId = itemId,
+          batchNo = cleanBatch,
+        )).copy(
+          batchNo = cleanBatch,
+          expiryMs = expiryMs,
+          qtyMilli = qtyMilli.coerceAtLeast(0L),
+          mrpPaise = mrpPaise.coerceAtLeast(0L),
+          purchasePricePaise = purchasePricePaise.coerceAtLeast(0L),
+          salePricePaise = salePricePaise.coerceAtLeast(0L),
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = tr("Batch '$cleanBatch' saved", "बैच '$cleanBatch' सेव हुआ", "બેચ '$cleanBatch' સાચવ્યો", "Batch '$cleanBatch' save hua")
+    }
+  }
+
+  fun deleteItemBatch(batch: ItemBatchEntity) {
+    viewModelScope.launch {
+      dao.upsertItemBatch(
+        batch.copy(
+          deleted = true,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = tr("Batch '${batch.batchNo}' removed", "बैच '${batch.batchNo}' हटाया गया", "બેચ '${batch.batchNo}' દૂર કર્યો", "Batch '${batch.batchNo}' hataya gaya")
     }
   }
 

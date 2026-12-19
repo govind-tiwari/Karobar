@@ -116,7 +116,7 @@ class AuditCoverageTest {
 
     val migratedDb =
       Room.databaseBuilder(context, LekhaDatabase::class.java, dbName)
-        .addMigrations(LekhaDatabase.MIGRATION_2_3, LekhaDatabase.MIGRATION_3_4, LekhaDatabase.MIGRATION_4_5, LekhaDatabase.MIGRATION_5_6, LekhaDatabase.MIGRATION_6_7, LekhaDatabase.MIGRATION_7_8)
+        .addMigrations(LekhaDatabase.MIGRATION_2_3, LekhaDatabase.MIGRATION_3_4, LekhaDatabase.MIGRATION_4_5, LekhaDatabase.MIGRATION_5_6, LekhaDatabase.MIGRATION_6_7, LekhaDatabase.MIGRATION_7_8, LekhaDatabase.MIGRATION_8_9)
         .allowMainThreadQueries()
         .build()
 
@@ -340,7 +340,7 @@ class AuditCoverageTest {
 
     // B-11 v3 Backup JSON preserves v3 fields
     val bJson = BackupAndImportManager.buildFullBackupJson(biz, listOf(party), listOf(ItemEntity(id = "i1", userId = uid, businessId = bid, name = "Paper Ream", expiryMs = nowMs, purchaseTaxInclusive = true)), listOf(iw), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
-    assertEquals(3, JSONObject(bJson).getInt("schemaVersion"))
+    assertEquals(4, JSONObject(bJson).getInt("schemaVersion"))
     val restore = BackupAndImportManager.restoreFullBackupJson(bJson, uid, biz, dao)
     assertTrue(restore.isSuccess)
     assertEquals("Vikas K", dao.getPartyById(party.id)?.contactPerson)

@@ -140,6 +140,32 @@ fun CashBankScreen(
   onUpdateCashBankTxn: ((CashBankTxnEntity, Long, String) -> Unit)? = null,
   onRecordLoanEmi: ((loanAccount: BankAccountEntity, sourceAccountId: String, principalPaise: Long, interestPaise: Long, notes: String) -> Unit)? = null,
   onShowMessage: (String) -> Unit = {},
+  onSaveAccountWithLoanTerms: ((
+    accountType: String,
+    aliasName: String,
+    accountNoMasked: String,
+    ifsc: String,
+    bankName: String,
+    branchName: String,
+    upiId: String,
+    openingBalancePaise: Long,
+    loanInterestRateBps: Int,
+    loanTenureMonths: Int,
+    loanEmiDay: Int,
+  ) -> Unit)? = null,
+  onUpdateAccountWithLoanTerms: ((
+    existing: BankAccountEntity,
+    accountType: String,
+    aliasName: String,
+    accountNoMasked: String,
+    ifsc: String,
+    bankName: String,
+    branchName: String,
+    upiId: String,
+    loanInterestRateBps: Int,
+    loanTenureMonths: Int,
+    loanEmiDay: Int,
+  ) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -150,6 +176,7 @@ fun CashBankScreen(
   var emiLoanAccount by remember { mutableStateOf<BankAccountEntity?>(null) }
   var detailTxn by remember { mutableStateOf<CashBankTxnEntity?>(null) }
   var editingTxn by remember { mutableStateOf<CashBankTxnEntity?>(null) }
+  var selectedAccountFilterId by remember { mutableStateOf<String?>(null) }
   var showUnlinkedSheet by remember { mutableStateOf(false) }
   var showTxnSheet by remember { mutableStateOf(false) }
   var reconRows by remember { mutableStateOf<List<BankStatementRow>?>(null) }
@@ -178,6 +205,10 @@ fun CashBankScreen(
 
   val totalBalance = remember(accounts) { accounts.filter { it.accountType != "LOAN" }.sumOf { it.currentBalancePaise } }
   val cheques = remember(payments) { payments.filter { !it.deleted && it.paymentMode == "CHEQUE" } }
+  val filteredTxns = remember(txns, selectedAccountFilterId) {
+    if (selectedAccountFilterId == null) txns
+    else txns.filter { it.accountId == selectedAccountFilterId || it.counterAccountId == selectedAccountFilterId }
+  }
 
   Scaffold(
     topBar = {
@@ -262,11 +293,16 @@ fun CashBankScreen(
       }
 
       items(accounts, key = { it.id }) { acc ->
+        val isFilteredAcc = selectedAccountFilterId == acc.id
         Card(
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          colors = CardDefaults.cardColors(
+            containerColor = if (isFilteredAcc) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
+          ),
           shape = RoundedCornerShape(14.dp),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          border = BorderStroke(if (isFilteredAcc) 1.5.dp else 1.dp, if (isFilteredAcc) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable {
+            selectedAccountFilterId = if (selectedAccountFilterId == acc.id) null else acc.id
+          }.testTag("bank_acc_card_${acc.aliasName}"),
         ) {
           Row(
             modifier = Modifier.padding(14.dp),
@@ -431,10 +467,31 @@ fun CashBankScreen(
       }
 
       item {
-        Text("Recent Transactions (${txns.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
+        Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            "Transactions (${filteredTxns.size})",
+            style = MaterialTheme.typography.titleMedium,
+          )
+          Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+              selected = selectedAccountFilterId == null,
+              onClick = { selectedAccountFilterId = null },
+              label = { Text(strings.allAccountsLabel) },
+              modifier = Modifier.testTag("txn_filter_all_accounts"),
+            )
+            accounts.forEach { a ->
+              FilterChip(
+                selected = selectedAccountFilterId == a.id,
+                onClick = { selectedAccountFilterId = if (selectedAccountFilterId == a.id) null else a.id },
+                label = { Text(a.aliasName) },
+                modifier = Modifier.testTag("txn_filter_acc_${a.aliasName}"),
+              )
+            }
+          }
+        }
       }
 
-      items(txns.take(40), key = { it.id }) { t ->
+      items(filteredTxns.take(40), key = { it.id }) { t ->
         val accName = accounts.firstOrNull { it.id == t.accountId }?.aliasName ?: "Account"
         val isIn = t.txnType in listOf("ADD", "PAYMENT_IN")
         Card(
@@ -554,8 +611,11 @@ fun CashBankScreen(
   }
 
   emiLoanAccount?.let { loanAcc ->
-    var rateText by remember(loanAcc.id) { mutableStateOf("10.5") }
-    var tenureMonthsText by remember(loanAcc.id) { mutableStateOf("24") }
+    val defaultRateStr = if (loanAcc.loanInterestRateBps > 0) String.format(Locale.ENGLISH, "%.2f", loanAcc.loanInterestRateBps / 100.0) else "10.5"
+    val defaultTenureStr = if (loanAcc.loanTenureMonths > 0) loanAcc.loanTenureMonths.toString() else "24"
+    var rateText by remember(loanAcc.id) { mutableStateOf(defaultRateStr) }
+    var tenureMonthsText by remember(loanAcc.id) { mutableStateOf(defaultTenureStr) }
+    var showAmortization by remember(loanAcc.id) { mutableStateOf(false) }
     val principalBalance = kotlin.math.abs(loanAcc.currentBalancePaise).coerceAtLeast(100_00L)
     val annualRate = rateText.toDoubleOrNull()?.coerceIn(0.0, 60.0) ?: 10.5
     val months = tenureMonthsText.toIntOrNull()?.coerceIn(1, 360) ?: 24
@@ -633,6 +693,24 @@ fun CashBankScreen(
             }
           }
           OutlinedTextField(value = emiNotes, onValueChange = { emiNotes = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          TextButton(
+            onClick = { showAmortization = !showAmortization },
+            modifier = Modifier.testTag("toggle_amortization_btn"),
+          ) { Text(if (showAmortization) "Hide ${strings.amortizationScheduleLabel}" else "View ${strings.amortizationScheduleLabel}") }
+          if (showAmortization) {
+            var remP = pRupees
+            val previewCount = minOf(months, 12)
+            for (mIdx in 1..previewCount) {
+              val mInt = remP * monthlyRate
+              val mPrin = (emiRupees - mInt).coerceAtLeast(0.0).coerceAtMost(remP)
+              remP = (remP - mPrin).coerceAtLeast(0.0)
+              Text(
+                "Mo $mIdx: EMI ₹${String.format(Locale.ENGLISH, "%.0f", emiRupees)} (P ₹${String.format(Locale.ENGLISH, "%.0f", mPrin)} + I ₹${String.format(Locale.ENGLISH, "%.0f", mInt)}) • Bal ₹${String.format(Locale.ENGLISH, "%.0f", remP)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
         }
       },
       confirmButton = {
@@ -721,11 +799,19 @@ fun CashBankScreen(
         showAddAccount = false
         editingAccount = null
       },
-      onSave = { type, alias, masked, ifsc, bank, branch, upi, openBal ->
-        if (editTarget != null && onUpdateAccount != null) {
-          onUpdateAccount(editTarget, type, alias, masked, ifsc, bank, branch, upi)
+      onSave = { type, alias, masked, ifsc, bank, branch, upi, openBal, rateBps, tenureMo, emiDay ->
+        if (editTarget != null) {
+          if (onUpdateAccountWithLoanTerms != null) {
+            onUpdateAccountWithLoanTerms(editTarget, type, alias, masked, ifsc, bank, branch, upi, rateBps, tenureMo, emiDay)
+          } else {
+            onUpdateAccount?.invoke(editTarget, type, alias, masked, ifsc, bank, branch, upi)
+          }
         } else {
-          onSaveAccount(type, alias, masked, ifsc, bank, branch, upi, openBal)
+          if (onSaveAccountWithLoanTerms != null) {
+            onSaveAccountWithLoanTerms(type, alias, masked, ifsc, bank, branch, upi, openBal, rateBps, tenureMo, emiDay)
+          } else {
+            onSaveAccount(type, alias, masked, ifsc, bank, branch, upi, openBal)
+          }
         }
         showAddAccount = false
         editingAccount = null
@@ -779,7 +865,7 @@ fun CashBankScreen(
 private fun AddBankAccountSheet(
   existing: BankAccountEntity? = null,
   onDismiss: () -> Unit,
-  onSave: (String, String, String, String, String, String, String, Long) -> Unit,
+  onSave: (String, String, String, String, String, String, String, Long, Int, Int, Int) -> Unit,
 ) {
   val scope = rememberCoroutineScope()
   var accountType by remember(existing) { mutableStateOf(existing?.accountType ?: "BANK") }
@@ -789,6 +875,15 @@ private fun AddBankAccountSheet(
   var bankName by remember(existing) { mutableStateOf(existing?.bankName ?: "") }
   var branchName by remember(existing) { mutableStateOf(existing?.branchName ?: "") }
   var upiId by remember(existing) { mutableStateOf(existing?.upiId ?: "") }
+  var loanRateStr by remember(existing) {
+    mutableStateOf(existing?.loanInterestRateBps?.takeIf { it > 0 }?.let { String.format(Locale.ENGLISH, "%.2f", it / 100.0) } ?: "10.5")
+  }
+  var loanTenureStr by remember(existing) {
+    mutableStateOf(existing?.loanTenureMonths?.takeIf { it > 0 }?.toString() ?: "24")
+  }
+  var loanEmiDayStr by remember(existing) {
+    mutableStateOf((existing?.loanEmiDay ?: 5).toString())
+  }
   var openingRupees by remember(existing) {
     mutableStateOf(
       existing?.openingBalancePaise?.takeIf { it != 0L }?.let { GstCalculator.paiseToPlainRupees(it) } ?: ""
@@ -888,9 +983,40 @@ private fun AddBankAccountSheet(
           modifier = Modifier.fillMaxWidth(),
         )
       }
+      if (accountType == "LOAN") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = loanRateStr,
+            onValueChange = { loanRateStr = it },
+            label = { Text("Interest % p.a.") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = loanTenureStr,
+            onValueChange = { loanTenureStr = it.filter { c -> c.isDigit() } },
+            label = { Text("Tenure (mo)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = loanEmiDayStr,
+            onValueChange = { loanEmiDayStr = it.filter { c -> c.isDigit() }.take(2) },
+            label = { Text("EMI Day") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.weight(0.8f),
+          )
+        }
+      }
       Button(
         onClick = {
-          onSave(accountType, aliasName, accountNo, ifsc, bankName, branchName, upiId, GstCalculator.parseRupeesToPaise(openingRupees))
+          val rateBps = ((loanRateStr.toDoubleOrNull() ?: 0.0) * 100.0).toInt().coerceIn(0, 6000)
+          val tenureMo = loanTenureStr.toIntOrNull()?.coerceIn(0, 360) ?: 0
+          val emiDay = loanEmiDayStr.toIntOrNull()?.coerceIn(1, 28) ?: 5
+          onSave(accountType, aliasName, accountNo, ifsc, bankName, branchName, upiId, GstCalculator.parseRupeesToPaise(openingRupees), rateBps, tenureMo, emiDay)
         },
         modifier = Modifier.fillMaxWidth(),
       ) { Text("Save Account") }
@@ -1003,6 +1129,8 @@ fun ExpensesScreen(
   var detailExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
   var pendingDeleteExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
   var selectedCatFilter by remember { mutableStateOf("ALL") }
+  var selectedModeFilter by remember { mutableStateOf("ALL") }
+  var expenseQuery by remember { mutableStateOf("") }
 
   val totalExp = remember(expenses) { expenses.sumOf { it.amountPaise } }
   val savedExpCats = remember(savedCategories) {
@@ -1011,8 +1139,18 @@ fun ExpensesScreen(
   val categories = remember(expenses, savedExpCats) {
     listOf("ALL") + (expenses.map { it.categoryName } + savedExpCats).distinct().sorted()
   }
-  val filtered = remember(expenses, selectedCatFilter) {
-    if (selectedCatFilter == "ALL") expenses else expenses.filter { it.categoryName == selectedCatFilter }
+  val filtered = remember(expenses, selectedCatFilter, selectedModeFilter, expenseQuery) {
+    val q = expenseQuery.trim()
+    expenses.filter { exp ->
+      val catOk = selectedCatFilter == "ALL" || exp.categoryName == selectedCatFilter
+      val modeOk = selectedModeFilter == "ALL" || exp.paymentMode == selectedModeFilter
+      val queryOk = q.isEmpty() ||
+        exp.categoryName.contains(q, ignoreCase = true) ||
+        exp.partyName.contains(q, ignoreCase = true) ||
+        exp.notes.contains(q, ignoreCase = true) ||
+        exp.expenseNumber.contains(q, ignoreCase = true)
+      catOk && modeOk && queryOk
+    }
   }
 
   Scaffold(
@@ -1053,9 +1191,34 @@ fun ExpensesScreen(
       }
 
       item {
+        OutlinedTextField(
+          value = expenseQuery,
+          onValueChange = { expenseQuery = it },
+          placeholder = { Text(strings.searchExpensesHint) },
+          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+          singleLine = true,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("search_expenses_input"),
+        )
+      }
+
+      item {
         Row(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           categories.forEach { cat ->
             FilterChip(selected = selectedCatFilter == cat, onClick = { selectedCatFilter = cat }, label = { Text(cat) })
+          }
+        }
+      }
+
+      item {
+        Row(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          listOf("ALL", "CASH", "UPI", "BANK", "CARD").forEach { m ->
+            FilterChip(
+              selected = selectedModeFilter == m,
+              onClick = { selectedModeFilter = m },
+              label = { Text(m) },
+              modifier = Modifier.testTag("expense_mode_filter_$m"),
+            )
           }
         }
       }

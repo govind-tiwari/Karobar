@@ -460,6 +460,54 @@ interface LekhaDao {
   @Query("UPDATE item_variants SET syncStatus = :status WHERE id = :id")
   suspend fun markItemVariantSyncStatus(id: String, status: String)
 
+  // Multi-Batch Inventory (FEFO)
+  @Query("SELECT * FROM item_batches WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY CASE WHEN expiryMs IS NULL THEN 1 ELSE 0 END ASC, expiryMs ASC, batchNo ASC")
+  fun observeItemBatches(userId: String, businessId: String): Flow<List<ItemBatchEntity>>
+
+  @Query("SELECT * FROM item_batches WHERE itemId = :itemId AND deleted = 0 ORDER BY CASE WHEN expiryMs IS NULL THEN 1 ELSE 0 END ASC, expiryMs ASC, batchNo ASC")
+  suspend fun getItemBatchesFeFo(itemId: String): List<ItemBatchEntity>
+
+  @Query("SELECT * FROM item_batches WHERE id = :id LIMIT 1")
+  suspend fun getItemBatchById(id: String): ItemBatchEntity?
+
+  @Query("SELECT * FROM item_batches WHERE itemId = :itemId AND batchNo = :batchNo AND deleted = 0 LIMIT 1")
+  suspend fun getItemBatchByCode(itemId: String, batchNo: String): ItemBatchEntity?
+
+  @Query("SELECT * FROM item_batches WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyItemBatches(userId: String): List<ItemBatchEntity>
+
+  @Query("SELECT * FROM item_batches WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyItemBatchesForBusiness(businessId: String): List<ItemBatchEntity>
+
+  @Upsert
+  suspend fun upsertItemBatch(batch: ItemBatchEntity)
+
+  @Query("UPDATE item_batches SET syncStatus = :status WHERE id = :id")
+  suspend fun markItemBatchSyncStatus(id: String, status: String)
+
+  @Query("UPDATE items SET categoryId = '', syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE categoryId = :categoryId AND deleted = 0")
+  suspend fun clearCategoryFromItems(categoryId: String, nowMs: Long)
+
+  @Query("UPDATE parties SET categoryId = '', syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE categoryId = :categoryId AND deleted = 0")
+  suspend fun clearCategoryFromParties(categoryId: String, nowMs: Long)
+
+  @Transaction
+  suspend fun deleteCategoryAndClearRefsAtomically(category: CategoryEntity) {
+    val now = System.currentTimeMillis()
+    upsertCategory(
+      category.copy(
+        deleted = true,
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
+      )
+    )
+    clearCategoryFromItems(category.id, now)
+    clearCategoryFromParties(category.id, now)
+  }
+
+  @Query("UPDATE invoices SET status = 'CONVERTED', syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE id = :invoiceId AND deleted = 0 AND status != 'CANCELLED'")
+  suspend fun markInvoiceConverted(invoiceId: String, nowMs: Long = System.currentTimeMillis())
+
   // Itemized Expense Lines
   @Query("SELECT * FROM expense_lines WHERE userId = :userId AND businessId = :businessId AND deleted = 0")
   fun observeExpenseLines(userId: String, businessId: String): Flow<List<ExpenseLineEntity>>
@@ -603,6 +651,55 @@ interface LekhaDao {
                 clientUpdatedAtMs = now,
               )
             )
+          }
+        }
+        // Multi-batch FEFO stock adjustment
+        if (line.batchNo.isNotBlank()) {
+          val existingBatch = getItemBatchByCode(item.id, line.batchNo)
+          if (existingBatch != null) {
+            val rawBQty = existingBatch.qtyMilli + delta
+            val nextBQty = if (allowNegativeStock) rawBQty else rawBQty.coerceAtLeast(0L)
+            upsertItemBatch(
+              existingBatch.copy(
+                qtyMilli = nextBQty,
+                syncStatus = SyncStatus.PENDING_UPSERT,
+                clientUpdatedAtMs = now,
+              )
+            )
+          } else if (netDirection > 0) {
+            upsertItemBatch(
+              ItemBatchEntity(
+                id = newId(),
+                userId = invoice.userId,
+                businessId = invoice.businessId,
+                itemId = item.id,
+                batchNo = line.batchNo,
+                expiryMs = item.expiryMs,
+                qtyMilli = totalLineQty,
+                mrpPaise = item.mrpPaise,
+                purchasePricePaise = line.ratePaise,
+                salePricePaise = item.salePricePaise,
+                syncStatus = SyncStatus.PENDING_UPSERT,
+                clientUpdatedAtMs = now,
+              )
+            )
+          }
+        } else if (netDirection < 0) {
+          // Auto-deduct via FEFO (earliest expiry first) when line omits explicit batch
+          var remaining = totalLineQty
+          val batches = getItemBatchesFeFo(item.id)
+          for (b in batches) {
+            if (remaining <= 0L) break
+            if (b.qtyMilli <= 0L) continue
+            val take = minOf(b.qtyMilli, remaining)
+            upsertItemBatch(
+              b.copy(
+                qtyMilli = b.qtyMilli - take,
+                syncStatus = SyncStatus.PENDING_UPSERT,
+                clientUpdatedAtMs = now,
+              )
+            )
+            remaining -= take
           }
         }
         val lineGodown = line.godownId.ifBlank { targetGodownId }
@@ -1435,6 +1532,9 @@ interface LekhaDao {
   @Query("UPDATE party_reminders SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
   suspend fun softDeleteAllRemindersForBusiness(businessId: String, nowMs: Long)
 
+  @Query("UPDATE item_batches SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllItemBatchesForBusiness(businessId: String, nowMs: Long)
+
   @Transaction
   suspend fun resetBusinessOperationalDataAtomically(businessId: String) {
     val now = System.currentTimeMillis()
@@ -1457,6 +1557,7 @@ interface LekhaDao {
     softDeleteAllStaffSalaryPaymentsForBusiness(businessId, now)
     softDeleteAllPartyAddressesForBusiness(businessId, now)
     softDeleteAllItemVariantsForBusiness(businessId, now)
+    softDeleteAllItemBatchesForBusiness(businessId, now)
     softDeleteAllExpenseLinesForBusiness(businessId, now)
     val biz = getBusinessById(businessId)
     if (biz != null) {
