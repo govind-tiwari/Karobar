@@ -29,8 +29,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     RecurringTemplateEntity::class,
     StaffMemberEntity::class,
     AuditLogEntity::class,
+    StaffAttendanceEntity::class,
+    StaffSalaryPaymentEntity::class,
   ],
-  version = 3,
+  version = 4,
   exportSchema = false,
 )
 abstract class LekhaDatabase : RoomDatabase() {
@@ -326,6 +328,47 @@ abstract class LekhaDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_3_4 =
+      object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE payments ADD COLUMN discountPaise INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE staff_members ADD COLUMN dailyRatePaise INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE staff_members ADD COLUMN salaryCycle TEXT NOT NULL DEFAULT 'MONTHLY'")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `staff_attendance` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `staffId` TEXT NOT NULL, `staffName` TEXT NOT NULL, `dateKey` TEXT NOT NULL,
+              `status` TEXT NOT NULL, `overtimeMinutes` INTEGER NOT NULL, `overtimePayPaise` INTEGER NOT NULL,
+              `notes` TEXT NOT NULL, `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL,
+              `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_attendance_businessId` ON `staff_attendance` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_attendance_staffId` ON `staff_attendance` (`staffId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_attendance_userId` ON `staff_attendance` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `staff_salary_payments` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `staffId` TEXT NOT NULL, `staffName` TEXT NOT NULL, `monthKey` TEXT NOT NULL,
+              `entryType` TEXT NOT NULL, `amountPaise` INTEGER NOT NULL, `paymentMode` TEXT NOT NULL,
+              `accountId` TEXT NOT NULL, `paidAtMs` INTEGER NOT NULL, `notes` TEXT NOT NULL,
+              `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_salary_payments_businessId` ON `staff_salary_payments` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_salary_payments_staffId` ON `staff_salary_payments` (`staffId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_salary_payments_userId` ON `staff_salary_payments` (`userId`)")
+        }
+      }
+
     @Volatile private var instance: LekhaDatabase? = null
 
     fun getInstance(context: Context): LekhaDatabase {
@@ -337,7 +380,7 @@ abstract class LekhaDatabase : RoomDatabase() {
                 LekhaDatabase::class.java,
                 "lekhabill.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
               .build()
               .also { instance = it }
         }

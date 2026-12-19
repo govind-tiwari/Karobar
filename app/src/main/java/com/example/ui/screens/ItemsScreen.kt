@@ -31,12 +31,14 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -90,6 +92,10 @@ import com.example.pdf.BarcodeLabelGenerator
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.FlobizFilterChip
+import com.example.ui.components.FlobizSearchBar
+import com.example.ui.components.FlobizSectionCard
+import com.example.ui.components.PartyAvatarBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
@@ -99,6 +105,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ItemsScreen(
   items: List<ItemEntity>,
@@ -183,11 +190,16 @@ fun ItemsScreen(
     purchaseTaxInclusive: Boolean,
   ) -> Unit)? = null,
   onBulkUpdateItems: ((itemIds: List<String>, taxRateBps: Int?, pricePctDelta: Double?) -> Unit)? = null,
+  onOpenItemDetail: ((String) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
   var query by remember { mutableStateOf("") }
   var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
+  var categoryFilter by remember { mutableStateOf("ALL") }
+  var sortOrder by remember { mutableStateOf("NAME_ASC") }
+  var showSortSheet by remember { mutableStateOf(false) }
+  var quickAdjustTarget by remember { mutableStateOf<ItemEntity?>(null) }
   var editingItem by remember { mutableStateOf<ItemEntity?>(null) }
   var showEditor by remember(openAddSheetInitially) { mutableStateOf(openAddSheetInitially) }
   var showSearchBarcode by remember { mutableStateOf(false) }
@@ -207,9 +219,12 @@ fun ItemsScreen(
       }
     }
 
+  val itemCategories = remember(categories) {
+    categories.filter { !it.deleted && it.categoryType == "ITEM" }
+  }
   val filtered =
-    remember(items, query, filter) {
-      items.filter { item ->
+    remember(items, query, filter, categoryFilter, sortOrder) {
+      val list = items.filter { item ->
         val matchesQuery =
           query.isBlank() ||
             item.name.contains(query, ignoreCase = true) ||
@@ -226,7 +241,13 @@ fun ItemsScreen(
               item.expiryMs != null && item.expiryMs <= (nowMs + 30L * 86_400_000L)
             else -> true
           }
-        matchesQuery && matchesType
+        val matchesCat = categoryFilter == "ALL" || item.categoryId == categoryFilter
+        matchesQuery && matchesType && matchesCat
+      }
+      when (sortOrder) {
+        "STOCK_LOW" -> list.sortedBy { it.stockQtyMilli }
+        "PRICE_HIGH" -> list.sortedByDescending { it.salePricePaise }
+        else -> list.sortedBy { it.name.lowercase() }
       }
     }
 
@@ -301,19 +322,16 @@ fun ItemsScreen(
           }
         }
 
-        OutlinedTextField(
-          value = query,
-          onValueChange = { query = it },
-          placeholder = { Text(strings.searchItemsHint) },
-          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        FlobizSearchBar(
+          query = query,
+          onQueryChange = { query = it },
+          placeholder = strings.searchItemsHint,
           trailingIcon = {
             IconButton(onClick = { showSearchBarcode = true }) {
               Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan Barcode")
             }
           },
-          singleLine = true,
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().testTag("search_items_input"),
+          modifier = Modifier.testTag("search_items_input"),
         )
 
         Row(
@@ -322,17 +340,23 @@ fun ItemsScreen(
         ) {
           listOf(
             "ALL" to strings.allLabel,
+            "LOW_STOCK" to strings.lowStockLabel,
             "PRODUCT" to strings.productsLabel,
             "SERVICE" to strings.servicesLabel,
-            "LOW_STOCK" to strings.lowStockLabel,
             "EXPIRING" to "Expiring Soon",
           ).forEach { (key, label) ->
-            FilterChip(
+            FlobizFilterChip(
               selected = filter == key,
               onClick = { filter = key },
-              label = { Text(label) },
+              label = label,
             )
           }
+          FlobizFilterChip(
+            selected = categoryFilter != "ALL" || sortOrder != "NAME_ASC",
+            onClick = { showSortSheet = true },
+            label = "Category & Sort",
+            leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = null, modifier = Modifier.size(15.dp)) },
+          )
         }
       }
     }
@@ -355,22 +379,19 @@ fun ItemsScreen(
         val isLowStock = item.itemType == "PRODUCT" && item.stockQtyMilli <= item.lowStockAlertMilli
         val isExpired = item.expiryMs != null && item.expiryMs < nowMs
         val isExpiringSoon = item.expiryMs != null && !isExpired && item.expiryMs <= (nowMs + 30L * 86_400_000L)
-        Card(
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          shape = RoundedCornerShape(16.dp),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier =
-            Modifier.widthIn(max = 720.dp)
-              .fillMaxWidth()
-              .clickable {
-                if (bulkMode) {
-                  if (selectedBulkIds.contains(item.id)) selectedBulkIds.remove(item.id) else selectedBulkIds.add(item.id)
-                } else {
-                  editingItem = item
-                  showEditor = true
-                }
-              }
-              .testTag("item_card_${item.name}"),
+        FlobizSectionCard(
+          cornerRadius = 10.dp,
+          onClick = {
+            if (bulkMode) {
+              if (selectedBulkIds.contains(item.id)) selectedBulkIds.remove(item.id) else selectedBulkIds.add(item.id)
+            } else if (onOpenItemDetail != null) {
+              onOpenItemDetail(item.id)
+            } else {
+              editingItem = item
+              showEditor = true
+            }
+          },
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("item_card_${item.name}"),
         ) {
           Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -391,9 +412,12 @@ fun ItemsScreen(
                   contentScale = ContentScale.Crop,
                   modifier =
                     Modifier.padding(end = 10.dp)
-                      .size(44.dp)
-                      .clip(RoundedCornerShape(10.dp)),
+                      .size(40.dp)
+                      .clip(RoundedCornerShape(8.dp)),
                 )
+              } else {
+                PartyAvatarBadge(name = item.name, size = 32.dp)
+                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
               }
               Column(modifier = Modifier.weight(1f)) {
                 Text(item.name, style = MaterialTheme.typography.titleMedium)
@@ -436,7 +460,7 @@ fun ItemsScreen(
                   style = TabularMoneyMedium,
                 )
                 Text(
-                  text = "per ${item.unit}",
+                  text = if (item.purchasePricePaise > 0L) "Buy: ${GstCalculator.formatInr(item.purchasePricePaise)}" else "per ${item.unit}",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -467,6 +491,9 @@ fun ItemsScreen(
                       Icon(Icons.Filled.ConfirmationNumber, contentDescription = "${strings.serialNumbers} ($itemSerialCount)")
                     }
                   }
+                  IconButton(onClick = { quickAdjustTarget = item }, modifier = Modifier.testTag("quick_adjust_btn_${item.name}")) {
+                    Icon(Icons.Filled.Edit, contentDescription = "Custom Adjust Stock")
+                  }
                   IconButton(onClick = { historyItem = item }) {
                     Icon(Icons.Filled.History, contentDescription = "Stock History")
                   }
@@ -489,6 +516,75 @@ fun ItemsScreen(
         }
       }
     }
+  }
+
+  if (showSortSheet) {
+    ModalBottomSheet(
+      onDismissRequest = { showSortSheet = false },
+      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Category & Sort Items", style = MaterialTheme.typography.titleLarge)
+        if (itemCategories.isNotEmpty()) {
+          Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlobizFilterChip(selected = categoryFilter == "ALL", onClick = { categoryFilter = "ALL" }, label = "All Categories")
+            itemCategories.forEach { cat ->
+              FlobizFilterChip(selected = categoryFilter == cat.id, onClick = { categoryFilter = cat.id }, label = cat.name)
+            }
+          }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          listOf(
+            "NAME_ASC" to "Name (A to Z)",
+            "STOCK_LOW" to "Lowest Stock First",
+            "PRICE_HIGH" to "Highest Sale Price First",
+          ).forEach { (key, label) ->
+            FlobizFilterChip(
+              selected = sortOrder == key,
+              onClick = { sortOrder = key; showSortSheet = false },
+              label = label,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+      }
+    }
+  }
+
+  quickAdjustTarget?.let { target ->
+    var deltaQty by remember { mutableStateOf("1") }
+    var isAdd by remember { mutableStateOf(true) }
+    AlertDialog(
+      onDismissRequest = { quickAdjustTarget = null },
+      title = { Text("Adjust Stock • ${target.name}") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlobizFilterChip(selected = isAdd, onClick = { isAdd = true }, label = "Add (+)")
+            FlobizFilterChip(selected = !isAdd, onClick = { isAdd = false }, label = "Reduce (-)")
+          }
+          OutlinedTextField(
+            value = deltaQty,
+            onValueChange = { deltaQty = it },
+            label = { Text("Quantity (${target.unit})") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {
+        Button(onClick = {
+          val qtyMilli = GstCalculator.parseQtyToMilli(deltaQty)
+          if (qtyMilli > 0L) {
+            onAdjustStock(target, if (isAdd) qtyMilli else -qtyMilli)
+            quickAdjustTarget = null
+          }
+        }) { Text("Apply") }
+      },
+      dismissButton = { TextButton(onClick = { quickAdjustTarget = null }) { Text("Cancel") } },
+    )
   }
 
   if (showEditor) {

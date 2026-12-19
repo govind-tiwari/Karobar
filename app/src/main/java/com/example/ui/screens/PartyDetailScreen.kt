@@ -198,6 +198,20 @@ fun PartyDetailScreen(
     chequeDateMs: Long?,
     bankName: String,
   ) -> Unit)? = null,
+  onRecordPaymentWithDiscount: ((
+    party: PartyEntity,
+    invoiceId: String?,
+    direction: String,
+    paymentMode: String,
+    amountPaise: Long,
+    referenceNo: String,
+    notes: String,
+    accountId: String,
+    chequeStatus: String,
+    chequeDateMs: Long?,
+    bankName: String,
+    discountPaise: Long,
+  ) -> Unit)? = null,
   onShowMessage: (String) -> Unit = {},
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
@@ -211,6 +225,7 @@ fun PartyDetailScreen(
   var showReminderDialog by remember { mutableStateOf(false) }
   var showCustomRateDialog by remember { mutableStateOf(false) }
   var showRunningLedger by remember { mutableStateOf(true) }
+  var selectedPaymentDetail by remember { mutableStateOf<PaymentEntity?>(null) }
 
   val notificationPermLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -632,7 +647,7 @@ fun PartyDetailScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { selectedPaymentDetail = pay },
               ) {
                 Row(
                   modifier = Modifier.padding(14.dp),
@@ -720,6 +735,12 @@ fun PartyDetailScreen(
           showPaymentSheet = false
         }
       } else null,
+      onSaveWithDiscount = if (onRecordPaymentWithDiscount != null) {
+        { invoiceId, direction, mode, amountPaise, refNo, notes, accId, chqStatus, chqDateMs, bName, discPaise ->
+          onRecordPaymentWithDiscount(party, invoiceId, direction, mode, amountPaise, refNo, notes, accId, chqStatus, chqDateMs, bName, discPaise)
+          showPaymentSheet = false
+        }
+      } else null,
       onSaveMulti = if (onRecordMultiPayment != null) {
         { direction, mode, totalPaise, allocs, refNo, notes ->
           onRecordMultiPayment(party, direction, mode, totalPaise, allocs, refNo, notes)
@@ -727,6 +748,51 @@ fun PartyDetailScreen(
         }
       } else null,
     )
+  }
+
+  selectedPaymentDetail?.let { pay ->
+    ModalBottomSheet(
+      onDismissRequest = { selectedPaymentDetail = null },
+      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(if (pay.direction == "IN") "Payment Receipt Detail" else "Payment Out Detail", style = MaterialTheme.typography.titleLarge)
+        Text("${pay.partyName} • ${dateFmt.format(Date(pay.paymentDateMs))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+          Text("Cash / Bank Amount", style = MaterialTheme.typography.bodyMedium)
+          Text(GstCalculator.formatInr(pay.amountPaise), style = TabularMoneyMedium)
+        }
+        if (pay.discountPaise > 0L) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Settlement Discount", style = MaterialTheme.typography.bodyMedium)
+            Text(GstCalculator.formatInr(pay.discountPaise), style = TabularMoneyMedium, color = ledgerColors.collect)
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Total Bill Settled", style = MaterialTheme.typography.titleSmall)
+            Text(GstCalculator.formatInr(pay.amountPaise + pay.discountPaise), style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary)
+          }
+        }
+        Text("Mode: ${pay.paymentMode}${if (pay.referenceNo.isNotBlank()) " • Ref: ${pay.referenceNo}" else ""}", style = MaterialTheme.typography.bodySmall)
+        if (pay.bankName.isNotBlank()) Text("Bank: ${pay.bankName} (${pay.chequeStatus})", style = MaterialTheme.typography.bodySmall)
+        if (pay.notes.isNotBlank()) Text("Notes: ${pay.notes}", style = MaterialTheme.typography.bodySmall)
+        Button(
+          onClick = {
+            InvoicePdfGenerator.generateAndSharePaymentReceiptPdf(context, business, pay, party)
+              .onFailure { onShowMessage("Receipt PDF error: ${it.message}") }
+          },
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier.fillMaxWidth().testTag("share_payment_voucher_pdf_btn"),
+        ) {
+          Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
+          Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+          Text("Share Payment Receipt PDF")
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+      }
+    }
   }
 
   if (showReminderDialog) {
@@ -856,6 +922,19 @@ fun RecordPaymentBottomSheet(
     chequeDateMs: Long?,
     bankName: String,
   ) -> Unit)? = null,
+  onSaveWithDiscount: ((
+    invoiceId: String?,
+    direction: String,
+    paymentMode: String,
+    amountPaise: Long,
+    referenceNo: String,
+    notes: String,
+    accountId: String,
+    chequeStatus: String,
+    chequeDateMs: Long?,
+    bankName: String,
+    discountPaise: Long,
+  ) -> Unit)? = null,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
@@ -871,6 +950,7 @@ fun RecordPaymentBottomSheet(
       } ?: ""
     )
   }
+  var discountRupees by remember { mutableStateOf("") }
   var referenceNo by remember { mutableStateOf("") }
   var notes by remember { mutableStateOf("") }
   var isPostDatedCheque by remember { mutableStateOf(false) }
@@ -1009,6 +1089,17 @@ fun RecordPaymentBottomSheet(
         modifier = Modifier.fillMaxWidth().testTag("payment_amount_input"),
       )
 
+      if (onSaveWithDiscount != null) {
+        OutlinedTextField(
+          value = discountRupees,
+          onValueChange = { discountRupees = it },
+          label = { Text("Settlement Discount (₹ Optional)") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("payment_discount_input"),
+        )
+      }
+
       OutlinedTextField(
         value = referenceNo,
         onValueChange = { referenceNo = it },
@@ -1028,9 +1119,10 @@ fun RecordPaymentBottomSheet(
       Button(
         onClick = {
           val paise = GstCalculator.parseRupeesToPaise(amountRupees)
+          val discPaise = GstCalculator.parseRupeesToPaise(discountRupees)
           val chqStatus = if (mode == "CHEQUE" && isPostDatedCheque) "PENDING" else "CLEARED"
           if (onSaveMulti != null && multiSelectedIds.size > 1 && direction == "IN" && chqStatus == "CLEARED") {
-            var remaining = paise
+            var remaining = paise + discPaise
             val allocs = mutableListOf<PaymentAllocationInput>()
             unpaidInvoices.filter { multiSelectedIds.contains(it.invoice.id) }.forEach { inv ->
               if (remaining > 0L) {
@@ -1043,6 +1135,20 @@ fun RecordPaymentBottomSheet(
               }
             }
             onSaveMulti(direction, mode, paise, allocs, referenceNo, notes)
+          } else if (onSaveWithDiscount != null) {
+            onSaveWithDiscount(
+              if (direction == "IN") selectedInvoiceId else null,
+              direction,
+              mode,
+              paise,
+              referenceNo,
+              notes,
+              accountId,
+              chqStatus,
+              if (mode == "CHEQUE") chequeDateMs else null,
+              chequeBankName,
+              discPaise,
+            )
           } else if (onSaveExtended != null) {
             onSaveExtended(
               if (direction == "IN") selectedInvoiceId else null,

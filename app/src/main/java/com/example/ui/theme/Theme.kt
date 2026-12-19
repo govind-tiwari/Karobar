@@ -1,9 +1,7 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -11,10 +9,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 
 @Immutable
-data class LedgerSemanticColors(
+data class LedgerExtendedColors(
   val collect: Color,
   val collectContainer: Color,
   val onCollectContainer: Color,
@@ -24,119 +21,149 @@ data class LedgerSemanticColors(
   val gstBadge: Color,
   val gstContainer: Color,
   val onGstContainer: Color,
+  val ctaOrange: Color = BillbookOrange,
+  val ctaOrangeContainer: Color = BillbookOrangeContainer,
+  val linkBlue: Color = LinkBlue,
+  val whatsappTeal: Color = WhatsAppTeal,
+  val cardBorder: Color = BorderLight,
+  val canvasAlt: Color = BorderCardBg,
+  val mutedInk: Color = InkMuted,
 )
 
 private val LightSemanticColors =
-  LedgerSemanticColors(
-    collect = EmeraldCollect,
-    collectContainer = EmeraldContainerLight,
-    onCollectContainer = OnEmeraldContainerLight,
-    pay = TerracottaPay,
-    payContainer = TerracottaContainerLight,
-    onPayContainer = OnTerracottaContainerLight,
-    gstBadge = SaffronAmber,
-    gstContainer = SaffronContainerLight,
-    onGstContainer = OnSaffronContainerLight,
+  LedgerExtendedColors(
+    collect = CollectGreen,
+    collectContainer = CollectGreenContainer,
+    onCollectContainer = CollectGreenOnContainer,
+    pay = PayRed,
+    payContainer = PayRedContainer,
+    onPayContainer = PayRedOnContainer,
+    gstBadge = BillbookOrange,
+    gstContainer = BillbookOrangeContainer,
+    onGstContainer = BillbookOnOrangeContainer,
+    ctaOrange = BillbookOrange,
+    ctaOrangeContainer = BillbookOrangeContainer,
+    linkBlue = LinkBlue,
+    whatsappTeal = WhatsAppTeal,
+    cardBorder = BorderLight,
+    canvasAlt = BorderCardBg,
+    mutedInk = InkMuted,
   )
 
 private val DarkSemanticColors =
-  LedgerSemanticColors(
-    collect = Color(0xFF5EEAD4),
-    collectContainer = Color(0xFF115E59),
-    onCollectContainer = Color(0xFFCCFBF1),
-    pay = Color(0xFFFCA5A5),
-    payContainer = Color(0xFF7F1D1D),
-    onPayContainer = Color(0xFFFEE2E2),
-    gstBadge = Color(0xFFFBBF24),
-    gstContainer = Color(0xFF78350F),
-    onGstContainer = Color(0xFFFEF3C7),
+  LedgerExtendedColors(
+    collect = DarkCollectGreen,
+    collectContainer = DarkCollectContainer,
+    onCollectContainer = Color(0xFFBBF7D0),
+    pay = DarkPayRed,
+    payContainer = DarkPayContainer,
+    onPayContainer = Color(0xFFFECACA),
+    gstBadge = DarkWarningAmber,
+    gstContainer = DarkWarningContainer,
+    onGstContainer = Color(0xFFFDE68A),
+    ctaOrange = BillbookBrightOrange,
+    ctaOrangeContainer = Color(0xFF4A210B),
+    linkBlue = Color(0xFF60A5FA),
+    whatsappTeal = Color(0xFF2DD4BF),
+    cardBorder = DarkBorder,
+    canvasAlt = DarkSurfaceVariant,
+    mutedInk = DarkInkSecondary,
   )
 
 val LocalLedgerColors = staticCompositionLocalOf { LightSemanticColors }
 
 private val LightColorScheme =
   lightColorScheme(
-    primary = IndigoSlate,
+    primary = FlobizPrimary,
     onPrimary = PureSheet,
-    primaryContainer = IndigoContainerLight,
-    onPrimaryContainer = OnIndigoContainerLight,
-    secondary = EmeraldCollect,
+    primaryContainer = FlobizPrimaryContainer,
+    onPrimaryContainer = FlobizOnPrimaryContainer,
+    secondary = FlobizSecondary,
     onSecondary = PureSheet,
-    secondaryContainer = EmeraldContainerLight,
-    onSecondaryContainer = OnEmeraldContainerLight,
-    tertiary = SaffronAmber,
+    secondaryContainer = FlobizLight,
+    onSecondaryContainer = FlobizOnPrimaryContainer,
+    tertiary = BillbookOrange,
     onTertiary = PureSheet,
-    tertiaryContainer = SaffronContainerLight,
-    onTertiaryContainer = OnSaffronContainerLight,
-    error = TerracottaPay,
+    tertiaryContainer = BillbookOrangeContainer,
+    onTertiaryContainer = BillbookOnOrangeContainer,
+    error = PayRed,
     onError = PureSheet,
-    errorContainer = TerracottaContainerLight,
-    onErrorContainer = OnTerracottaContainerLight,
-    background = AlabasterBg,
-    onBackground = WarmInk,
+    errorContainer = PayRedContainer,
+    onErrorContainer = PayRedOnContainer,
+    background = CanvasBg,
+    onBackground = InkPrimary,
     surface = PureSheet,
-    onSurface = WarmInk,
-    surfaceVariant = StoneSurfaceVariant,
-    onSurfaceVariant = MutedInk,
-    surfaceContainerLow = AlabasterBg,
-    surfaceContainer = StoneSurfaceVariant,
-    surfaceContainerHigh = Color(0xFFEAE7DF),
-    outline = HairlineStone,
-    outlineVariant = HairlineStone,
+    onSurface = InkPrimary,
+    surfaceVariant = SubtleSurface,
+    onSurfaceVariant = InkSecondary,
+    surfaceContainerLow = BorderCardBg,
+    surfaceContainer = PureSheet,
+    surfaceContainerHigh = FlobizLight,
+    outline = InputBorder,
+    outlineVariant = BorderLight,
   )
 
 private val DarkColorScheme =
   darkColorScheme(
     primary = DarkPrimary,
-    onPrimary = DarkSlateBg,
+    onPrimary = Color(0xFF141132),
     primaryContainer = DarkPrimaryContainer,
-    onPrimaryContainer = Color(0xFFDBEAFE),
-    secondary = DarkSecondary,
-    onSecondary = DarkSlateBg,
-    secondaryContainer = DarkSecondaryContainer,
-    onSecondaryContainer = Color(0xFFCCFBF1),
-    tertiary = DarkTertiary,
-    onTertiary = DarkSlateBg,
-    tertiaryContainer = DarkTertiaryContainer,
-    onTertiaryContainer = Color(0xFFFEF3C7),
-    error = Color(0xFFFCA5A5),
-    onError = Color(0xFF450A0A),
-    errorContainer = Color(0xFF7F1D1D),
-    onErrorContainer = Color(0xFFFEE2E2),
-    background = DarkSlateBg,
-    onBackground = DarkInk,
-    surface = DarkElevatedCard,
-    onSurface = DarkInk,
+    onPrimaryContainer = Color(0xFFE5E2FF),
+    secondary = FlobizSecondary,
+    onSecondary = PureSheet,
+    secondaryContainer = DarkSurfaceVariant,
+    onSecondaryContainer = Color(0xFFDCD8FF),
+    tertiary = BillbookBrightOrange,
+    onTertiary = Color(0xFF2C1003),
+    tertiaryContainer = Color(0xFF4A210B),
+    onTertiaryContainer = Color(0xFFFFD8C2),
+    error = DarkPayRed,
+    onError = Color(0xFF3E0B0B),
+    errorContainer = DarkPayContainer,
+    onErrorContainer = Color(0xFFFECACA),
+    background = DarkBg,
+    onBackground = DarkInkPrimary,
+    surface = DarkSurface,
+    onSurface = DarkInkPrimary,
     surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkMutedInk,
-    surfaceContainerLow = DarkSlateBg,
-    surfaceContainer = DarkElevatedCard,
+    onSurfaceVariant = DarkInkSecondary,
+    surfaceContainerLow = DarkBg,
+    surfaceContainer = DarkSurface,
     surfaceContainerHigh = DarkSurfaceVariant,
-    outline = DarkOutline,
-    outlineVariant = DarkOutline,
+    outline = DarkBorder,
+    outlineVariant = DarkBorder,
   )
 
-val LekhaShapes =
-  Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-  )
+@Composable
+fun LedgerTheme(
+  themeMode: String = "SYSTEM",
+  content: @Composable () -> Unit,
+) {
+  val isDark =
+    when (themeMode.uppercase()) {
+      "DARK" -> true
+      "LIGHT" -> false
+      else -> isSystemInDarkTheme()
+    }
+  val colorScheme = if (isDark) DarkColorScheme else LightColorScheme
+  val semanticColors = if (isDark) DarkSemanticColors else LightSemanticColors
+
+  CompositionLocalProvider(LocalLedgerColors provides semanticColors) {
+    MaterialTheme(
+      colorScheme = colorScheme,
+      typography = LekhaTypography,
+      content = content,
+    )
+  }
+}
 
 @Composable
 fun LekhaBillTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
   content: @Composable () -> Unit,
 ) {
-  val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-  val semanticColors = if (darkTheme) DarkSemanticColors else LightSemanticColors
-
-  CompositionLocalProvider(LocalLedgerColors provides semanticColors) {
-    MaterialTheme(
-      colorScheme = colorScheme,
-      typography = AppTypography,
-      shapes = LekhaShapes,
-      content = content,
-    )
-  }
+  LedgerTheme(
+    themeMode = if (darkTheme) "DARK" else "LIGHT",
+    content = content,
+  )
 }

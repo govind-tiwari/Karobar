@@ -23,7 +23,9 @@ import com.example.data.local.PartyReminderEntity
 import com.example.data.local.PaymentAllocationInput
 import com.example.data.local.PaymentEntity
 import com.example.data.local.RecurringTemplateEntity
+import com.example.data.local.StaffAttendanceEntity
 import com.example.data.local.StaffMemberEntity
+import com.example.data.local.StaffSalaryPaymentEntity
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.SyncStatus
 import com.example.data.local.UserPreferences
@@ -257,6 +259,41 @@ class LekhaViewModel(
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+  val staffAttendance: StateFlow<List<StaffAttendanceEntity>> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(emptyList()) else dao.observeStaffAttendance(currentUserId, bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val staffSalaryPayments: StateFlow<List<StaffSalaryPaymentEntity>> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(emptyList()) else dao.observeStaffSalaryPayments(currentUserId, bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val overdueAlertsEnabled: StateFlow<Boolean> =
+    prefs.overdueAlertsEnabled.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+  val dailySummaryEnabled: StateFlow<Boolean> =
+    prefs.dailySummaryEnabled.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+  val staffReminderEnabled: StateFlow<Boolean> =
+    prefs.staffReminderEnabled.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+  val showHsnOnInvoice: StateFlow<Boolean> =
+    prefs.showHsnOnInvoice.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+  val showBankOnInvoice: StateFlow<Boolean> =
+    prefs.showBankOnInvoice.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+  val showSignatureOnInvoice: StateFlow<Boolean> =
+    prefs.showSignatureOnInvoice.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+  val showFreeQtyColumn: StateFlow<Boolean> =
+    prefs.showFreeQtyColumn.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
   val appPinLockEnabled: StateFlow<Boolean> =
     prefs.appPinLockEnabled
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
@@ -290,8 +327,8 @@ class LekhaViewModel(
           }
         // Only CLEARED cheques/payments affect party outstanding balance (P-F01)
         val partyPays = payList.filter { it.partyId == party.id && it.chequeStatus == "CLEARED" }
-        val paidIn = partyPays.filter { it.direction == "IN" }.sumOf { it.amountPaise }
-        val paidOut = partyPays.filter { it.direction == "OUT" }.sumOf { it.amountPaise }
+        val paidIn = partyPays.filter { it.direction == "IN" }.sumOf { it.amountPaise + it.discountPaise }
+        val paidOut = partyPays.filter { it.direction == "OUT" }.sumOf { it.amountPaise + it.discountPaise }
         val balance = party.openingBalancePaise + billedSigned - paidIn + paidOut
         PartyWithBalance(
           party = party,
@@ -1375,10 +1412,11 @@ class LekhaViewModel(
     chequeStatus: String = "CLEARED",
     chequeDateMs: Long? = null,
     bankName: String = "",
+    discountPaise: Long = 0L,
     onDone: () -> Unit = {},
   ) {
     val biz = activeBusiness.value ?: return
-    if (amountPaise <= 0L) {
+    if (amountPaise <= 0L && discountPaise <= 0L) {
       _snackbarMessage.value = "Enter a valid payment amount"
       return
     }
@@ -1406,6 +1444,7 @@ class LekhaViewModel(
           chequeStatus = effectiveChequeStatus,
           chequeDateMs = chequeDateMs,
           bankName = bankName.trim().take(100),
+          discountPaise = discountPaise.coerceAtLeast(0L),
         )
       dao.recordPaymentAtomically(payment)
       recordAuditInternal(biz.id, "RECORD_PAYMENT", "Payment", payment.id, "${party.name} ${paymentMode} ${GstCalculator.formatInr(amountPaise)}")
@@ -1960,6 +1999,8 @@ class LekhaViewModel(
     phone: String,
     role: StaffRole,
     pin: String,
+    dailyRatePaise: Long = existing?.dailyRatePaise ?: 0L,
+    salaryCycle: String = existing?.salaryCycle ?: "MONTHLY",
   ) {
     val biz = activeBusiness.value ?: return
     if (!activeStaffRole.value.canManageStaff) {
@@ -1981,6 +2022,8 @@ class LekhaViewModel(
           role = role.code,
           pinHash = hash,
           active = true,
+          dailyRatePaise = dailyRatePaise.coerceAtLeast(0L),
+          salaryCycle = salaryCycle.take(24),
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = now,
         )
@@ -2042,6 +2085,211 @@ class LekhaViewModel(
 
   fun parseBankStatementRows(csvText: String): List<BankStatementRow> {
     return ReportsAndComplianceEngine.parseBankStatementCsv(csvText, cashBankTxns.value)
+  }
+
+  /** Marks or updates daily staff attendance (`PRESENT`, `ABSENT`, `HALF_DAY`, `PAID_LEAVE`, `WEEKLY_OFF`). */
+  fun markStaffAttendance(
+    staff: StaffMemberEntity,
+    dateKey: String,
+    status: String,
+    overtimeMinutes: Int = 0,
+    overtimePayPaise: Long = 0L,
+    notes: String = "",
+  ) {
+    val biz = activeBusiness.value ?: return
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val existing = dao.getStaffAttendanceForDay(staff.id, dateKey)
+      dao.upsertStaffAttendance(
+        StaffAttendanceEntity(
+          id = existing?.id ?: LekhaDao.newId(),
+          userId = currentUserId,
+          businessId = biz.id,
+          staffId = staff.id,
+          staffName = staff.name,
+          dateKey = dateKey,
+          status = status,
+          overtimeMinutes = overtimeMinutes.coerceAtLeast(0),
+          overtimePayPaise = overtimePayPaise.coerceAtLeast(0L),
+          notes = notes.trim().take(200),
+          deleted = false,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      )
+      recordAuditInternal(biz.id, "MARK_ATTENDANCE", "Staff", staff.id, "${staff.name} $dateKey -> $status")
+      _snackbarMessage.value = "${staff.name} marked $status for $dateKey"
+    }
+  }
+
+  /** Applies default `PRESENT` to all active staff lacking a mark for [dateKey]. */
+  fun markAllActiveStaffPresentForDay(dateKey: String) {
+    val biz = activeBusiness.value ?: return
+    val active = staffMembers.value.filter { !it.deleted && it.active }
+    if (active.isEmpty()) return
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      for (member in active) {
+        val existing = dao.getStaffAttendanceForDay(member.id, dateKey)
+        if (existing == null) {
+          dao.upsertStaffAttendance(
+            StaffAttendanceEntity(
+              id = LekhaDao.newId(),
+              userId = currentUserId,
+              businessId = biz.id,
+              staffId = member.id,
+              staffName = member.name,
+              dateKey = dateKey,
+              status = "PRESENT",
+              syncStatus = SyncStatus.PENDING_UPSERT,
+              clientUpdatedAtMs = now,
+            )
+          )
+        }
+      }
+      _snackbarMessage.value = "Default PRESENT applied for $dateKey"
+    }
+  }
+
+  /** Records a payroll entry (`SALARY`, `ADVANCE`, `BONUS`, `DEDUCTION`) and updates cash/bank if disbursed. */
+  fun recordStaffSalaryEntry(
+    staff: StaffMemberEntity,
+    monthKey: String,
+    entryType: String,
+    amountPaise: Long,
+    paymentMode: String = "CASH",
+    accountId: String = "",
+    notes: String = "",
+  ) {
+    val biz = activeBusiness.value ?: return
+    if (amountPaise <= 0L) {
+      _snackbarMessage.value = "Enter a valid amount"
+      return
+    }
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val id = LekhaDao.newId()
+      dao.upsertStaffSalaryPayment(
+        StaffSalaryPaymentEntity(
+          id = id,
+          userId = currentUserId,
+          businessId = biz.id,
+          staffId = staff.id,
+          staffName = staff.name,
+          monthKey = monthKey,
+          entryType = entryType,
+          amountPaise = amountPaise,
+          paymentMode = paymentMode,
+          accountId = accountId,
+          paidAtMs = now,
+          notes = notes.trim().take(200),
+          deleted = false,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      )
+      if ((entryType == "SALARY" || entryType == "ADVANCE" || entryType == "BONUS") && accountId.isNotBlank()) {
+        val acc = dao.getBankAccountById(accountId)
+        if (acc != null) {
+          dao.upsertBankAccount(
+            acc.copy(
+              currentBalancePaise = acc.currentBalancePaise - amountPaise,
+              syncStatus = SyncStatus.PENDING_UPSERT,
+              clientUpdatedAtMs = now,
+            )
+          )
+          dao.upsertCashBankTxn(
+            CashBankTxnEntity(
+              id = LekhaDao.newId(),
+              userId = currentUserId,
+              businessId = biz.id,
+              accountId = acc.id,
+              txnType = "REDUCE",
+              amountPaise = amountPaise,
+              voucherId = id,
+              notes = "Staff $entryType: ${staff.name} ($monthKey)".take(200),
+              txnDateMs = now,
+            )
+          )
+        }
+      }
+      recordAuditInternal(biz.id, "STAFF_PAYROLL", "Staff", staff.id, "${staff.name} $entryType ${GstCalculator.formatInr(amountPaise)}")
+      syncNow(silent = true)
+      _snackbarMessage.value = "$entryType recorded for ${staff.name}"
+    }
+  }
+
+  fun setOverdueAlertsEnabled(enabled: Boolean) {
+    viewModelScope.launch { prefs.setOverdueAlertsEnabled(enabled) }
+  }
+
+  fun setDailySummaryEnabled(enabled: Boolean) {
+    viewModelScope.launch { prefs.setDailySummaryEnabled(enabled) }
+  }
+
+  fun setStaffReminderEnabled(enabled: Boolean) {
+    viewModelScope.launch { prefs.setStaffReminderEnabled(enabled) }
+  }
+
+  fun updateInvoiceSettings(
+    prefix: String,
+    terms: String,
+    showHsn: Boolean,
+    showBank: Boolean,
+    showSignature: Boolean,
+    showFreeQty: Boolean,
+    themeId: String,
+    themeColorHex: String,
+  ) {
+    val biz = activeBusiness.value ?: return
+    viewModelScope.launch {
+      prefs.setShowHsnOnInvoice(showHsn)
+      prefs.setShowBankOnInvoice(showBank)
+      prefs.setShowSignatureOnInvoice(showSignature)
+      prefs.setShowFreeQtyColumn(showFreeQty)
+      dao.upsertBusiness(
+        biz.copy(
+          invoicePrefix = prefix.trim().ifBlank { "INV" }.take(16),
+          termsAndConditions = terms.trim().take(500),
+          selectedThemeId = themeId,
+          themeColorHex = themeColorHex,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Invoice settings updated"
+    }
+  }
+
+  /** Registers an in-stock serial/IMEI number for an inventory item. */
+  fun addItemSerial(itemId: String, serialNo: String) {
+    val biz = activeBusiness.value ?: return
+    val clean = serialNo.trim().uppercase()
+    if (clean.isEmpty()) return
+    viewModelScope.launch {
+      val existing = dao.getSerialByCode(itemId, clean)
+      if (existing != null) {
+        _snackbarMessage.value = "Serial $clean already exists"
+        return@launch
+      }
+      val now = System.currentTimeMillis()
+      dao.upsertItemSerial(
+        ItemSerialEntity(
+          id = LekhaDao.newId(),
+          userId = currentUserId,
+          businessId = biz.id,
+          itemId = itemId,
+          godownId = "",
+          serialNo = clean.take(64),
+          status = "IN_STOCK",
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Serial $clean added"
+    }
   }
 
   private suspend fun recordAuditInternal(

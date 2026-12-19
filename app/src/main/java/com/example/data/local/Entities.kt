@@ -235,6 +235,7 @@ data class PaymentEntity(
   val chequeStatus: String = "CLEARED", // PENDING, CLEARED, BOUNCED
   val chequeDateMs: Long? = null,
   val bankName: String = "",
+  val discountPaise: Long = 0L,
 )
 
 @Entity(
@@ -252,6 +253,8 @@ data class CategoryEntity(
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
+
+
 @Entity(
   tableName = "godowns",
   indices = [Index("businessId"), Index("userId")],
@@ -268,6 +271,8 @@ data class GodownEntity(
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
+
+
 @Entity(
   tableName = "item_godown_stock",
   indices = [Index("businessId"), Index("itemId"), Index("godownId")],
@@ -283,6 +288,8 @@ data class ItemGodownStockEntity(
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
+
+
 
 @Entity(
   tableName = "stock_movements",
@@ -306,6 +313,8 @@ data class StockMovementEntity(
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
+
+
 @Entity(
   tableName = "item_serials",
   indices = [Index("businessId"), Index("itemId")],
@@ -325,6 +334,8 @@ data class ItemSerialEntity(
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
+
+
 @Entity(
   tableName = "party_item_prices",
   indices = [Index("businessId"), Index("partyId"), Index("itemId")],
@@ -340,6 +351,8 @@ data class PartyItemPriceEntity(
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
+
+
 
 @Entity(
   tableName = "bank_accounts",
@@ -364,6 +377,8 @@ data class BankAccountEntity(
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
+
+
 @Entity(
   tableName = "cash_bank_txns",
   indices = [Index("businessId"), Index("accountId"), Index("userId")],
@@ -383,6 +398,8 @@ data class CashBankTxnEntity(
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
+
+
 
 @Entity(
   tableName = "expenses",
@@ -409,6 +426,8 @@ data class ExpenseEntity(
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
+
+
 @Entity(
   tableName = "party_reminders",
   indices = [Index("businessId"), Index("partyId")],
@@ -428,6 +447,8 @@ data class PartyReminderEntity(
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
+
+
 @Entity(
   tableName = "voucher_sequences",
   indices = [Index("businessId")],
@@ -444,6 +465,8 @@ data class VoucherSequenceEntity(
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
+
+
 
 @Entity(
   tableName = "recurring_templates",
@@ -470,6 +493,8 @@ data class RecurringTemplateEntity(
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
+
+
 @Entity(
   tableName = "staff_members",
   indices = [Index("businessId"), Index("userId")],
@@ -483,10 +508,14 @@ data class StaffMemberEntity(
   val role: String = "CASHIER", // ADMIN, MANAGER, CASHIER, ACCOUNTANT
   val pinHash: String = "",
   val active: Boolean = true,
+  val dailyRatePaise: Long = 0L,
+  val salaryCycle: String = "MONTHLY",
   val deleted: Boolean = false,
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
+
+
 
 @Entity(
   tableName = "audit_logs",
@@ -503,6 +532,51 @@ data class AuditLogEntity(
   val entityId: String = "",
   val summary: String,
   val occurredAtMs: Long = System.currentTimeMillis(),
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
+)
+
+
+/** Daily staff attendance mark (`PRESENT`, `ABSENT`, `HALF_DAY`, `PAID_LEAVE`, `WEEKLY_OFF`). */
+@Entity(
+  tableName = "staff_attendance",
+  indices = [Index("businessId"), Index("staffId"), Index("userId")],
+)
+data class StaffAttendanceEntity(
+  @PrimaryKey val id: String,
+  val userId: String,
+  val businessId: String,
+  val staffId: String,
+  val staffName: String,
+  val dateKey: String,
+  val status: String = "PRESENT",
+  val overtimeMinutes: Int = 0,
+  val overtimePayPaise: Long = 0L,
+  val notes: String = "",
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
+)
+
+/** Staff payroll disbursement, advance, bonus, or deduction ledger entry. */
+@Entity(
+  tableName = "staff_salary_payments",
+  indices = [Index("businessId"), Index("staffId"), Index("userId")],
+)
+data class StaffSalaryPaymentEntity(
+  @PrimaryKey val id: String,
+  val userId: String,
+  val businessId: String,
+  val staffId: String,
+  val staffName: String,
+  val monthKey: String,
+  val entryType: String = "SALARY", // SALARY, ADVANCE, BONUS, DEDUCTION
+  val amountPaise: Long,
+  val paymentMode: String = "CASH",
+  val accountId: String = "",
+  val paidAtMs: Long = System.currentTimeMillis(),
+  val notes: String = "",
   val deleted: Boolean = false,
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),

@@ -28,12 +28,15 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Percent
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -109,6 +112,10 @@ fun ToolsHubScreen(
   onOpenBulkReminders: () -> Unit = {},
   onOpenStaffAndAudit: () -> Unit = {},
   staffRoleLabel: String = "Admin / Owner",
+  onOpenStaffAttendance: () -> Unit = onOpenStaffAndAudit,
+  onOpenLoyalty: () -> Unit = {},
+  onOpenGstFinder: () -> Unit = {},
+  onOpenInvoiceSettings: () -> Unit = onOpenSettings,
 ) {
   val cards =
     listOf(
@@ -124,6 +131,10 @@ fun ToolsHubScreen(
       ToolEntry(strings.businessCardLabel, "Digital visiting card & festival greetings with UPI QR", Icons.Filled.Badge, onOpenBusinessCard),
       ToolEntry(strings.productCatalogueLabel, "Generate & share item price catalogue PDF", Icons.Filled.MenuBook, onShareCataloguePdf),
       ToolEntry("${strings.staffAndRolesLabel} ($staffRoleLabel)", "Multi-user PIN roles & tamper-evident audit log", Icons.Filled.Groups, onOpenStaffAndAudit),
+      ToolEntry("Staff Attendance & Payroll", "Daily attendance register, overtime, advances & payslip PDF", Icons.Filled.Badge, onOpenStaffAttendance),
+      ToolEntry("Loyalty & Rewards", "Customer reward points pool & top customer leaderboard", Icons.Filled.CardGiftcard, onOpenLoyalty),
+      ToolEntry("GST Rate & HSN Finder", "Searchable HSN/SAC codes & GST slab directory", Icons.Filled.Percent, onOpenGstFinder),
+      ToolEntry("Invoice Settings & Preview", "Live invoice theme preview, prefixes, columns & T&C", Icons.Filled.Tune, onOpenInvoiceSettings),
       ToolEntry(strings.calculator, "Quick billing & +GST / -GST calculator", Icons.Filled.Calculate, onOpenCalculator),
       ToolEntry("${strings.recycleBin} ($deletedCount)", "Recover or purge deleted bills & vouchers", Icons.Filled.RestoreFromTrash, onOpenRecycleBin),
       ToolEntry(strings.settingsTitle, "Themes, Signature, PIN Lock, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings),
@@ -141,7 +152,24 @@ fun ToolsHubScreen(
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     item {
-      Text(strings.navTools, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
+      Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            "For You ✨",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onPrimary,
+          )
+          Text(
+            "GST billing, payroll, loyalty, reports, and smart business tools",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+          )
+        }
+      }
     }
     items(cards) { entry ->
       Card(

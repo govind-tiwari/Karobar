@@ -26,18 +26,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddBusiness
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Percent
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -134,6 +141,17 @@ fun SettingsScreen(
   onSetAllowNegativeStock: (Boolean) -> Unit = {},
   onUpdateReferredByCode: (String) -> Unit = {},
   onResetBusinessData: () -> Unit = {},
+  onOpenInvoiceSettings: () -> Unit = {},
+  onOpenStaffAttendance: () -> Unit = {},
+  onOpenLoyalty: () -> Unit = {},
+  onOpenGstFinder: () -> Unit = {},
+  onOpenRecycleBin: () -> Unit = {},
+  overdueAlertsEnabled: Boolean = true,
+  onToggleOverdueAlerts: (Boolean) -> Unit = {},
+  dailySummaryEnabled: Boolean = true,
+  onToggleDailySummary: (Boolean) -> Unit = {},
+  staffReminderEnabled: Boolean = false,
+  onToggleStaffReminder: (Boolean) -> Unit = {},
 ) {
   val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -242,6 +260,77 @@ fun SettingsScreen(
             }
           }
         }
+      }
+    }
+
+    item {
+      com.example.ui.components.FlobizSectionCard(
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+      ) {
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Filled.Tune,
+          title = "Invoice Settings",
+          subtitle = "Live preview, prefix, T&C, HSN & signature toggles",
+          onClick = onOpenInvoiceSettings,
+          showDivider = true,
+        )
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Filled.Badge,
+          title = "Staff Attendance & Payroll",
+          subtitle = "Daily P/A/HD/PL register, overtime & payslip PDF",
+          onClick = onOpenStaffAttendance,
+          showDivider = true,
+        )
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Filled.CardGiftcard,
+          title = "Loyalty & Rewards",
+          subtitle = "Customer points pool & leaderboard",
+          onClick = onOpenLoyalty,
+          showDivider = true,
+        )
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Filled.RestoreFromTrash,
+          title = "Recover Deleted Invoices",
+          subtitle = "Restore vouchers from Recycle Bin",
+          onClick = onOpenRecycleBin,
+          showDivider = true,
+        )
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Filled.Percent,
+          title = "GST Rate & HSN Finder",
+          subtitle = "Search HSN/SAC codes & GST tax slabs offline",
+          onClick = onOpenGstFinder,
+        )
+      }
+    }
+
+    item {
+      com.example.ui.components.FlobizSectionCard(
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+      ) {
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Filled.Notifications,
+          title = "Overdue Payment Alerts",
+          subtitle = "Alert when customer invoices pass due date",
+          checked = overdueAlertsEnabled,
+          onCheckedChange = onToggleOverdueAlerts,
+          showDivider = true,
+        )
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Filled.Notifications,
+          title = "Daily Sales Summary",
+          subtitle = "Daily end-of-day billing & collection digest",
+          checked = dailySummaryEnabled,
+          onCheckedChange = onToggleDailySummary,
+          showDivider = true,
+        )
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Filled.Groups,
+          title = "Staff Attendance Reminder",
+          subtitle = "Daily reminder to mark team attendance",
+          checked = staffReminderEnabled,
+          onCheckedChange = onToggleStaffReminder,
+        )
       }
     }
 

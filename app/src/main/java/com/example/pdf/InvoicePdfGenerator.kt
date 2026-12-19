@@ -245,8 +245,12 @@ object InvoicePdfGenerator {
       if (payment.referenceNo.isNotBlank()) { c.drawText("Ref / Cheque No: ${payment.referenceNo}", 30f, y, bodyP); y += 15f }
       if (payment.bankName.isNotBlank()) { c.drawText("Bank: ${payment.bankName}", 30f, y, bodyP); y += 15f }
       if (payment.tdsPaise > 0L) { c.drawText("TDS Deducted: ${GstCalculator.formatInr(payment.tdsPaise)}", 30f, y, bodyP); y += 15f }
+      if (payment.discountPaise > 0L) { c.drawText("Settlement Discount: ${GstCalculator.formatInr(payment.discountPaise)}", 30f, y, bodyP); y += 15f }
       y += 8f
       c.drawText("Amount: ${GstCalculator.formatInr(payment.amountPaise)}", 30f, y, titleP); y += 16f
+      if (payment.discountPaise > 0L) {
+        c.drawText("Total Settled: ${GstCalculator.formatInr(payment.amountPaise + payment.discountPaise)}", 30f, y, bodyP); y += 14f
+      }
       c.drawText(GstCalculator.amountInWords(payment.amountPaise), 30f, y, mutedP); y += 18f
       if (payment.notes.isNotBlank()) { c.drawText("Notes: ${payment.notes.take(64)}", 30f, y, mutedP); y += 16f }
 
@@ -788,5 +792,42 @@ object InvoicePdfGenerator {
     return if (business.gstRegType == "COMPOSITION" && vType == VoucherType.SALES_INVOICE) {
       "Composition taxable person, not eligible to collect tax"
     } else ""
+  }
+
+  /**
+   * Generates and shares a structured monthly staff payslip PDF using Android [PdfDocument].
+   */
+  fun generateAndSharePayslipPdf(
+    context: Context,
+    business: BusinessEntity,
+    staffName: String,
+    staffRole: String,
+    monthKey: String,
+    presentDays: Double,
+    absentDays: Double,
+    paidLeaveDays: Double,
+    dailyRatePaise: Long,
+    earnedBasePaise: Long,
+    overtimePaise: Long,
+    bonusPaise: Long,
+    advanceAndDeductionsPaise: Long,
+    salaryPaidPaise: Long,
+    netPayablePaise: Long,
+  ): Result<Uri> {
+    return generateAndShareTabularReportPdf(
+      context = context,
+      fileName = "payslip_${staffName.replace(Regex("[^A-Za-z0-9]"), "_").take(18)}_$monthKey.pdf",
+      title = "STAFF PAYSLIP • $monthKey",
+      subtitle = "${business.legalName} | $staffName ($staffRole) | Daily Rate: ${GstCalculator.formatInr(dailyRatePaise)}",
+      headers = listOf("Component", "Details", "Amount (INR)"),
+      rows = listOf(
+        listOf("Attendance", "P+WO: $presentDays d | PL: $paidLeaveDays d | A: $absentDays d", GstCalculator.formatInr(earnedBasePaise)),
+        listOf("Overtime Pay", "Month $monthKey", "+${GstCalculator.formatInr(overtimePaise)}"),
+        listOf("Bonus / Additions", "Extras", "+${GstCalculator.formatInr(bonusPaise)}"),
+        listOf("Advances / Deductions", "Adjusted", "-${GstCalculator.formatInr(advanceAndDeductionsPaise)}"),
+        listOf("Salary Paid", "Disbursed", GstCalculator.formatInr(salaryPaidPaise)),
+        listOf("Net Balance Due", if (netPayablePaise >= 0L) "Payable" else "Advance Recoverable", GstCalculator.formatInr(netPayablePaise)),
+      ),
+    )
   }
 }

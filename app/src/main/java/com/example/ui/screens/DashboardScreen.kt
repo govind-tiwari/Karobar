@@ -118,6 +118,8 @@ fun DashboardScreen(
   onShareCataloguePdf: () -> Unit = {},
   onQuickPayInvoice: ((InvoiceWithLines) -> Unit)? = null,
   partiesById: Map<String, PartyEntity> = emptyMap(),
+  onOpenPartiesFiltered: (String) -> Unit = { onOpenCashBank() },
+  onOpenInvoices: () -> Unit = {},
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
@@ -237,7 +239,7 @@ fun DashboardScreen(
           accentColor = ledgerColors.collect,
           containerColor = ledgerColors.collectContainer,
           onContainerColor = ledgerColors.onCollectContainer,
-          modifier = Modifier.weight(1f),
+          modifier = Modifier.weight(1f).clickable { onOpenPartiesFiltered("COLLECT") }.testTag("dash_collect_card"),
         )
         PolarityMetricCard(
           label = strings.toPay,
@@ -246,7 +248,7 @@ fun DashboardScreen(
           accentColor = ledgerColors.pay,
           containerColor = ledgerColors.payContainer,
           onContainerColor = ledgerColors.onPayContainer,
-          modifier = Modifier.weight(1f),
+          modifier = Modifier.weight(1f).clickable { onOpenPartiesFiltered("PAY") }.testTag("dash_pay_card"),
         )
       }
     }
@@ -255,8 +257,8 @@ fun DashboardScreen(
     item {
       Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ledgerColors.cardBorder),
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
       ) {
         Column(
@@ -570,11 +572,9 @@ fun DashboardScreen(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text("Recent Bills", style = MaterialTheme.typography.titleMedium)
-        Text(
-          "${recentInvoices.size} shown",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        TextButton(onClick = onOpenInvoices, modifier = Modifier.testTag("view_all_invoices_btn")) {
+          Text("View All (${recentInvoices.size}) >")
+        }
       }
     }
 
@@ -597,8 +597,8 @@ fun DashboardScreen(
 
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          shape = RoundedCornerShape(16.dp),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          shape = RoundedCornerShape(10.dp),
+          border = BorderStroke(1.dp, ledgerColors.cardBorder),
           modifier =
             Modifier.widthIn(max = 720.dp)
               .fillMaxWidth()

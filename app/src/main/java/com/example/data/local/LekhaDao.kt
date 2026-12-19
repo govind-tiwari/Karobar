@@ -364,6 +364,28 @@ interface LekhaDao {
   @Query("UPDATE audit_logs SET syncStatus = :status WHERE id = :id")
   suspend fun markAuditLogSyncStatus(id: String, status: String)
 
+  // Staff Attendance & Payroll
+  @Query("SELECT * FROM staff_attendance WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY dateKey DESC")
+  fun observeStaffAttendance(userId: String, businessId: String): Flow<List<StaffAttendanceEntity>>
+
+  @Query("SELECT * FROM staff_attendance WHERE staffId = :staffId AND dateKey = :dateKey AND deleted = 0 LIMIT 1")
+  suspend fun getStaffAttendanceForDay(staffId: String, dateKey: String): StaffAttendanceEntity?
+
+  @Upsert
+  suspend fun upsertStaffAttendance(attendance: StaffAttendanceEntity)
+
+  @Query("SELECT * FROM staff_salary_payments WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY paidAtMs DESC")
+  fun observeStaffSalaryPayments(userId: String, businessId: String): Flow<List<StaffSalaryPaymentEntity>>
+
+  @Upsert
+  suspend fun upsertStaffSalaryPayment(entry: StaffSalaryPaymentEntity)
+
+  @Query("UPDATE staff_attendance SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllStaffAttendanceForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE staff_salary_payments SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllStaffSalaryPaymentsForBusiness(businessId: String, nowMs: Long)
+
   private suspend fun applyStockDeltaForLines(
     invoice: InvoiceEntity,
     lines: List<InvoiceLineEntity>,
@@ -670,7 +692,7 @@ interface LekhaDao {
     applyPaymentToAccount(payment)
     val invId = payment.invoiceId
     if (!invId.isNullOrBlank()) {
-      applyPaymentAmountToInvoice(invId, payment.direction, payment.amountPaise)
+      applyPaymentAmountToInvoice(invId, payment.direction, payment.amountPaise + payment.discountPaise)
     }
   }
 
@@ -715,13 +737,13 @@ interface LekhaDao {
       applyPaymentToAccount(updated)
       val invId = existing.invoiceId
       if (!invId.isNullOrBlank()) {
-        applyPaymentAmountToInvoice(invId, existing.direction, existing.amountPaise)
+        applyPaymentAmountToInvoice(invId, existing.direction, existing.amountPaise + existing.discountPaise)
       }
     } else if (existing.chequeStatus == "CLEARED" && newStatus == "BOUNCED") {
       reversePaymentFromAccount(existing, "Cheque bounced: ${existing.referenceNo.ifBlank { existing.partyName }}")
       val invId = existing.invoiceId
       if (!invId.isNullOrBlank()) {
-        applyPaymentAmountToInvoice(invId, existing.direction, -existing.amountPaise)
+        applyPaymentAmountToInvoice(invId, existing.direction, -(existing.amountPaise + existing.discountPaise))
       }
     }
   }
@@ -1084,6 +1106,8 @@ interface LekhaDao {
     softDeleteAllPartyItemPricesForBusiness(businessId, now)
     softDeleteAllGodownStockForBusiness(businessId, now)
     softDeleteAllRemindersForBusiness(businessId, now)
+    softDeleteAllStaffAttendanceForBusiness(businessId, now)
+    softDeleteAllStaffSalaryPaymentsForBusiness(businessId, now)
     val biz = getBusinessById(businessId)
     if (biz != null) {
       upsertBusiness(

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -81,8 +82,14 @@ import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
 import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.FlobizFilterChip
+import com.example.ui.components.FlobizSearchBar
+import com.example.ui.components.FlobizSectionCard
 import com.example.ui.components.IndianStatePicker
+import com.example.ui.components.PartyAvatarBadge
 import com.example.ui.components.StatusPill
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Sort
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
 import java.text.SimpleDateFormat
@@ -154,13 +161,18 @@ fun PartiesScreen(
   onImportPartiesCsv: (String) -> Unit = {},
   onShowMessage: (String) -> Unit = {},
   onCreateCategory: ((String) -> Unit)? = null,
+  initialFilter: String = "ALL",
+  onSendQuickReminder: ((PartyWithBalance) -> Unit)? = null,
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val ledgerColors = LocalLedgerColors.current
   var query by remember { mutableStateOf("") }
-  var filter by remember { mutableStateOf("ALL") }
+  var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
+  var categoryFilter by remember { mutableStateOf("ALL") }
+  var sortOrder by remember { mutableStateOf("NAME_ASC") }
+  var showSortSheet by remember { mutableStateOf(false) }
   var showAddSheet by remember(openAddSheetInitially) { mutableStateOf(openAddSheetInitially) }
   var showContactsSheet by remember { mutableStateOf(false) }
   var deviceContacts by remember { mutableStateOf<List<DeviceContactEntry>>(emptyList()) }
@@ -185,9 +197,12 @@ fun PartiesScreen(
       }
     }
 
+  val partyCategories = remember(categories) {
+    categories.filter { !it.deleted && it.categoryType == "PARTY" }
+  }
   val filtered =
-    remember(parties, query, filter) {
-      parties.filter { item ->
+    remember(parties, query, filter, categoryFilter, sortOrder) {
+      val list = parties.filter { item ->
         val matchesQuery =
           query.isBlank() ||
             item.party.name.contains(query, ignoreCase = true) ||
@@ -201,7 +216,14 @@ fun PartiesScreen(
             "PAY" -> item.balancePaise < 0L
             else -> true
           }
-        matchesQuery && matchesType
+        val matchesCat = categoryFilter == "ALL" || item.party.categoryId == categoryFilter
+        matchesQuery && matchesType && matchesCat
+      }
+      when (sortOrder) {
+        "NAME_DESC" -> list.sortedByDescending { it.party.name.lowercase() }
+        "BAL_HIGH" -> list.sortedByDescending { kotlin.math.abs(it.balancePaise) }
+        "BAL_LOW" -> list.sortedBy { kotlin.math.abs(it.balancePaise) }
+        else -> list.sortedBy { it.party.name.lowercase() }
       }
     }
 
@@ -258,14 +280,11 @@ fun PartiesScreen(
           }
         }
 
-        OutlinedTextField(
-          value = query,
-          onValueChange = { query = it },
-          placeholder = { Text(strings.searchPartiesHint) },
-          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-          singleLine = true,
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().testTag("search_parties_input"),
+        FlobizSearchBar(
+          query = query,
+          onQueryChange = { query = it },
+          placeholder = strings.searchPartiesHint,
+          modifier = Modifier.testTag("search_parties_input"),
         )
 
         Row(
@@ -274,17 +293,23 @@ fun PartiesScreen(
         ) {
           listOf(
             "ALL" to strings.allLabel,
-            "CUSTOMER" to strings.customersLabel,
-            "SUPPLIER" to strings.suppliersLabel,
             "COLLECT" to strings.toCollect,
             "PAY" to strings.toPay,
+            "CUSTOMER" to strings.customersLabel,
+            "SUPPLIER" to strings.suppliersLabel,
           ).forEach { (key, label) ->
-            FilterChip(
+            FlobizFilterChip(
               selected = filter == key,
               onClick = { filter = key },
-              label = { Text(label) },
+              label = label,
             )
           }
+          FlobizFilterChip(
+            selected = sortOrder != "NAME_ASC" || categoryFilter != "ALL",
+            onClick = { showSortSheet = true },
+            label = "Filter & Sort",
+            leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = null, modifier = Modifier.size(15.dp)) },
+          )
         }
       }
     }
@@ -302,72 +327,132 @@ fun PartiesScreen(
     } else {
       items(filtered, key = { it.party.id }) { p ->
         val party = p.party
-        Card(
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          shape = RoundedCornerShape(16.dp),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier =
-            Modifier.widthIn(max = 720.dp)
-              .fillMaxWidth()
-              .clickable { onOpenPartyDetail(party.id) }
-              .testTag("party_card_${party.name}"),
+        FlobizSectionCard(
+          cornerRadius = 10.dp,
+          onClick = { onOpenPartyDetail(party.id) },
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("party_card_${party.name}"),
         ) {
-          Row(
-            modifier = Modifier.padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Text(party.name, style = MaterialTheme.typography.titleMedium)
-                StatusPill(
-                  text = party.partyType,
-                  containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                  contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PartyAvatarBadge(
+                  name = party.name,
+                  size = 30.dp,
+                  tintColor = when {
+                    p.balancePaise > 0L -> ledgerColors.collect
+                    p.balancePaise < 0L -> ledgerColors.pay
+                    else -> MaterialTheme.colorScheme.primary
+                  },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(party.name, style = MaterialTheme.typography.titleMedium)
+                    StatusPill(
+                      text = party.partyType,
+                      containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                      contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  val sub =
+                    buildList {
+                      if (party.contactPerson.isNotBlank()) add(party.contactPerson)
+                      if (party.phone.isNotBlank()) add(party.phone)
+                      if (party.gstin.isNotBlank()) add(party.gstin) else add(party.stateName)
+                    }.joinToString(" • ")
+                  Text(
+                    text = sub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+
+              Column(horizontalAlignment = Alignment.End) {
+                val balanceColor =
+                  when {
+                    p.balancePaise > 0L -> ledgerColors.collect
+                    p.balancePaise < 0L -> ledgerColors.pay
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                  }
+                Text(
+                  text = GstCalculator.formatInr(kotlin.math.abs(p.balancePaise)),
+                  style = TabularMoneyMedium,
+                  color = balanceColor,
+                )
+                Text(
+                  text =
+                    when {
+                      p.balancePaise > 0L -> "To Collect"
+                      p.balancePaise < 0L -> "To Pay"
+                      else -> "Settled"
+                    },
+                  style = MaterialTheme.typography.labelSmall,
+                  color = balanceColor,
                 )
               }
-              Spacer(modifier = Modifier.height(4.dp))
-              val sub =
-                buildList {
-                  if (party.contactPerson.isNotBlank()) add(party.contactPerson)
-                  if (party.phone.isNotBlank()) add(party.phone)
-                  if (party.gstin.isNotBlank()) add(party.gstin) else add(party.stateName)
-                }.joinToString(" • ")
-              Text(
-                text = sub,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
             }
 
-            Column(horizontalAlignment = Alignment.End) {
-              val balanceColor =
-                when {
-                  p.balancePaise > 0L -> ledgerColors.collect
-                  p.balancePaise < 0L -> ledgerColors.pay
-                  else -> MaterialTheme.colorScheme.onSurfaceVariant
+            if (p.balancePaise > 0L && onSendQuickReminder != null) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(
+                  onClick = { onSendQuickReminder(p) },
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                  modifier = Modifier.height(28.dp).testTag("party_quick_remind_${party.name}"),
+                ) {
+                  Icon(
+                    Icons.Filled.NotificationsActive,
+                    contentDescription = null,
+                    tint = ledgerColors.whatsappTeal,
+                    modifier = Modifier.size(14.dp),
+                  )
+                  Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                  Text("Send Reminder", style = MaterialTheme.typography.labelMedium, color = ledgerColors.whatsappTeal)
                 }
-              Text(
-                text = GstCalculator.formatInr(kotlin.math.abs(p.balancePaise)),
-                style = TabularMoneyMedium,
-                color = balanceColor,
-              )
-              Text(
-                text =
-                  when {
-                    p.balancePaise > 0L -> "To Collect"
-                    p.balancePaise < 0L -> "To Pay"
-                    else -> "Settled"
-                  },
-                style = MaterialTheme.typography.labelSmall,
-                color = balanceColor,
-              )
+              }
             }
           }
         }
+      }
+    }
+  }
+
+  if (showSortSheet) {
+    ModalBottomSheet(
+      onDismissRequest = { showSortSheet = false },
+      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Filter by Category & Sort", style = MaterialTheme.typography.titleLarge)
+        if (partyCategories.isNotEmpty()) {
+          Text("Party Category", style = MaterialTheme.typography.labelMedium)
+          Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlobizFilterChip(selected = categoryFilter == "ALL", onClick = { categoryFilter = "ALL" }, label = "All Categories")
+            partyCategories.forEach { cat ->
+              FlobizFilterChip(selected = categoryFilter == cat.id, onClick = { categoryFilter = cat.id }, label = cat.name)
+            }
+          }
+        }
+        Text("Sort Order", style = MaterialTheme.typography.labelMedium)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          listOf(
+            "NAME_ASC" to "Name (A to Z)",
+            "NAME_DESC" to "Name (Z to A)",
+            "BAL_HIGH" to "Balance (High to Low)",
+            "BAL_LOW" to "Balance (Low to High)",
+          ).forEach { (key, label) ->
+            FlobizFilterChip(
+              selected = sortOrder == key,
+              onClick = { sortOrder = key; showSortSheet = false },
+              label = label,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
       }
     }
   }

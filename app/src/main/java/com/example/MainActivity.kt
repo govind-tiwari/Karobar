@@ -151,6 +151,11 @@ const val ROUTE_RECURRING = "recurring"
 const val ROUTE_BUSINESS_CARD = "business_card"
 const val ROUTE_BULK_REMINDERS = "bulk_reminders"
 const val ROUTE_STAFF = "staff"
+const val ROUTE_ITEM_DETAIL = "item_detail"
+const val ROUTE_STAFF_ATTENDANCE = "staff_attendance"
+const val ROUTE_LOYALTY = "loyalty"
+const val ROUTE_INVOICE_SETTINGS = "invoice_settings"
+const val ROUTE_GST_FINDER = "gst_finder"
 
 private data class TopTabItem(
   val route: String,
@@ -328,6 +333,15 @@ private fun LekhaAuthenticatedShell(
   val recurringTemplates by viewModel.recurringTemplates.collectAsStateWithLifecycle()
   val staffMembers by viewModel.staffMembers.collectAsStateWithLifecycle()
   val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
+  val staffAttendance by viewModel.staffAttendance.collectAsStateWithLifecycle()
+  val staffSalaryPayments by viewModel.staffSalaryPayments.collectAsStateWithLifecycle()
+  val overdueAlertsEnabled by viewModel.overdueAlertsEnabled.collectAsStateWithLifecycle()
+  val dailySummaryEnabled by viewModel.dailySummaryEnabled.collectAsStateWithLifecycle()
+  val staffReminderEnabled by viewModel.staffReminderEnabled.collectAsStateWithLifecycle()
+  val showHsnOnInvoice by viewModel.showHsnOnInvoice.collectAsStateWithLifecycle()
+  val showBankOnInvoice by viewModel.showBankOnInvoice.collectAsStateWithLifecycle()
+  val showSignatureOnInvoice by viewModel.showSignatureOnInvoice.collectAsStateWithLifecycle()
+  val showFreeQtyColumn by viewModel.showFreeQtyColumn.collectAsStateWithLifecycle()
   val appPinLockEnabled by viewModel.appPinLockEnabled.collectAsStateWithLifecycle()
   val activeStaffMember by viewModel.activeStaffMember.collectAsStateWithLifecycle()
   val activeStaffRole by viewModel.activeStaffRole.collectAsStateWithLifecycle()
@@ -435,6 +449,7 @@ private fun LekhaAuthenticatedShell(
   var openAddPartyOnTab by remember { mutableStateOf(false) }
   var openAddItemOnTab by remember { mutableStateOf(false) }
   var itemsInitialFilter by remember { mutableStateOf("ALL") }
+  var partiesInitialFilter by remember { mutableStateOf("ALL") }
   var editingBusinessId by remember { mutableStateOf<String?>(null) }
   var quickPaymentParty by remember { mutableStateOf<PartyEntity?>(null) }
   var showQuickPaymentPartyPicker by remember { mutableStateOf(false) }
@@ -524,7 +539,10 @@ private fun LekhaAuthenticatedShell(
         },
         bottomBar = {
           if (!useRail && showChrome) {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            NavigationBar(
+              containerColor = MaterialTheme.colorScheme.surface,
+              tonalElevation = 0.dp,
+            ) {
               topTabs.forEach { tab ->
                 val selected = currentRoute == tab.route
                 NavigationBarItem(
@@ -537,6 +555,13 @@ private fun LekhaAuthenticatedShell(
                     )
                   },
                   label = { Text(tab.label) },
+                  colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                  ),
                   modifier = Modifier.testTag(tab.testTag),
                 )
               }
@@ -606,6 +631,11 @@ private fun LekhaAuthenticatedShell(
                 }
               },
               partiesById = partiesWithBalance.associate { it.party.id to it.party },
+              onOpenPartiesFiltered = { filterKey ->
+                partiesInitialFilter = filterKey
+                navigateTab(ROUTE_PARTIES)
+              },
+              onOpenInvoices = { navigateTab(ROUTE_INVOICES) },
               strings = strings,
             )
           }
@@ -615,7 +645,14 @@ private fun LekhaAuthenticatedShell(
               parties = partiesWithBalance,
               defaultStateCode = activeBiz.stateCode,
               openAddSheetInitially = openAddPartyOnTab,
-              onConsumeInitialAddSheet = { openAddPartyOnTab = false },
+              onConsumeInitialAddSheet = {
+                openAddPartyOnTab = false
+                partiesInitialFilter = "ALL"
+              },
+              initialFilter = partiesInitialFilter,
+              onSendQuickReminder = { p ->
+                InvoicePdfGenerator.sharePaymentReminder(context, activeBiz, p.party, p.balancePaise)
+              },
               onOpenPartyDetail = { partyId -> navController.navigate("$ROUTE_PARTY_DETAIL/$partyId") },
               onSaveParty = { existingId, name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit ->
                 viewModel.saveParty(
@@ -757,6 +794,9 @@ private fun LekhaAuthenticatedShell(
                 onRecordPaymentFull = { party, invoiceId, direction, mode, amountPaise, refNo, notes, accountId, chequeStatus, chequeDateMs, bankName ->
                   viewModel.recordPayment(party, invoiceId, direction, mode, amountPaise, refNo, notes, accountId, chequeStatus, chequeDateMs, bankName)
                 },
+                onRecordPaymentWithDiscount = { party, invoiceId, direction, mode, amountPaise, refNo, notes, accountId, chequeStatus, chequeDateMs, bankName, discPaise ->
+                  viewModel.recordPayment(party, invoiceId, direction, mode, amountPaise, refNo, notes, accountId, chequeStatus, chequeDateMs, bankName, discPaise)
+                },
                 onShowMessage = { msg -> viewModel.postMessage(msg) },
                 strings = strings,
               )
@@ -864,6 +904,9 @@ private fun LekhaAuthenticatedShell(
               },
               onBulkUpdateItems = { ids, rateBps, pctDelta ->
                 viewModel.bulkUpdateItems(ids.toSet(), rateBps, pctDelta)
+              },
+              onOpenItemDetail = { itemId ->
+                navController.navigate("$ROUTE_ITEM_DETAIL/$itemId")
               },
             )
           }
@@ -1082,6 +1125,10 @@ private fun LekhaAuthenticatedShell(
               onOpenBulkReminders = { navController.navigate(ROUTE_BULK_REMINDERS) },
               onOpenStaffAndAudit = { navController.navigate(ROUTE_STAFF) },
               staffRoleLabel = "${activeStaffMember?.name ?: "Owner"} • ${activeStaffRole.label}",
+              onOpenStaffAttendance = { navController.navigate(ROUTE_STAFF_ATTENDANCE) },
+              onOpenLoyalty = { navController.navigate(ROUTE_LOYALTY) },
+              onOpenGstFinder = { navController.navigate(ROUTE_GST_FINDER) },
+              onOpenInvoiceSettings = { navController.navigate(ROUTE_INVOICE_SETTINGS) },
             )
           }
 
@@ -1130,9 +1177,104 @@ private fun LekhaAuthenticatedShell(
               onSaveStaff = { existing, name, phone, role, pin ->
                 viewModel.saveStaffMember(existing, name, phone, role, pin)
               },
+              onSaveStaffWithRate = { existing, name, phone, role, pin, ratePaise, cycle ->
+                viewModel.saveStaffMember(existing, name, phone, role, pin, ratePaise, cycle)
+              },
+              onOpenAttendance = { navController.navigate(ROUTE_STAFF_ATTENDANCE) },
               onDeleteStaff = { s -> viewModel.deleteStaffMember(s) },
               onSwitchStaff = { s, pin, cb -> viewModel.switchStaff(s, pin, cb) },
               strings = strings,
+            )
+          }
+
+          composable(
+            route = "$ROUTE_ITEM_DETAIL/{itemId}",
+            arguments = listOf(navArgument("itemId") { type = NavType.StringType }),
+          ) { entry ->
+            val itemId = entry.arguments?.getString("itemId").orEmpty()
+            val targetItem = items.firstOrNull { it.id == itemId }
+            com.example.ui.screens.ItemDetailScreen(
+              item = targetItem,
+              categories = categories,
+              godowns = godowns,
+              itemGodownStocks = itemGodownStocks,
+              stockMovements = stockMovements,
+              itemSerials = itemSerials,
+              partyItemPrices = partyItemPrices,
+              parties = partiesWithBalance.map { it.party },
+              invoices = invoices,
+              onBack = { navController.popBackStack() },
+              onEditItem = { navController.popBackStack() },
+              onDeleteItem = { item -> viewModel.deleteItem(item) },
+              onAdjustStock = { item, delta -> viewModel.adjustItemStock(item, delta) },
+              onAddSerial = { id, sn -> viewModel.addItemSerial(id, sn) },
+              onOpenGodowns = { navController.navigate(ROUTE_GODOWNS) },
+              strings = strings,
+            )
+          }
+
+          composable(ROUTE_STAFF_ATTENDANCE) {
+            com.example.ui.screens.StaffAttendanceScreen(
+              business = activeBiz,
+              staffMembers = staffMembers,
+              attendanceList = staffAttendance,
+              salaryPayments = staffSalaryPayments,
+              bankAccounts = bankAccounts,
+              onMarkAttendance = { staff, dateKey, status, otMin, otPay, notes ->
+                viewModel.markStaffAttendance(staff, dateKey, status, otMin, otPay, notes)
+              },
+              onMarkAllPresent = { dateKey -> viewModel.markAllActiveStaffPresentForDay(dateKey) },
+              onRecordSalaryEntry = { staff, monthKey, type, amt, mode, accId, notes ->
+                viewModel.recordStaffSalaryEntry(staff, monthKey, type, amt, mode, accId, notes)
+              },
+              onUpdateStaffRate = { member, ratePaise, cycle ->
+                viewModel.saveStaffMember(
+                  member,
+                  member.name,
+                  member.phone,
+                  com.example.domain.StaffRole.fromCode(member.role),
+                  "",
+                  ratePaise,
+                  cycle,
+                )
+              },
+              onOpenStaffManager = { navController.navigate(ROUTE_STAFF) },
+              onShowMessage = { msg -> viewModel.postMessage(msg) },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(ROUTE_LOYALTY) {
+            com.example.ui.screens.LoyaltyDashboardScreen(
+              business = activeBiz,
+              parties = partiesWithBalance,
+              invoices = invoices,
+              onUpdateLoyalty = { enabled, pts ->
+                viewModel.updateBusinessBranding(loyaltyEnabled = enabled, loyaltyPointsPer100Rs = pts)
+              },
+              onOpenPartyDetail = { partyId -> navController.navigate("$ROUTE_PARTY_DETAIL/$partyId") },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(ROUTE_INVOICE_SETTINGS) {
+            com.example.ui.screens.InvoiceSettingsScreen(
+              business = activeBiz,
+              initialShowHsn = showHsnOnInvoice,
+              initialShowBank = showBankOnInvoice,
+              initialShowSignature = showSignatureOnInvoice,
+              initialShowFreeQty = showFreeQtyColumn,
+              onSaveSettings = { prefix, terms, hsn, bank, sig, freeQty, themeId, colorHex ->
+                viewModel.updateInvoiceSettings(prefix, terms, hsn, bank, sig, freeQty, themeId, colorHex)
+              },
+              onOpenSignaturePad = { navController.navigate(ROUTE_SETTINGS) },
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(ROUTE_GST_FINDER) {
+            com.example.ui.screens.GstRateFinderScreen(
+              onBack = { navController.popBackStack() },
             )
           }
 
@@ -1284,6 +1426,17 @@ private fun LekhaAuthenticatedShell(
                 viewModel.updateBusinessBranding(referredByCode = code)
               },
               onResetBusinessData = { viewModel.resetActiveBusinessData() },
+              onOpenInvoiceSettings = { navController.navigate(ROUTE_INVOICE_SETTINGS) },
+              onOpenStaffAttendance = { navController.navigate(ROUTE_STAFF_ATTENDANCE) },
+              onOpenLoyalty = { navController.navigate(ROUTE_LOYALTY) },
+              onOpenGstFinder = { navController.navigate(ROUTE_GST_FINDER) },
+              onOpenRecycleBin = { navController.navigate(ROUTE_RECYCLE_BIN) },
+              overdueAlertsEnabled = overdueAlertsEnabled,
+              onToggleOverdueAlerts = { viewModel.setOverdueAlertsEnabled(it) },
+              dailySummaryEnabled = dailySummaryEnabled,
+              onToggleDailySummary = { viewModel.setDailySummaryEnabled(it) },
+              staffReminderEnabled = staffReminderEnabled,
+              onToggleStaffReminder = { viewModel.setStaffReminderEnabled(it) },
             )
           }
 

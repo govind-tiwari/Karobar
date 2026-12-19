@@ -283,13 +283,18 @@ object ReportsAndComplianceEngine {
     }
     for (pay in payments) {
       if (pay.partyId != party.id || pay.deleted || pay.chequeStatus != "CLEARED") continue
-      val delta = if (pay.direction == "IN") -pay.amountPaise else +pay.amountPaise
+      val settled = pay.amountPaise + pay.discountPaise
+      val delta = if (pay.direction == "IN") -settled else +settled
       raw +=
         RawEntry(
           id = pay.id,
           dateMs = pay.paymentDateMs,
           voucherNo = pay.referenceNo.ifBlank { pay.paymentMode },
-          label = if (pay.direction == "IN") "Payment Received" else "Payment Paid",
+          label = if (pay.direction == "IN") {
+            if (pay.discountPaise > 0L) "Payment Received (+Disc)" else "Payment Received"
+          } else {
+            if (pay.discountPaise > 0L) "Payment Paid (+Disc)" else "Payment Paid"
+          },
           deltaPaise = delta,
         )
     }
@@ -1051,4 +1056,200 @@ object ReportsAndComplianceEngine {
     val igst: Double,
     val cess: Double,
   )
+
+  // =========================================================================
+  // Extended Reports & Payroll Parity Models (Phase 8B)
+  // =========================================================================
+
+  data class PartyReportByItemRow(
+    val partyId: String,
+    val partyName: String,
+    val itemId: String,
+    val itemName: String,
+    val qtyMilli: Long,
+    val amountPaise: Long,
+  )
+
+  data class ItemReportByPartyRow(
+    val itemId: String,
+    val itemName: String,
+    val partyName: String,
+    val voucherCount: Int,
+    val qtyMilli: Long,
+    val totalPaise: Long,
+  )
+
+  data class BatchExpiryRow(
+    val itemId: String,
+    val itemName: String,
+    val batchNo: String,
+    val stockQtyMilli: Long,
+    val unit: String,
+    val expiryMs: Long,
+    val daysRemaining: Long,
+  )
+
+  data class RateListRow(
+    val itemId: String,
+    val itemName: String,
+    val hsnSac: String,
+    val unit: String,
+    val salePricePaise: Long,
+    val purchasePricePaise: Long,
+    val mrpPaise: Long,
+    val taxRateBps: Int,
+    val stockQtyMilli: Long,
+  )
+
+  data class StaffPayrollSummary(
+    val staffId: String,
+    val staffName: String,
+    val role: String,
+    val monthKey: String,
+    val effectivePresentDays: Double,
+    val absentDays: Double,
+    val paidLeaveDays: Double,
+    val dailyRatePaise: Long,
+    val baseEarnedPaise: Long,
+    val overtimePaise: Long,
+    val bonusPaise: Long,
+    val advancesAndDeductionsPaise: Long,
+    val salaryPaidPaise: Long,
+    val netBalanceDuePaise: Long,
+  )
+
+  fun computePartyReportByItem(vouchers: List<InvoiceWithLines>): List<PartyReportByItemRow> {
+    val agg = mutableMapOf<Pair<String, String>, PartyReportByItemRow>()
+    for (iw in vouchers) {
+      val inv = iw.invoice
+      if (inv.deleted || inv.status == "CANCELLED") continue
+      if (inv.voucherType != VoucherType.SALES_INVOICE.code) continue
+      for (line in iw.lines) {
+        val itemKey = line.itemId.ifBlank { line.name }
+        val key = inv.partyId.ifBlank { inv.partyName } to itemKey
+        val existing = agg[key]
+        agg[key] = PartyReportByItemRow(
+          partyId = inv.partyId,
+          partyName = inv.partyName,
+          itemId = line.itemId,
+          itemName = line.name,
+          qtyMilli = (existing?.qtyMilli ?: 0L) + line.qtyMilli,
+          amountPaise = (existing?.amountPaise ?: 0L) + line.totalPaise,
+        )
+      }
+    }
+    return agg.values.sortedByDescending { it.amountPaise }
+  }
+
+  fun computeItemReportByParty(vouchers: List<InvoiceWithLines>): List<ItemReportByPartyRow> {
+    val agg = mutableMapOf<Pair<String, String>, ItemReportByPartyRow>()
+    for (iw in vouchers) {
+      val inv = iw.invoice
+      if (inv.deleted || inv.status == "CANCELLED") continue
+      if (inv.voucherType != VoucherType.SALES_INVOICE.code) continue
+      for (line in iw.lines) {
+        val itemKey = line.itemId.ifBlank { line.name }
+        val key = itemKey to inv.partyName
+        val existing = agg[key]
+        agg[key] = ItemReportByPartyRow(
+          itemId = line.itemId,
+          itemName = line.name,
+          partyName = inv.partyName,
+          voucherCount = (existing?.voucherCount ?: 0) + 1,
+          qtyMilli = (existing?.qtyMilli ?: 0L) + line.qtyMilli,
+          totalPaise = (existing?.totalPaise ?: 0L) + line.totalPaise,
+        )
+      }
+    }
+    return agg.values.sortedWith(compareBy({ it.itemName.lowercase() }, { -it.totalPaise }))
+  }
+
+  fun computeBatchExpiryReport(
+    items: List<ItemEntity>,
+    nowMs: Long = System.currentTimeMillis(),
+  ): List<BatchExpiryRow> {
+    return items
+      .filter { !it.deleted && it.itemType == "PRODUCT" && it.expiryMs != null }
+      .map { item ->
+        val exp = item.expiryMs!!
+        val daysRem = (exp - nowMs) / 86_400_000L
+        BatchExpiryRow(
+          itemId = item.id,
+          itemName = item.name,
+          batchNo = item.batchNo.ifBlank { "DEFAULT" },
+          stockQtyMilli = item.stockQtyMilli,
+          unit = item.unit,
+          expiryMs = exp,
+          daysRemaining = daysRem,
+        )
+      }
+      .sortedBy { it.daysRemaining }
+  }
+
+  fun computeRateList(items: List<ItemEntity>): List<RateListRow> {
+    return items
+      .filter { !it.deleted }
+      .sortedBy { it.name.lowercase() }
+      .map { item ->
+        RateListRow(
+          itemId = item.id,
+          itemName = item.name,
+          hsnSac = item.hsnSac,
+          unit = item.unit,
+          salePricePaise = item.salePricePaise,
+          purchasePricePaise = item.purchasePricePaise,
+          mrpPaise = item.mrpPaise,
+          taxRateBps = item.taxRateBps,
+          stockQtyMilli = item.stockQtyMilli,
+        )
+      }
+  }
+
+  fun computeStaffPayrollForMonth(
+    staff: List<com.example.data.local.StaffMemberEntity>,
+    attendance: List<com.example.data.local.StaffAttendanceEntity>,
+    salaryPayments: List<com.example.data.local.StaffSalaryPaymentEntity>,
+    monthKey: String,
+  ): List<StaffPayrollSummary> {
+    return staff
+      .filter { !it.deleted && it.active }
+      .map { member ->
+        val monthAtt = attendance.filter { !it.deleted && it.staffId == member.id && it.dateKey.startsWith(monthKey) }
+        var presentDays = 0.0
+        var absentDays = 0.0
+        var paidLeaveDays = 0.0
+        for (a in monthAtt) {
+          when (a.status) {
+            "PRESENT", "WEEKLY_OFF" -> presentDays += 1.0
+            "HALF_DAY" -> presentDays += 0.5
+            "PAID_LEAVE" -> paidLeaveDays += 1.0
+            "ABSENT" -> absentDays += 1.0
+          }
+        }
+        val payableDays = presentDays + paidLeaveDays
+        val baseEarned = kotlin.math.round(payableDays * member.dailyRatePaise).toLong()
+        val otPay = monthAtt.sumOf { it.overtimePayPaise }
+        val monthPayEntries = salaryPayments.filter { !it.deleted && it.staffId == member.id && it.monthKey == monthKey }
+        val bonus = monthPayEntries.filter { it.entryType == "BONUS" }.sumOf { it.amountPaise }
+        val advDed = monthPayEntries.filter { it.entryType == "ADVANCE" || it.entryType == "DEDUCTION" }.sumOf { it.amountPaise }
+        val salaryPaid = monthPayEntries.filter { it.entryType == "SALARY" }.sumOf { it.amountPaise }
+        val netDue = baseEarned + otPay + bonus - advDed - salaryPaid
+        StaffPayrollSummary(
+          staffId = member.id,
+          staffName = member.name,
+          role = member.role,
+          monthKey = monthKey,
+          effectivePresentDays = presentDays,
+          absentDays = absentDays,
+          paidLeaveDays = paidLeaveDays,
+          dailyRatePaise = member.dailyRatePaise,
+          baseEarnedPaise = baseEarned,
+          overtimePaise = otPay,
+          bonusPaise = bonus,
+          advancesAndDeductionsPaise = advDed,
+          salaryPaidPaise = salaryPaid,
+          netBalanceDuePaise = netDue,
+        )
+      }
+  }
 }

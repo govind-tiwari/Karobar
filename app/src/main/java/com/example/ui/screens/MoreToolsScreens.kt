@@ -680,6 +680,8 @@ fun StaffAndAuditScreen(
   onSaveStaff: (existing: StaffMemberEntity?, name: String, phone: String, role: StaffRole, pin: String) -> Unit,
   onDeleteStaff: (StaffMemberEntity) -> Unit,
   onSwitchStaff: (staff: StaffMemberEntity?, enteredPin: String, onResult: (Boolean) -> Unit) -> Unit,
+  onSaveStaffWithRate: ((existing: StaffMemberEntity?, name: String, phone: String, role: StaffRole, pin: String, dailyRatePaise: Long, salaryCycle: String) -> Unit)? = null,
+  onOpenAttendance: (() -> Unit)? = null,
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val dateFmt = remember { SimpleDateFormat("dd MMM yy, hh:mm a", Locale.ENGLISH) }
@@ -898,6 +900,7 @@ fun StaffAndAuditScreen(
     var phone by remember { mutableStateOf("") }
     var role by remember { mutableStateOf(StaffRole.CASHIER) }
     var pin by remember { mutableStateOf("") }
+    var dailyRateRupees by remember { mutableStateOf("500") }
     ModalBottomSheet(onDismissRequest = { showAddStaff = false }) {
       Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Add Staff Member", style = MaterialTheme.typography.titleLarge)
@@ -911,6 +914,14 @@ fun StaffAndAuditScreen(
         }
         Text(role.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
+          value = dailyRateRupees,
+          onValueChange = { dailyRateRupees = it },
+          label = { Text("Daily Wage Rate (₹ for Payroll)") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
           value = pin,
           onValueChange = { if (it.length <= 6) pin = it },
           label = { Text("4-6 Digit Operator PIN (optional)") },
@@ -921,7 +932,12 @@ fun StaffAndAuditScreen(
         )
         Button(
           onClick = {
-            onSaveStaff(null, name, phone, role, pin)
+            val ratePaise = GstCalculator.parseRupeesToPaise(dailyRateRupees)
+            if (onSaveStaffWithRate != null) {
+              onSaveStaffWithRate(null, name, phone, role, pin, ratePaise, "MONTHLY")
+            } else {
+              onSaveStaff(null, name, phone, role, pin)
+            }
             showAddStaff = false
           },
           enabled = name.isNotBlank(),

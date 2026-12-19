@@ -1,0 +1,270 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.local.BusinessEntity
+import com.example.domain.InvoiceTheme
+import com.example.ui.components.ActionTileRow
+import com.example.ui.components.FlobizFilterChip
+import com.example.ui.components.FlobizSectionCard
+
+/**
+ * Dedicated Invoice Settings screen mirroring myBillBook's `VoucherThemeSettingsFragment`:
+ * live mini-invoice preview, theme selector, accent color swatches, prefixes, columns, T&C.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InvoiceSettingsScreen(
+  business: BusinessEntity?,
+  initialShowHsn: Boolean,
+  initialShowBank: Boolean,
+  initialShowSignature: Boolean,
+  initialShowFreeQty: Boolean,
+  onSaveSettings: (
+    prefix: String,
+    terms: String,
+    showHsn: Boolean,
+    showBank: Boolean,
+    showSignature: Boolean,
+    showFreeQty: Boolean,
+    themeId: String,
+    themeColorHex: String,
+  ) -> Unit,
+  onOpenSignaturePad: () -> Unit,
+  onBack: () -> Unit,
+) {
+  var prefix by remember(business) { mutableStateOf(business?.invoicePrefix ?: "INV") }
+  var terms by remember(business) { mutableStateOf(business?.termsAndConditions ?: "") }
+  var selectedThemeId by remember(business) { mutableStateOf(business?.selectedThemeId ?: InvoiceTheme.BILLBOOK.id) }
+  var selectedColorHex by remember(business) { mutableStateOf(business?.themeColorHex ?: "#4C3CCE") }
+  var showHsn by remember(initialShowHsn) { mutableStateOf(initialShowHsn) }
+  var showBank by remember(initialShowBank) { mutableStateOf(initialShowBank) }
+  var showSignature by remember(initialShowSignature) { mutableStateOf(initialShowSignature) }
+  var showFreeQty by remember(initialShowFreeQty) { mutableStateOf(initialShowFreeQty) }
+
+  val paletteSwatches = listOf("#4C3CCE", "#DB631A", "#0B6A9F", "#407400", "#840BB2", "#C11111", "#111827")
+  val previewAccent = remember(selectedColorHex) {
+    runCatching { Color(android.graphics.Color.parseColor(selectedColorHex)) }.getOrElse { Color(0xFF4C3CCE) }
+  }
+
+  Scaffold(
+    topBar = {
+      TopAppBar(
+        title = { Text("Invoice Settings") },
+        navigationIcon = {
+          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+      )
+    },
+  ) { innerPadding ->
+    LazyColumn(
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(
+        top = innerPadding.calculateTopPadding() + 10.dp,
+        bottom = innerPadding.calculateBottomPadding() + 24.dp,
+        start = 16.dp,
+        end = 16.dp,
+      ),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      // Live Mini-Invoice Preview Card
+      item {
+        Card(
+          colors = CardDefaults.cardColors(containerColor = Color.White),
+          shape = RoundedCornerShape(10.dp),
+          border = BorderStroke(1.5.dp, previewAccent),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("invoice_live_preview_card"),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Column {
+                Text("TAX INVOICE • LIVE PREVIEW", style = MaterialTheme.typography.labelSmall, color = previewAccent, fontWeight = FontWeight.Bold)
+                Text(business?.legalName ?: "Your Business Name", style = MaterialTheme.typography.titleMedium, color = Color(0xFF1E293B))
+                if (!business?.gstin.isNullOrBlank()) {
+                  Text("GSTIN: ${business?.gstin}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF475569))
+                }
+              }
+              Surface(color = previewAccent.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
+                Text(
+                  "${prefix.ifBlank { "INV" }}-001",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = previewAccent,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+              }
+            }
+            HorizontalDivider(color = previewAccent.copy(alpha = 0.3f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+              Text("Sample Item${if (showHsn) " (HSN 8517)" else ""}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF334155))
+              Text(if (showFreeQty) "Qty 2 + 1 Free" else "Qty 2", style = MaterialTheme.typography.bodySmall, color = Color(0xFF334155))
+              Text("₹1,180.00", style = MaterialTheme.typography.labelMedium, color = Color(0xFF0F172A))
+            }
+            HorizontalDivider(color = Color(0xFFE2E8F0))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+              Text(if (showBank) "UPI / Bank QR Enabled" else "Bank details hidden", style = MaterialTheme.typography.labelSmall, color = Color(0xFF64748B))
+              Text(if (showSignature) "Authorized Signatory ✓" else "No Signature", style = MaterialTheme.typography.labelSmall, color = Color(0xFF64748B))
+            }
+          }
+        }
+      }
+
+      item {
+        FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Theme & Accent Color", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              paletteSwatches.forEach { hex ->
+                val swatch = Color(android.graphics.Color.parseColor(hex))
+                Box(
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(swatch)
+                    .clickable { selectedColorHex = hex },
+                  contentAlignment = Alignment.Center,
+                ) {
+                  if (selectedColorHex == hex) {
+                    Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(Color.White))
+                  }
+                }
+              }
+            }
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              InvoiceTheme.entries.forEach { theme ->
+                FlobizFilterChip(
+                  selected = selectedThemeId == theme.id,
+                  onClick = { selectedThemeId = theme.id },
+                  label = theme.displayName,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      item {
+        FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Numbering & Terms", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+              value = prefix,
+              onValueChange = { prefix = it },
+              label = { Text("Invoice Prefix (e.g. INV)") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("invoice_prefix_input"),
+            )
+            OutlinedTextField(
+              value = terms,
+              onValueChange = { terms = it },
+              label = { Text("Terms & Conditions on Invoice") },
+              minLines = 2,
+              modifier = Modifier.fillMaxWidth().testTag("invoice_terms_input"),
+            )
+          }
+        }
+      }
+
+      item {
+        FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+          ActionTileRow(
+            icon = Icons.Filled.Tag,
+            title = "Show HSN / SAC Column",
+            subtitle = "Print HSN/SAC compliance codes on tax invoices",
+            checked = showHsn,
+            onCheckedChange = { showHsn = it },
+            showDivider = true,
+          )
+          ActionTileRow(
+            icon = Icons.Filled.Receipt,
+            title = "Show Free Quantity Column",
+            subtitle = "Display scheme/bonus qty separately on bills",
+            checked = showFreeQty,
+            onCheckedChange = { showFreeQty = it },
+            showDivider = true,
+          )
+          ActionTileRow(
+            icon = Icons.Filled.AccountBalance,
+            title = "Show Bank & UPI Payment QR",
+            subtitle = "Render UPI QR and bank account block on PDF",
+            checked = showBank,
+            onCheckedChange = { showBank = it },
+            showDivider = true,
+          )
+          ActionTileRow(
+            icon = Icons.Filled.Draw,
+            title = "Show Signature Block",
+            subtitle = "Tap below to draw or update your signature stamp",
+            checked = showSignature,
+            onCheckedChange = { showSignature = it },
+            onClick = onOpenSignaturePad,
+          )
+        }
+      }
+
+      item {
+        Button(
+          onClick = {
+            onSaveSettings(prefix, terms, showHsn, showBank, showSignature, showFreeQty, selectedThemeId, selectedColorHex)
+          },
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("save_invoice_settings_btn"),
+        ) {
+          Text("Save Invoice Settings")
+        }
+      }
+    }
+  }
+}

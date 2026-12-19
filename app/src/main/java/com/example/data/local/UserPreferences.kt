@@ -83,6 +83,13 @@ class UserPreferences(context: Context) {
 
   private fun activeStaffKey(businessId: String) = stringPreferencesKey("active_staff_$businessId")
   private val appPinLockKey = booleanPreferencesKey("app_pin_lock")
+  private val overdueAlertsKey = booleanPreferencesKey("overdue_alerts_enabled")
+  private val dailySummaryKey = booleanPreferencesKey("daily_summary_enabled")
+  private val staffReminderKey = booleanPreferencesKey("staff_attendance_reminder")
+  private val showHsnOnInvoiceKey = booleanPreferencesKey("show_hsn_on_invoice")
+  private val showBankOnInvoiceKey = booleanPreferencesKey("show_bank_on_invoice")
+  private val showSignatureOnInvoiceKey = booleanPreferencesKey("show_signature_on_invoice")
+  private val showFreeQtyKey = booleanPreferencesKey("show_free_qty_col")
 
   val thermalWidthMm: Flow<Int> =
     appContext.dataStore.data.map { prefs -> prefs[thermalWidthKey] ?: 80 }
@@ -106,5 +113,54 @@ class UserPreferences(context: Context) {
       if (staffId.isNullOrBlank()) prefs.remove(activeStaffKey(businessId))
       else prefs[activeStaffKey(businessId)] = staffId
     }
+  }
+
+  val overdueAlertsEnabled: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[overdueAlertsKey] ?: true }
+
+  suspend fun setOverdueAlertsEnabled(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[overdueAlertsKey] = enabled }
+  }
+
+  val dailySummaryEnabled: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[dailySummaryKey] ?: true }
+
+  suspend fun setDailySummaryEnabled(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[dailySummaryKey] = enabled }
+  }
+
+  val staffReminderEnabled: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[staffReminderKey] ?: false }
+
+  suspend fun setStaffReminderEnabled(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[staffReminderKey] = enabled }
+  }
+
+  val showHsnOnInvoice: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[showHsnOnInvoiceKey] ?: true }
+
+  suspend fun setShowHsnOnInvoice(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[showHsnOnInvoiceKey] = enabled }
+  }
+
+  val showBankOnInvoice: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[showBankOnInvoiceKey] ?: true }
+
+  suspend fun setShowBankOnInvoice(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[showBankOnInvoiceKey] = enabled }
+  }
+
+  val showSignatureOnInvoice: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[showSignatureOnInvoiceKey] ?: true }
+
+  suspend fun setShowSignatureOnInvoice(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[showSignatureOnInvoiceKey] = enabled }
+  }
+
+  val showFreeQtyColumn: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[showFreeQtyKey] ?: false }
+
+  suspend fun setShowFreeQtyColumn(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[showFreeQtyKey] = enabled }
   }
 }

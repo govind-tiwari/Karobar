@@ -369,6 +369,10 @@ fun ReportsScreen(
     "Trial Balance",
     "Daybook",
     "Stock",
+    "Party by Item",
+    "Item by Party",
+    "Rate List",
+    "Batch & Expiry",
   )
 
   var datePreset by remember { mutableStateOf(ReportDateRangePreset.ALL) }
@@ -420,6 +424,10 @@ fun ReportsScreen(
   val trialBalanceRows = remember(bankAccounts, parties, items, filteredInvoices, filteredExpenses) {
     ReportsAndComplianceEngine.computeTrialBalance(bankAccounts, parties.map { it.balancePaise }, items, filteredInvoices, filteredExpenses)
   }
+  val partyByItemRows = remember(filteredInvoices) { ReportsAndComplianceEngine.computePartyReportByItem(filteredInvoices) }
+  val itemByPartyRows = remember(filteredInvoices) { ReportsAndComplianceEngine.computeItemReportByParty(filteredInvoices) }
+  val rateListRows = remember(items) { ReportsAndComplianceEngine.computeRateList(items) }
+  val batchExpiryRows = remember(items) { ReportsAndComplianceEngine.computeBatchExpiryReport(items) }
 
   Scaffold(
     topBar = {
@@ -520,6 +528,34 @@ fun ReportsScreen(
                     listOf("Item", "Qty", "Revenue", "Cost", "Margin", "Margin %"),
                     itemProfitRows.map { r ->
                       listOf(r.name.take(16), GstCalculator.formatQty(r.qtySoldMilli), GstCalculator.paiseToPlainRupees(r.revenuePaise), GstCalculator.paiseToPlainRupees(r.costPaise), GstCalculator.paiseToPlainRupees(r.marginPaise), "${r.marginPct}%")
+                    },
+                  )
+                  11 -> Triple(
+                    "PARTY REPORT BY ITEM",
+                    listOf("Party", "Item", "Qty", "Sales Value"),
+                    partyByItemRows.map { r ->
+                      listOf(r.partyName.take(18), r.itemName.take(18), GstCalculator.formatQty(r.qtyMilli), GstCalculator.formatInr(r.amountPaise))
+                    },
+                  )
+                  12 -> Triple(
+                    "ITEM REPORT BY PARTY",
+                    listOf("Item", "Party", "Bills", "Qty", "Total"),
+                    itemByPartyRows.map { r ->
+                      listOf(r.itemName.take(16), r.partyName.take(16), r.voucherCount.toString(), GstCalculator.formatQty(r.qtyMilli), GstCalculator.formatInr(r.totalPaise))
+                    },
+                  )
+                  13 -> Triple(
+                    "ITEM RATE LIST",
+                    listOf("Item", "HSN", "Unit", "Sale Price", "Purchase", "GST"),
+                    rateListRows.map { r ->
+                      listOf(r.itemName.take(18), r.hsnSac.ifBlank { "-" }, r.unit, GstCalculator.paiseToPlainRupees(r.salePricePaise), GstCalculator.paiseToPlainRupees(r.purchasePricePaise), GstCalculator.formatTaxRate(r.taxRateBps))
+                    },
+                  )
+                  14 -> Triple(
+                    "BATCH & EXPIRY REPORT",
+                    listOf("Item", "Batch", "Qty", "Expiry", "Days Left"),
+                    batchExpiryRows.map { r ->
+                      listOf(r.itemName.take(18), r.batchNo.take(12), "${GstCalculator.formatQty(r.stockQtyMilli)} ${r.unit}", dateFmt.format(Date(r.expiryMs)), "${r.daysRemaining}d")
                     },
                   )
                   else -> Triple(
@@ -925,6 +961,69 @@ fun ReportsScreen(
                   Text("Qty: ${GstCalculator.formatQty(item.stockQtyMilli)} ${item.unit} • Rate: ${GstCalculator.formatInr(unitVal)}", style = MaterialTheme.typography.bodySmall)
                 }
                 Text(GstCalculator.formatInr(totalVal), style = TabularMoneyMedium)
+              }
+            }
+          }
+        }
+        11 -> {
+          item { Text("Party Report by Item (${partyByItemRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
+          items(partyByItemRows) { row ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(row.partyName, style = MaterialTheme.typography.titleSmall)
+                  Text("${row.itemName} • Qty: ${GstCalculator.formatQty(row.qtyMilli)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(GstCalculator.formatInr(row.amountPaise), style = TabularMoneyMedium)
+              }
+            }
+          }
+        }
+        12 -> {
+          item { Text("Item Report by Party (${itemByPartyRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
+          items(itemByPartyRows) { row ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(row.itemName, style = MaterialTheme.typography.titleSmall)
+                  Text("${row.partyName} • ${row.voucherCount} bills • Qty: ${GstCalculator.formatQty(row.qtyMilli)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(GstCalculator.formatInr(row.totalPaise), style = TabularMoneyMedium)
+              }
+            }
+          }
+        }
+        13 -> {
+          item { Text("Item Rate List (${rateListRows.size} items)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
+          items(rateListRows, key = { it.itemId }) { row ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(row.itemName, style = MaterialTheme.typography.titleSmall)
+                  Text("HSN: ${row.hsnSac.ifBlank { "-" }} • GST ${GstCalculator.formatTaxRate(row.taxRateBps)} • Buy ${GstCalculator.formatInr(row.purchasePricePaise)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                  Text(GstCalculator.formatInr(row.salePricePaise), style = TabularMoneyMedium)
+                  Text("per ${row.unit}", style = MaterialTheme.typography.labelSmall)
+                }
+              }
+            }
+          }
+        }
+        14 -> {
+          item { Text("Batch & Expiry Report (${batchExpiryRows.size} tracked)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
+          items(batchExpiryRows, key = { it.itemId }) { row ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("${row.itemName} (Batch ${row.batchNo})", style = MaterialTheme.typography.titleSmall)
+                  Text("Exp: ${dateFmt.format(Date(row.expiryMs))} • Stock: ${GstCalculator.formatQty(row.stockQtyMilli)} ${row.unit}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(
+                  if (row.daysRemaining < 0L) "Expired" else "${row.daysRemaining}d left",
+                  style = TabularMoneyMedium,
+                  color = if (row.daysRemaining <= 30L) ledgerColors.pay else ledgerColors.collect,
+                )
               }
             }
           }

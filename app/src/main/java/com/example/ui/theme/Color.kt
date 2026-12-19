@@ -2,41 +2,90 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Crisp Ledger Precision Palette
-val IndigoSlate = Color(0xFF1E3A5F)
-val IndigoSlateDark = Color(0xFF132742)
-val IndigoContainerLight = Color(0xFFD6E4F7)
-val OnIndigoContainerLight = Color(0xFF0E233D)
+// =====================================================================
+// Flobiz / myBillBook-aligned Enterprise Design Tokens (+ Dark Mode)
+// =====================================================================
 
-val SaffronAmber = Color(0xFFD97706)
-val SaffronContainerLight = Color(0xFFFEF3C7)
-val OnSaffronContainerLight = Color(0xFF78350F)
+// Primary Brand Indigo-Violet
+val FlobizPrimary = Color(0xFF4C3CCE)
+val FlobizPrimaryDark = Color(0xFF392BB0)
+val FlobizSecondary = Color(0xFF6F62D8)
+val FlobizPrimaryContainer = Color(0xFFEDECFA)
+val FlobizOnPrimaryContainer = Color(0xFF231982)
+val FlobizLight = Color(0xFFF1F0FC)
+val FlobizDisabled = Color(0xFFDAD6F5)
 
-val EmeraldCollect = Color(0xFF0F766E)
-val EmeraldContainerLight = Color(0xFFCCFBF1)
-val OnEmeraldContainerLight = Color(0xFF064E3B)
+// Secondary Action / BillBook CTA Accent
+val BillbookOrange = Color(0xFFDB631A)
+val BillbookBrightOrange = Color(0xFFEF7338)
+val BillbookOrangeContainer = Color(0xFFFFF3EC)
+val BillbookOnOrangeContainer = Color(0xFF7C2D12)
 
-val TerracottaPay = Color(0xFFB91C1C)
-val TerracottaContainerLight = Color(0xFFFEE2E2)
-val OnTerracottaContainerLight = Color(0xFF7F1D1D)
+// Links & Messaging
+val LinkBlue = Color(0xFF0C8CE9)
+val WhatsAppTeal = Color(0xFF128C7E)
+val WhatsAppTealContainer = Color(0xFFE6F4F1)
 
-val AlabasterBg = Color(0xFFFAF9F6)
+// Semantic Financial States (Collect / Pay / Warning)
+val CollectGreen = Color(0xFF2FAC4A)
+val CollectGreenContainer = Color(0xFFDAF4D1)
+val CollectGreenTint = Color(0xFFF0FBED)
+val CollectGreenOnContainer = Color(0xFF0B531B)
+
+val PayRed = Color(0xFFED513F)
+val PayRedContainer = Color(0xFFF5D4D1)
+val PayRedTint = Color(0xFFFDF6F6)
+val PayRedOnContainer = Color(0xFF7F1D1D)
+
+val WarningAmber = Color(0xFFE8B76F)
+val WarningTint = Color(0xFFFFFCE0)
+val WarningOnContainer = Color(0xFF78350F)
+
+// Light Surfaces, Borders & Ink Hierarchy
+val CanvasBg = Color(0xFFF5F7FB)
+val BorderCardBg = Color(0xFFF7F7FE)
 val PureSheet = Color(0xFFFFFFFF)
-val StoneSurfaceVariant = Color(0xFFF1EFEA)
-val WarmInk = Color(0xFF171C24)
-val MutedInk = Color(0xFF556070)
-val HairlineStone = Color(0xFFE2DFD7)
+val SubtleSurface = Color(0xFFF2F2F2)
+val BorderLight = Color(0xFFEBEFF5)
+val DividerLight = Color(0xFFDCDCE2)
+val InputBorder = Color(0xFFD3D3D3)
+val InkPrimary = Color(0xFF353452)
+val InkSecondary = Color(0xFF767587)
+val InkMuted = Color(0xFFA1A1AB)
 
-// Dark Theme Tokens
-val DarkSlateBg = Color(0xFF0F172A)
-val DarkElevatedCard = Color(0xFF1E293B)
-val DarkSurfaceVariant = Color(0xFF283548)
-val DarkPrimary = Color(0xFF93C5FD)
-val DarkPrimaryContainer = Color(0xFF1E3A5F)
-val DarkSecondary = Color(0xFF5EEAD4)
-val DarkSecondaryContainer = Color(0xFF115E59)
-val DarkTertiary = Color(0xFFFBBF24)
-val DarkTertiaryContainer = Color(0xFF78350F)
-val DarkInk = Color(0xFFF1F5F9)
-val DarkMutedInk = Color(0xFF94A3B8)
-val DarkOutline = Color(0xFF334155)
+// Harmonized Dark Mode Surfaces & Tokens
+val DarkBg = Color(0xFF0E101A)
+val DarkSurface = Color(0xFF171928)
+val DarkSurfaceVariant = Color(0xFF222538)
+val DarkBorder = Color(0xFF2D3148)
+val DarkInkPrimary = Color(0xFFF3F4FA)
+val DarkInkSecondary = Color(0xFFA4A6BA)
+val DarkPrimary = Color(0xFF8B7FF0)
+val DarkPrimaryContainer = Color(0xFF2B2464)
+val DarkCollectGreen = Color(0xFF4ADE80)
+val DarkCollectContainer = Color(0xFF113820)
+val DarkPayRed = Color(0xFFF87171)
+val DarkPayContainer = Color(0xFF45191A)
+val DarkWarningAmber = Color(0xFFFBBF24)
+val DarkWarningContainer = Color(0xFF452E0D)
+
+// Backward-compatible semantic aliases
+val IndigoSlate = FlobizPrimary
+val IndigoSlateDark = FlobizPrimaryDark
+val IndigoContainerLight = FlobizPrimaryContainer
+val OnIndigoContainerLight = FlobizOnPrimaryContainer
+val SaffronAmber = BillbookOrange
+val SaffronContainerLight = BillbookOrangeContainer
+val OnSaffronContainerLight = BillbookOnOrangeContainer
+val EmeraldCollect = CollectGreen
+val EmeraldContainerLight = CollectGreenContainer
+val OnEmeraldContainerLight = CollectGreenOnContainer
+val TerracottaPay = PayRed
+val TerracottaContainerLight = PayRedContainer
+val OnTerracottaContainerLight = PayRedOnContainer
+val AlabasterBg = CanvasBg
+val StoneSurfaceVariant = SubtleSurface
+val WarmInk = InkPrimary
+val MutedInk = InkSecondary
+val HairlineStone = BorderLight
+val DarkMutedInk = DarkInkSecondary
