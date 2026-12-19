@@ -1747,8 +1747,8 @@ class ParityPhase8Test {
         )
       }
     }
-    composeTestRule.onNodeWithText("Batches (1)").performClick()
-    composeTestRule.onNodeWithTag("add_item_batch_btn").assertIsDisplayed()
-    composeTestRule.onNodeWithText("BATCH-A1", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Batches (1)").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("add_item_batch_btn").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("BATCH-A1", substring = true).performScrollTo().assertIsDisplayed()
   }
 }
