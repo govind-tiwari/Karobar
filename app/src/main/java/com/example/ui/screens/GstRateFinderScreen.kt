@@ -55,7 +55,7 @@ fun GstRateFinderScreen(
   val filtered = remember(query, rateFilter) {
     val q = query.trim().lowercase()
     OfflineHsnCatalog.presets.filter { entry ->
-      val rateOk = rateFilter == null || entry.gstBps == rateFilter
+      val rateOk = rateFilter == null || entry.defaultGstBps == rateFilter
       val typeLabel = if (entry.isService) "service" else "product"
       val queryOk =
         q.isEmpty() ||
@@ -139,7 +139,7 @@ fun GstRateFinderScreen(
                   Text(entry.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 StatusPill(
-                  text = "GST ${GstCalculator.formatTaxRate(entry.gstBps)}",
+                  text = "GST ${GstCalculator.formatTaxRate(entry.defaultGstBps)}",
                   containerColor = ledgerColors.gstContainer,
                   contentColor = ledgerColors.onGstContainer,
                 )

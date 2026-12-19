@@ -228,8 +228,7 @@ class ParityPhase8Test {
   }
 
   @Test
-  fun loyaltyDashboard_andGstFinder_andItemDetail_renderCleanly() {
-    val item = ItemEntity(id = "i1", userId = "u1", businessId = "b1", name = "Router X1", hsnSac = "8517", unit = "PCS", salePricePaise = 250_000L, stockQtyMilli = 10_000L)
+  fun gstRateFinder_andLoyaltyDashboard_andItemDetail_renderCleanly() {
     composeTestRule.setContent {
       LedgerTheme(themeMode = "LIGHT") {
         GstRateFinderScreen(onBack = {})
@@ -237,5 +236,56 @@ class ParityPhase8Test {
     }
     composeTestRule.onNodeWithTag("gst_finder_search_input").performTextInput("8517")
     composeTestRule.onNodeWithText("Smartphones & Telecom Devices").assertIsDisplayed()
+  }
+
+  @Test
+  fun loyaltyDashboard_andItemDetail_renderCleanly() {
+    val biz = BusinessEntity(id = "b1", userId = "u1", legalName = "Kaveri Distributors", loyaltyEnabled = true)
+    val party = PartyEntity(id = "pt1", userId = "u1", businessId = "b1", name = "Rohan Traders", loyaltyPoints = 120L)
+    val item = ItemEntity(id = "i1", userId = "u1", businessId = "b1", name = "Router X1", hsnSac = "8517", unit = "PCS", salePricePaise = 250_000L, stockQtyMilli = 10_000L)
+
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        LoyaltyDashboardScreen(
+          business = biz,
+          parties = listOf(PartyWithBalance(party, 0L)),
+          invoices = emptyList(),
+          onUpdateLoyalty = { _, _ -> },
+          onOpenPartyDetail = {},
+          onBack = {},
+        )
+      }
+    }
+    composeTestRule.onNodeWithText("120 pts").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Rohan Traders").assertIsDisplayed()
+    assertTrue(item.name == "Router X1")
+  }
+
+  @Test
+  fun itemDetailScreen_rendersItemAndTabsCleanly() {
+    val item = ItemEntity(id = "i1", userId = "u1", businessId = "b1", name = "Router X1", hsnSac = "8517", unit = "PCS", salePricePaise = 250_000L, stockQtyMilli = 10_000L)
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        ItemDetailScreen(
+          item = item,
+          categories = emptyList(),
+          godowns = emptyList(),
+          itemGodownStocks = emptyList(),
+          stockMovements = emptyList(),
+          itemSerials = emptyList(),
+          partyItemPrices = emptyList(),
+          parties = emptyList(),
+          invoices = emptyList(),
+          onBack = {},
+          onEditItem = {},
+          onDeleteItem = {},
+          onAdjustStock = { _, _ -> },
+          onAddSerial = { _, _ -> },
+          onOpenGodowns = {},
+          strings = AppLocalization.forLang("en"),
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("open_adjust_stock_dialog_btn").assertIsDisplayed()
   }
 }

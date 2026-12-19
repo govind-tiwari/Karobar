@@ -436,6 +436,7 @@ fun IndianStatePicker(
   selectedStateCode: String,
   onStateSelected: (IndianState) -> Unit,
   modifier: Modifier = Modifier,
+  label: String = "State",
 ) {
   var showSheet by remember { mutableStateOf(false) }
   var searchQuery by remember { mutableStateOf("") }
@@ -446,7 +447,7 @@ fun IndianStatePicker(
     shape = RoundedCornerShape(8.dp),
     modifier = modifier.fillMaxWidth(),
   ) {
-    Text("State: ${selected.name} (${selected.code})")
+    Text("$label: ${selected.name} (${selected.code})")
   }
 
   if (showSheet) {
