@@ -354,18 +354,24 @@ fun BusinessSetupScreen(
                 )
 
                 Text(strings.setupBusinessTypeLabel, style = MaterialTheme.typography.titleSmall)
-                Row(
-                  modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  listOf("Retailer", "Wholesaler", "Distributor", "Manufacturer", "Service Provider").forEach { bt ->
-                    FilterChip(
-                      selected = businessType == bt,
-                      onClick = { businessType = bt },
-                      label = { Text(bt) },
-                      modifier = Modifier.testTag("biz_type_$bt"),
-                    )
-                  }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  listOf("Retailer", "Wholesaler", "Distributor", "Manufacturer", "Service Provider")
+                    .chunked(3)
+                    .forEach { rowTypes ->
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      ) {
+                        rowTypes.forEach { bt ->
+                          FilterChip(
+                            selected = businessType == bt,
+                            onClick = { businessType = bt },
+                            label = { Text(bt) },
+                            modifier = Modifier.testTag("biz_type_$bt"),
+                          )
+                        }
+                      }
+                    }
                 }
 
                 Row(

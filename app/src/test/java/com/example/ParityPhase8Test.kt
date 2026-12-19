@@ -9,13 +9,16 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -1026,10 +1029,13 @@ class ParityPhase8Test {
     }
     composeTestRule.onNodeWithTag("dashboard_alerts_bell_btn").assertIsDisplayed().performClick()
     composeTestRule.onNodeWithText("Notification & Alert Inbox").assertIsDisplayed()
-    composeTestRule.onNodeWithText("• 1 bill(s) past due date").assertIsDisplayed()
-    composeTestRule.onNodeWithText("• 2 item(s) at or below low-stock alert").assertIsDisplayed()
-    composeTestRule.onNodeWithText("• 1 pending cheque(s) due today or earlier").assertIsDisplayed()
-    composeTestRule.onNodeWithText("• 2 party follow-up reminder(s) due").assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 1 bill(s) past due date").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 2 item(s) at or below low-stock alert").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 1 pending cheque(s) due today or earlier").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 2 party follow-up reminder(s) due").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Close").performClick()
+    composeTestRule.onNodeWithTag("dashboard_quick_tour_btn").performClick()
+    composeTestRule.onNodeWithText("1/4 • Fast GST Billing & POS Counter").assertIsDisplayed()
   }
 
   @Test
@@ -1131,12 +1137,12 @@ class ParityPhase8Test {
         )
       }
     }
-    composeTestRule.onNodeWithTag("pos_retail_grid").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("pos_quick_item_Cooking Oil").performClick()
+    composeTestRule.onNodeWithTag("pos_retail_grid").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pos_quick_item_Cooking Oil").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("pos_quick_item_Cooking Oil").performClick()
     composeTestRule.onNodeWithTag("gst_compliance_warnings_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("pos_cash_tender_input").performScrollTo().performTextInput("500")
-    composeTestRule.onNodeWithTag("pos_return_change_text").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pos_return_change_text").performScrollTo().assertIsDisplayed()
   }
 
   @Test
@@ -1197,9 +1203,10 @@ class ParityPhase8Test {
         )
       }
     }
-    composeTestRule.onNodeWithTag("open_category_manager_btn").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("settings_lazy_column").performScrollToNode(hasTestTag("open_category_manager_btn"))
+    composeTestRule.onNodeWithTag("open_category_manager_btn").performClick()
     composeTestRule.onNodeWithTag("cat_rename_Beverages").performClick()
-    composeTestRule.onNodeWithTag("cat_rename_input").performTextInput(" Plus")
+    composeTestRule.onNodeWithTag("cat_rename_input").performTextReplacement("Beverages Plus")
     composeTestRule.onNodeWithTag("cat_rename_confirm_btn").performClick()
     assertEquals("Beverages Plus", renamedTo)
     composeTestRule.onNodeWithTag("cat_delete_Beverages").performClick()
@@ -1221,9 +1228,9 @@ class ParityPhase8Test {
     }
     composeTestRule.onNodeWithTag("business_name_input").performTextInput("Apex Wholesale")
     composeTestRule.onNodeWithTag("biz_type_Wholesaler").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("business_next_step_btn").performClick()
-    composeTestRule.onNodeWithTag("business_next_step_btn").performClick()
-    composeTestRule.onNodeWithTag("save_business_button").performClick()
+    composeTestRule.onNodeWithTag("business_next_step_btn").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("business_next_step_btn").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("save_business_button").performScrollTo().performClick()
     assertEquals("Wholesaler", savedType)
   }
 }
