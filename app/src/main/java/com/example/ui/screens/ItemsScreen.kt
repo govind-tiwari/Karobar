@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,9 +27,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Remove
@@ -37,6 +43,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -52,6 +60,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,22 +71,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.data.local.BusinessEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.ItemEntity
+import com.example.data.local.ItemSerialEntity
 import com.example.data.local.StockMovementEntity
 import com.example.domain.AppUnits
 import com.example.domain.GstCalculator
 import com.example.domain.OfflineHsnCatalog
 import com.example.pdf.BarcodeLabelGenerator
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -135,6 +152,37 @@ fun ItemsScreen(
   onBulkUpdateGst: (itemIds: List<String>, taxRateBps: Int) -> Unit = { _, _ -> },
   onImportItemsCsv: (String) -> Unit = {},
   onShowMessage: (String) -> Unit = {},
+  itemSerials: List<ItemSerialEntity> = emptyList(),
+  onCreateCategory: ((String) -> Unit)? = null,
+  strings: AppStrings = AppLocalization.forLang("en"),
+  onSaveItemFull: ((
+    existingId: String?,
+    name: String,
+    itemType: String,
+    sku: String,
+    hsnSac: String,
+    unit: String,
+    salePricePaise: Long,
+    purchasePricePaise: Long,
+    taxRateBps: Int,
+    taxInclusive: Boolean,
+    stockQtyMilli: Long,
+    lowStockAlertMilli: Long,
+    categoryId: String,
+    mrpPaise: Long,
+    wholesalePricePaise: Long,
+    wholesaleMinQtyMilli: Long,
+    cessRateBps: Int,
+    barcodeValue: String,
+    altUnit: String,
+    altUnitConversionMilli: Long,
+    batchNo: String,
+    serialTracking: Boolean,
+    expiryMs: Long?,
+    imageUri: String,
+    purchaseTaxInclusive: Boolean,
+  ) -> Unit)? = null,
+  onBulkUpdateItems: ((itemIds: List<String>, taxRateBps: Int?, pricePctDelta: Double?) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -147,6 +195,9 @@ fun ItemsScreen(
   val selectedBulkIds = remember { mutableStateListOf<String>() }
   var showBulkGstDialog by remember { mutableStateOf(false) }
   var historyItem by remember { mutableStateOf<ItemEntity?>(null) }
+  var serialViewerItem by remember { mutableStateOf<ItemEntity?>(null) }
+  val nowMs = remember { System.currentTimeMillis() }
+  val expiryDf = remember { SimpleDateFormat("dd MMM yy", Locale.ENGLISH) }
 
   val csvPicker =
     rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -171,6 +222,8 @@ fun ItemsScreen(
             "SERVICE" -> item.itemType == "SERVICE"
             "LOW_STOCK" ->
               item.itemType == "PRODUCT" && item.stockQtyMilli <= item.lowStockAlertMilli
+            "EXPIRING" ->
+              item.expiryMs != null && item.expiryMs <= (nowMs + 30L * 86_400_000L)
             else -> true
           }
         matchesQuery && matchesType
@@ -199,7 +252,7 @@ fun ItemsScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text("Items & Services", style = MaterialTheme.typography.headlineSmall)
+          Text(strings.itemsTitle, style = MaterialTheme.typography.headlineSmall)
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             IconButton(onClick = {
               if (business != null && filtered.isNotEmpty()) {
@@ -214,8 +267,8 @@ fun ItemsScreen(
             IconButton(onClick = {
               bulkMode = !bulkMode
               if (!bulkMode) selectedBulkIds.clear()
-            }) {
-              Icon(Icons.Filled.Checklist, contentDescription = "Bulk Edit GST")
+            }, modifier = Modifier.testTag("toggle_bulk_items_btn")) {
+              Icon(Icons.Filled.Checklist, contentDescription = "Bulk Edit GST & Prices")
             }
             IconButton(onClick = { csvPicker.launch("text/*") }) {
               Icon(Icons.Filled.UploadFile, contentDescription = "Import Items CSV")
@@ -228,7 +281,7 @@ fun ItemsScreen(
               containerColor = MaterialTheme.colorScheme.primary,
               modifier = Modifier.testTag("add_item_fab"),
             ) {
-              Icon(Icons.Filled.Add, contentDescription = "Add Item")
+              Icon(Icons.Filled.Add, contentDescription = strings.addItem)
             }
           }
         }
@@ -243,14 +296,15 @@ fun ItemsScreen(
             Button(
               onClick = { showBulkGstDialog = true },
               enabled = selectedBulkIds.isNotEmpty(),
-            ) { Text("Update GST Slab") }
+              modifier = Modifier.testTag("open_bulk_update_dialog_btn"),
+            ) { Text("Bulk Update GST / Price") }
           }
         }
 
         OutlinedTextField(
           value = query,
           onValueChange = { query = it },
-          placeholder = { Text("Search item name, HSN/SAC, SKU, or Barcode") },
+          placeholder = { Text(strings.searchItemsHint) },
           leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
           trailingIcon = {
             IconButton(onClick = { showSearchBarcode = true }) {
@@ -267,10 +321,11 @@ fun ItemsScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           listOf(
-            "ALL" to "All",
-            "PRODUCT" to "Products",
-            "SERVICE" to "Services",
-            "LOW_STOCK" to "Low Stock",
+            "ALL" to strings.allLabel,
+            "PRODUCT" to strings.productsLabel,
+            "SERVICE" to strings.servicesLabel,
+            "LOW_STOCK" to strings.lowStockLabel,
+            "EXPIRING" to "Expiring Soon",
           ).forEach { (key, label) ->
             FilterChip(
               selected = filter == key,
@@ -285,9 +340,9 @@ fun ItemsScreen(
     if (filtered.isEmpty()) {
       item {
         EmptyLedgerCard(
-          title = if (items.isEmpty()) "No items in catalogue" else "No matching items",
+          title = if (items.isEmpty()) strings.noItemsYet else "No matching items",
           subtitle = "Add products or services with HSN/SAC codes and GST slabs for 1-tap billing.",
-          actionLabel = "Add First Item",
+          actionLabel = strings.addItem,
           onAction = {
             editingItem = null
             showEditor = true
@@ -298,6 +353,8 @@ fun ItemsScreen(
     } else {
       items(filtered, key = { it.id }) { item ->
         val isLowStock = item.itemType == "PRODUCT" && item.stockQtyMilli <= item.lowStockAlertMilli
+        val isExpired = item.expiryMs != null && item.expiryMs < nowMs
+        val isExpiringSoon = item.expiryMs != null && !isExpired && item.expiryMs <= (nowMs + 30L * 86_400_000L)
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
           shape = RoundedCornerShape(16.dp),
@@ -327,10 +384,24 @@ fun ItemsScreen(
                   onCheckedChange = { c -> if (c) selectedBulkIds.add(item.id) else selectedBulkIds.remove(item.id) },
                 )
               }
+              if (item.imageUri.isNotBlank()) {
+                AsyncImage(
+                  model = if (item.imageUri.startsWith("/")) File(item.imageUri) else item.imageUri,
+                  contentDescription = item.name,
+                  contentScale = ContentScale.Crop,
+                  modifier =
+                    Modifier.padding(end = 10.dp)
+                      .size(44.dp)
+                      .clip(RoundedCornerShape(10.dp)),
+                )
+              }
               Column(modifier = Modifier.weight(1f)) {
                 Text(item.name, style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                  modifier = Modifier.horizontalScroll(rememberScrollState()),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                   StatusPill(
                     text = "GST ${GstCalculator.formatTaxRate(item.taxRateBps)}",
                     containerColor = ledgerColors.gstContainer,
@@ -341,6 +412,19 @@ fun ItemsScreen(
                       text = "HSN ${item.hsnSac}",
                       containerColor = MaterialTheme.colorScheme.surfaceVariant,
                       contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  if (isExpired) {
+                    StatusPill(
+                      text = "Expired ${expiryDf.format(Date(item.expiryMs!!))}",
+                      containerColor = MaterialTheme.colorScheme.errorContainer,
+                      contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                  } else if (isExpiringSoon) {
+                    StatusPill(
+                      text = "Exp ${expiryDf.format(Date(item.expiryMs!!))}",
+                      containerColor = ledgerColors.payContainer,
+                      contentColor = ledgerColors.onPayContainer,
                     )
                   }
                 }
@@ -374,6 +458,15 @@ fun ItemsScreen(
                     if (isLowStock) ledgerColors.onPayContainer else ledgerColors.onCollectContainer,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                  val itemSerialCount = itemSerials.count { it.itemId == item.id && it.status == "IN_STOCK" }
+                  if (item.serialTracking || itemSerials.any { it.itemId == item.id }) {
+                    IconButton(
+                      onClick = { serialViewerItem = item },
+                      modifier = Modifier.testTag("serial_stock_btn_${item.name}"),
+                    ) {
+                      Icon(Icons.Filled.ConfirmationNumber, contentDescription = "${strings.serialNumbers} ($itemSerialCount)")
+                    }
+                  }
                   IconButton(onClick = { historyItem = item }) {
                     Icon(Icons.Filled.History, contentDescription = "Stock History")
                   }
@@ -465,6 +558,42 @@ fun ItemsScreen(
           onConsumeInitialFlags()
         }
       } else null,
+      onSaveFull = if (onSaveItemFull != null) {
+        { name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive ->
+          onSaveItemFull(
+            editingItem?.id,
+            name,
+            type,
+            sku,
+            hsn,
+            unit,
+            saleP,
+            purchP,
+            taxBps,
+            inclusive,
+            stockM,
+            alertM,
+            catId,
+            mrpP,
+            wholeP,
+            wholeMinM,
+            cessBps,
+            barcodeVal,
+            altUnit,
+            altConvM,
+            batch,
+            serialTrack,
+            expiryMs,
+            imageUri,
+            purchInclusive,
+          )
+          showEditor = false
+          editingItem = null
+          onConsumeInitialFlags()
+        }
+      } else null,
+      onCreateCategory = onCreateCategory,
+      strings = strings,
     )
   }
 
@@ -480,27 +609,58 @@ fun ItemsScreen(
   }
 
   if (showBulkGstDialog) {
+    var applyGst by remember { mutableStateOf(true) }
     var chosenBps by remember { mutableIntStateOf(1800) }
+    var pctText by remember { mutableStateOf("") }
     AlertDialog(
       onDismissRequest = { showBulkGstDialog = false },
-      title = { Text("Bulk Update GST (${selectedBulkIds.size} items)") },
+      title = { Text("Bulk Update (${selectedBulkIds.size} items)") },
       text = {
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          GstCalculator.gstSlabsBps.forEach { slab ->
-            FilterChip(selected = chosenBps == slab, onClick = { chosenBps = slab }, label = { Text(GstCalculator.formatTaxRate(slab)) })
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text("Change GST Rate Slab", style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = applyGst, onCheckedChange = { applyGst = it })
           }
+          if (applyGst) {
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              GstCalculator.gstSlabsBps.forEach { slab ->
+                FilterChip(selected = chosenBps == slab, onClick = { chosenBps = slab }, label = { Text(GstCalculator.formatTaxRate(slab)) })
+              }
+            }
+          }
+          OutlinedTextField(
+            value = pctText,
+            onValueChange = { pctText = it },
+            label = { Text("Sale Price Adjustment % (e.g. 5 or -10)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("bulk_price_pct_input"),
+          )
         }
       },
       confirmButton = {
-        Button(onClick = {
-          onBulkUpdateGst(selectedBulkIds.toList(), chosenBps)
-          selectedBulkIds.clear()
-          bulkMode = false
-          showBulkGstDialog = false
-        }) { Text("Apply") }
+        Button(
+          onClick = {
+            val pct = pctText.trim().toDoubleOrNull()
+            val gstOrNull = if (applyGst) chosenBps else null
+            if (onBulkUpdateItems != null) {
+              onBulkUpdateItems(selectedBulkIds.toList(), gstOrNull, pct)
+            } else if (applyGst) {
+              onBulkUpdateGst(selectedBulkIds.toList(), chosenBps)
+            }
+            selectedBulkIds.clear()
+            bulkMode = false
+            showBulkGstDialog = false
+          },
+          modifier = Modifier.testTag("confirm_bulk_update_btn"),
+        ) { Text("Apply") }
       },
       dismissButton = { TextButton(onClick = { showBulkGstDialog = false }) { Text("Cancel") } },
     )
@@ -525,6 +685,48 @@ fun ItemsScreen(
         }
       },
       confirmButton = { TextButton(onClick = { historyItem = null }) { Text("Close") } },
+    )
+  }
+
+  serialViewerItem?.let { item ->
+    val serials = remember(itemSerials, item.id) { itemSerials.filter { it.itemId == item.id } }
+    val inStock = serials.filter { it.status == "IN_STOCK" }
+    val sold = serials.filter { it.status != "IN_STOCK" }
+    AlertDialog(
+      onDismissRequest = { serialViewerItem = null },
+      title = { Text("${strings.serialNumbers} • ${item.name}") },
+      text = {
+        LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (serials.isEmpty()) {
+            item { Text("No serial/IMEI numbers recorded yet. Purchase or sell this item with serial numbers to populate stock.") }
+          } else {
+            item {
+              Text(
+                "In Stock (${inStock.size}) • Sold/Out (${sold.size})",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            items(serials, key = { it.id }) { sn ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(sn.serialNo, style = MaterialTheme.typography.bodyMedium)
+                StatusPill(
+                  text = sn.status,
+                  containerColor =
+                    if (sn.status == "IN_STOCK") ledgerColors.collectContainer else MaterialTheme.colorScheme.surfaceVariant,
+                  contentColor =
+                    if (sn.status == "IN_STOCK") ledgerColors.onCollectContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+        }
+      },
+      confirmButton = { TextButton(onClick = { serialViewerItem = null }) { Text("Close") } },
     )
   }
 }
@@ -572,8 +774,43 @@ fun ItemEditorBottomSheet(
     batchNo: String,
     serialTracking: Boolean,
   ) -> Unit)? = null,
+  onCreateCategory: ((String) -> Unit)? = null,
+  strings: AppStrings = AppLocalization.forLang("en"),
+  onSaveFull: ((
+    name: String,
+    itemType: String,
+    sku: String,
+    hsnSac: String,
+    unit: String,
+    salePricePaise: Long,
+    purchasePricePaise: Long,
+    taxRateBps: Int,
+    taxInclusive: Boolean,
+    stockQtyMilli: Long,
+    lowStockAlertMilli: Long,
+    categoryId: String,
+    mrpPaise: Long,
+    wholesalePricePaise: Long,
+    wholesaleMinQtyMilli: Long,
+    cessRateBps: Int,
+    barcodeValue: String,
+    altUnit: String,
+    altUnitConversionMilli: Long,
+    batchNo: String,
+    serialTracking: Boolean,
+    expiryMs: Long?,
+    imageUri: String,
+    purchaseTaxInclusive: Boolean,
+  ) -> Unit)? = null,
 ) {
+  val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
+  var showCreateCatDialog by remember { mutableStateOf(false) }
+  var showDiscardConfirm by remember { mutableStateOf(false) }
+  var showExpiryPicker by remember { mutableStateOf(false) }
+  var nameError by remember { mutableStateOf<String?>(null) }
+
   var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
   var itemType by remember(existing) { mutableStateOf(existing?.itemType ?: "PRODUCT") }
   var hsnSac by remember(existing) { mutableStateOf(existing?.hsnSac ?: "") }
@@ -606,6 +843,7 @@ fun ItemEditorBottomSheet(
     mutableStateOf(existing?.cessRateBps?.takeIf { it > 0 }?.let { "${it / 100.0}" } ?: "")
   }
   var taxInclusive by remember(existing) { mutableStateOf(existing?.taxInclusive ?: false) }
+  var purchaseTaxInclusive by remember(existing) { mutableStateOf(existing?.purchaseTaxInclusive ?: false) }
   var stockText by remember(existing) {
     mutableStateOf(
       existing?.stockQtyMilli?.let { GstCalculator.formatQty(it) } ?: "0"
@@ -617,12 +855,47 @@ fun ItemEditorBottomSheet(
     )
   }
   var categoryId by remember(existing) { mutableStateOf(existing?.categoryId ?: "") }
+  var altUnit by remember(existing) { mutableStateOf(existing?.altUnit ?: "") }
+  var altConvText by remember(existing) {
+    mutableStateOf(
+      existing?.takeIf { it.altUnit.isNotBlank() && it.altUnitConversionMilli > 0L }
+        ?.let { GstCalculator.formatQty(it.altUnitConversionMilli) } ?: ""
+    )
+  }
   var batchNo by remember(existing) { mutableStateOf(existing?.batchNo ?: "") }
   var serialTracking by remember(existing) { mutableStateOf(existing?.serialTracking ?: false) }
+  var expiryMs by remember(existing) { mutableStateOf(existing?.expiryMs) }
+  var imageUri by remember(existing) { mutableStateOf(existing?.imageUri ?: "") }
   var showHsnDialog by remember { mutableStateOf(false) }
   var showItemBarcodeScanner by remember { mutableStateOf(false) }
 
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+  val isDirty =
+    name != (existing?.name ?: "") ||
+      saleRupees != (existing?.salePricePaise?.let { GstCalculator.paiseToPlainRupees(it) } ?: "") ||
+      imageUri != (existing?.imageUri ?: "") ||
+      expiryMs != existing?.expiryMs
+
+  val imagePicker =
+    rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+      if (uri != null) {
+        runCatching {
+          val dir = File(context.filesDir, "item_images").apply { mkdirs() }
+          val out = File(dir, "item_${System.currentTimeMillis()}.jpg")
+          context.contentResolver.openInputStream(uri)?.use { inp ->
+            FileOutputStream(out).use { outStream -> inp.copyTo(outStream) }
+          }
+          imageUri = out.absolutePath
+        }
+      }
+    }
+
+  BackHandler(enabled = true) {
+    if (isDirty) showDiscardConfirm = true else onDismiss()
+  }
+
+  ModalBottomSheet(onDismissRequest = {
+    if (isDirty) showDiscardConfirm = true else onDismiss()
+  }, sheetState = sheetState) {
     Column(
       modifier =
         Modifier.fillMaxWidth()
@@ -646,10 +919,44 @@ fun ItemEditorBottomSheet(
         }
       }
 
+      // Item Photo Picker (Zero-Permission Photo Picker + Coil)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (imageUri.isNotBlank()) {
+          AsyncImage(
+            model = if (imageUri.startsWith("/")) File(imageUri) else imageUri,
+            contentDescription = "Item Thumbnail",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)),
+          )
+        }
+        OutlinedButton(
+          onClick = {
+            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+          },
+          modifier = Modifier.weight(1f).testTag("pick_item_image_btn"),
+        ) {
+          Icon(Icons.Filled.Image, contentDescription = null)
+          Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+          Text(if (imageUri.isBlank()) "Add Item Photo" else "Change Photo")
+        }
+        if (imageUri.isNotBlank()) {
+          TextButton(onClick = { imageUri = "" }) { Text("Remove") }
+        }
+      }
+
       OutlinedTextField(
         value = name,
-        onValueChange = { name = it },
+        onValueChange = {
+          name = it
+          if (nameError != null && it.isNotBlank()) nameError = null
+        },
         label = { Text("Item / Service Name *") },
+        isError = nameError != null,
+        supportingText = nameError?.let { err -> { Text(err) } },
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("item_name_input"),
       )
@@ -695,6 +1002,24 @@ fun ItemEditorBottomSheet(
         AppUnits.defaults.forEach { u ->
           FilterChip(selected = unit == u, onClick = { unit = u }, label = { Text(u) })
         }
+      }
+
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+          value = altUnit,
+          onValueChange = { altUnit = it.uppercase().take(10) },
+          label = { Text("Alt Unit (e.g. BOX)") },
+          singleLine = true,
+          modifier = Modifier.weight(1f).testTag("item_alt_unit_input"),
+        )
+        OutlinedTextField(
+          value = altConvText,
+          onValueChange = { altConvText = it },
+          label = { Text("1 Alt = ? $unit") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          modifier = Modifier.weight(1f).testTag("item_alt_conv_input"),
+        )
       }
 
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -765,6 +1090,18 @@ fun ItemEditorBottomSheet(
         Text("Sale Price is GST Inclusive", style = MaterialTheme.typography.bodyMedium)
         Switch(checked = taxInclusive, onCheckedChange = { taxInclusive = it })
       }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("Purchase Price is GST Inclusive", style = MaterialTheme.typography.bodyMedium)
+        Switch(
+          checked = purchaseTaxInclusive,
+          onCheckedChange = { purchaseTaxInclusive = it },
+          modifier = Modifier.testTag("purchase_tax_inclusive_switch"),
+        )
+      }
 
       if (itemType == "PRODUCT") {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -829,6 +1166,23 @@ fun ItemEditorBottomSheet(
         }
         Row(
           modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedButton(
+            onClick = { showExpiryPicker = true },
+            modifier = Modifier.weight(1f).testTag("item_expiry_date_btn"),
+          ) {
+            Icon(Icons.Filled.CalendarMonth, contentDescription = null)
+            Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+            Text(expiryMs?.let { "Expiry: ${dateFmt.format(Date(it))}" } ?: "Set Expiry Date (Optional)")
+          }
+          if (expiryMs != null) {
+            TextButton(onClick = { expiryMs = null }) { Text("Clear") }
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -837,16 +1191,25 @@ fun ItemEditorBottomSheet(
         }
       }
 
-      if (categories.isNotEmpty()) {
+      val itemCats = categories.filter { it.categoryType == "ITEM" }
+      if (itemCats.isNotEmpty() || onCreateCategory != null) {
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          categories.filter { it.categoryType == "ITEM" }.forEach { cat ->
+          itemCats.forEach { cat ->
             FilterChip(
               selected = categoryId == cat.id,
               onClick = { categoryId = if (categoryId == cat.id) "" else cat.id },
               label = { Text(cat.name) },
+            )
+          }
+          if (onCreateCategory != null) {
+            FilterChip(
+              selected = false,
+              onClick = { showCreateCatDialog = true },
+              label = { Text(strings.createCategory) },
+              modifier = Modifier.testTag("create_item_category_chip"),
             )
           }
         }
@@ -854,11 +1217,49 @@ fun ItemEditorBottomSheet(
 
       Button(
         onClick = {
+          if (name.trim().isEmpty()) {
+            nameError = "Item name is required"
+            return@Button
+          }
           val saleP = GstCalculator.parseRupeesToPaise(saleRupees)
           val purchP = GstCalculator.parseRupeesToPaise(purchaseRupees)
           val stockM = GstCalculator.parseQtyToMilli(stockText)
           val alertM = GstCalculator.parseQtyToMilli(alertText)
-          if (onSaveExtended != null) {
+          val parsedAltConv = GstCalculator.parseQtyToMilli(altConvText).takeIf { it > 0L } ?: 1000L
+          val mrpP = GstCalculator.parseRupeesToPaise(mrpRupees)
+          val wholeP = GstCalculator.parseRupeesToPaise(wholesaleRupees)
+          val wholeMinM = GstCalculator.parseQtyToMilli(wholesaleMinText)
+          val cessBps = ((cessText.toDoubleOrNull() ?: 0.0) * 100).toInt().coerceIn(0, 10000)
+          val finalBarcode = barcodeValue.ifBlank { sku }
+          val finalAltUnit = altUnit.trim().uppercase()
+          if (onSaveFull != null) {
+            onSaveFull(
+              name,
+              itemType,
+              sku,
+              hsnSac,
+              unit,
+              saleP,
+              purchP,
+              taxBps,
+              taxInclusive,
+              stockM,
+              alertM,
+              categoryId,
+              mrpP,
+              wholeP,
+              wholeMinM,
+              cessBps,
+              finalBarcode,
+              finalAltUnit,
+              parsedAltConv,
+              batchNo.trim(),
+              serialTracking,
+              expiryMs,
+              imageUri,
+              purchaseTaxInclusive,
+            )
+          } else if (onSaveExtended != null) {
             onSaveExtended(
               name,
               itemType,
@@ -872,13 +1273,13 @@ fun ItemEditorBottomSheet(
               stockM,
               alertM,
               categoryId,
-              GstCalculator.parseRupeesToPaise(mrpRupees),
-              GstCalculator.parseRupeesToPaise(wholesaleRupees),
-              GstCalculator.parseQtyToMilli(wholesaleMinText),
-              ((cessText.toDoubleOrNull() ?: 0.0) * 100).toInt().coerceIn(0, 10000),
-              barcodeValue.ifBlank { sku },
-              "",
-              1000L,
+              mrpP,
+              wholeP,
+              wholeMinM,
+              cessBps,
+              finalBarcode,
+              finalAltUnit,
+              parsedAltConv,
               batchNo.trim(),
               serialTracking,
             )
@@ -893,7 +1294,7 @@ fun ItemEditorBottomSheet(
       }
 
       OutlinedButton(
-        onClick = onDismiss,
+        onClick = { if (isDirty) showDiscardConfirm = true else onDismiss() },
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
@@ -901,6 +1302,36 @@ fun ItemEditorBottomSheet(
       }
       Spacer(modifier = Modifier.height(16.dp))
     }
+  }
+
+  if (showExpiryPicker) {
+    val state = rememberDatePickerState(initialSelectedDateMillis = expiryMs ?: System.currentTimeMillis())
+    DatePickerDialog(
+      onDismissRequest = { showExpiryPicker = false },
+      confirmButton = {
+        TextButton(onClick = {
+          expiryMs = state.selectedDateMillis
+          showExpiryPicker = false
+        }) { Text(strings.saveLabel) }
+      },
+      dismissButton = {
+        TextButton(onClick = { showExpiryPicker = false }) { Text(strings.cancelLabel) }
+      },
+    ) { DatePicker(state = state) }
+  }
+
+  if (showDiscardConfirm) {
+    AlertDialog(
+      onDismissRequest = { showDiscardConfirm = false },
+      title = { Text("Discard unsaved item changes?") },
+      text = { Text("You have unsaved edits in this item form.") },
+      confirmButton = {
+        TextButton(onClick = { showDiscardConfirm = false; onDismiss() }) { Text("Discard") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDiscardConfirm = false }) { Text("Keep Editing") }
+      },
+    )
   }
 
   if (showHsnDialog) {
@@ -948,6 +1379,37 @@ fun ItemEditorBottomSheet(
         barcodeValue = code
         if (sku.isBlank()) sku = code
         showItemBarcodeScanner = false
+      },
+    )
+  }
+
+  if (showCreateCatDialog && onCreateCategory != null) {
+    var catName by remember { mutableStateOf("") }
+    AlertDialog(
+      onDismissRequest = { showCreateCatDialog = false },
+      title = { Text("Create Item Category") },
+      text = {
+        OutlinedTextField(
+          value = catName,
+          onValueChange = { catName = it },
+          label = { Text("Category Name *") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("item_category_name_input"),
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (catName.isNotBlank()) {
+              onCreateCategory(catName.trim())
+              showCreateCatDialog = false
+            }
+          },
+          modifier = Modifier.testTag("confirm_create_item_category"),
+        ) { Text(strings.saveLabel) }
+      },
+      dismissButton = {
+        TextButton(onClick = { showCreateCatDialog = false }) { Text(strings.cancelLabel) }
       },
     )
   }

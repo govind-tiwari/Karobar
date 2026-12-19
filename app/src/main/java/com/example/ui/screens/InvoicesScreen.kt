@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.InvoiceWithLines
 import com.example.domain.GstCalculator
 import com.example.domain.VoucherType
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.InvoiceStatusPill
 import com.example.ui.theme.LocalLedgerColors
@@ -58,6 +60,7 @@ fun InvoicesScreen(
   onOpenInvoice: (String) -> Unit,
   contentPadding: PaddingValues,
   onOpenRecycleBin: () -> Unit = {},
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
@@ -101,17 +104,17 @@ fun InvoicesScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text("Bills & Vouchers", style = MaterialTheme.typography.headlineSmall)
+          Text(strings.billsTitle, style = MaterialTheme.typography.headlineSmall)
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconButton(onClick = onOpenRecycleBin) {
-              Icon(Icons.Filled.DeleteSweep, contentDescription = "Recycle Bin")
+              Icon(Icons.Filled.DeleteSweep, contentDescription = strings.recycleBin)
             }
             FloatingActionButton(
               onClick = onCreateInvoice,
               containerColor = MaterialTheme.colorScheme.primary,
               modifier = Modifier.testTag("create_invoice_fab"),
             ) {
-              Icon(Icons.Filled.Add, contentDescription = "Create Bill")
+              Icon(Icons.Filled.Add, contentDescription = strings.createBill)
             }
           }
         }
@@ -119,7 +122,7 @@ fun InvoicesScreen(
         OutlinedTextField(
           value = query,
           onValueChange = { query = it },
-          placeholder = { Text("Search invoice # or party name") },
+          placeholder = { Text(strings.searchBillsHint) },
           leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
           singleLine = true,
           shape = RoundedCornerShape(14.dp),
@@ -133,7 +136,7 @@ fun InvoicesScreen(
           FilterChip(
             selected = typeFilter == "ALL",
             onClick = { typeFilter = "ALL" },
-            label = { Text("All Types") },
+            label = { Text(strings.allLabel) },
           )
           VoucherType.entries.forEach { vt ->
             FilterChip(
@@ -149,10 +152,17 @@ fun InvoicesScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           listOf("ALL", "UNPAID", "PARTIAL", "PAID", "CANCELLED").forEach { status ->
+            val label =
+              when (status) {
+                "ALL" -> strings.allLabel
+                "UNPAID" -> strings.unpaidLabel
+                "PAID" -> strings.paidLabel
+                else -> status.lowercase().replaceFirstChar { it.uppercase() }
+              }
             FilterChip(
               selected = statusFilter == status,
               onClick = { statusFilter = status },
-              label = { Text(status.lowercase().replaceFirstChar { it.uppercase() }) },
+              label = { Text(label) },
             )
           }
         }
@@ -162,9 +172,9 @@ fun InvoicesScreen(
     if (filtered.isEmpty()) {
       item {
         EmptyLedgerCard(
-          title = if (invoices.isEmpty()) "No invoices created yet" else "No matching invoices",
+          title = if (invoices.isEmpty()) strings.noBillsYet else "No matching invoices",
           subtitle = "Create GST or Non-GST bills with instant CGST/SGST or IGST calculation and PDF export.",
-          actionLabel = "Create Invoice",
+          actionLabel = strings.createBill,
           onAction = onCreateInvoice,
           modifier = Modifier.widthIn(max = 720.dp),
         )
@@ -204,19 +214,37 @@ fun InvoicesScreen(
                     )
                   }
                 }
+                if (inv.ewayBillNo.isNotBlank()) {
+                  Surface(
+                    color = ledgerColors.gstContainer,
+                    shape = RoundedCornerShape(6.dp),
+                  ) {
+                    Text(
+                      strings.ewayBillLabel,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = ledgerColors.onGstContainer,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                  }
+                }
               }
               Spacer(modifier = Modifier.height(2.dp))
               Text(
-                "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))} • ${item.lines.size} item(s)",
+                "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))} • ${item.lines.size} item(s)${if (inv.poNumber.isNotBlank()) " • PO: ${inv.poNumber}" else ""}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
               if (duePaise > 0L && inv.status != "CANCELLED") {
                 Spacer(modifier = Modifier.height(2.dp))
+                val isOverdue = inv.dueDateMs != null && inv.dueDateMs < System.currentTimeMillis()
                 Text(
-                  "Due: ${GstCalculator.formatInr(duePaise)}",
+                  buildString {
+                    append("Due: ${GstCalculator.formatInr(duePaise)}")
+                    inv.dueDateMs?.let { append(" • ${dateFmt.format(Date(it))}") }
+                    if (isOverdue) append(" (${strings.overdueBillsLabel})")
+                  },
                   style = MaterialTheme.typography.labelSmall,
-                  color = ledgerColors.pay,
+                  color = if (isOverdue) MaterialTheme.colorScheme.error else ledgerColors.pay,
                 )
               }
             }

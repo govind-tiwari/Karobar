@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,14 +26,19 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +50,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -53,14 +62,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BankAccountEntity
+import com.example.data.local.BusinessEntity
 import com.example.data.local.CashBankTxnEntity
+import com.example.data.local.CategoryEntity
 import com.example.data.local.ExpenseEntity
+import com.example.data.local.PaymentEntity
 import com.example.data.remote.FreePublicApis
+import com.example.domain.BankStatementRow
 import com.example.domain.GstCalculator
+import com.example.pdf.InvoicePdfGenerator
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
+import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
@@ -92,18 +111,58 @@ fun CashBankScreen(
     amountPaise: Long,
     notes: String,
   ) -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
+  payments: List<PaymentEntity> = emptyList(),
+  business: BusinessEntity? = null,
+  onUpdateAccount: ((
+    existing: BankAccountEntity,
+    accountType: String,
+    aliasName: String,
+    accountNoMasked: String,
+    ifsc: String,
+    bankName: String,
+    branchName: String,
+    upiId: String,
+  ) -> Unit)? = null,
+  onDeleteAccount: ((BankAccountEntity) -> Unit)? = null,
+  onUpdateChequeStatus: (paymentId: String, newStatus: String) -> Unit = { _, _ -> },
+  onParseBankCsv: (String) -> List<BankStatementRow> = { emptyList() },
+  onShowMessage: (String) -> Unit = {},
 ) {
+  val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var showAddAccount by remember { mutableStateOf(false) }
+  var editingAccount by remember { mutableStateOf<BankAccountEntity?>(null) }
   var showTxnSheet by remember { mutableStateOf(false) }
+  var reconRows by remember { mutableStateOf<List<BankStatementRow>?>(null) }
 
-  val totalBalance = remember(accounts) { accounts.sumOf { it.currentBalancePaise } }
+  val csvPickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+      if (uri != null) {
+        runCatching {
+          context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        }.fold(
+          onSuccess = { text ->
+            val parsed = onParseBankCsv(text)
+            if (parsed.isEmpty()) {
+              onShowMessage("No valid rows found in CSV (expected Date,Description,Amount,CR/DR)")
+            } else {
+              reconRows = parsed
+            }
+          },
+          onFailure = { onShowMessage("Unable to read CSV: ${it.message}") },
+        )
+      }
+    }
+
+  val totalBalance = remember(accounts) { accounts.filter { it.accountType != "LOAN" }.sumOf { it.currentBalancePaise } }
+  val cheques = remember(payments) { payments.filter { !it.deleted && it.paymentMode == "CHEQUE" } }
 
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Cash & Bank") },
+        title = { Text(strings.cashAndBank) },
         navigationIcon = {
           IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         },
@@ -111,8 +170,14 @@ fun CashBankScreen(
       )
     },
     floatingActionButton = {
-      FloatingActionButton(onClick = { showAddAccount = true }) {
-        Icon(Icons.Filled.Add, contentDescription = "Add Account")
+      FloatingActionButton(
+        onClick = {
+          editingAccount = null
+          showAddAccount = true
+        },
+        modifier = Modifier.testTag("add_bank_account_fab"),
+      ) {
+        Icon(Icons.Filled.Add, contentDescription = strings.addAccount)
       }
     },
   ) { innerPadding ->
@@ -141,15 +206,23 @@ fun CashBankScreen(
               style = TabularMoneyLarge,
               color = if (totalBalance >= 0L) ledgerColors.collect else ledgerColors.pay,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(
                 onClick = { showTxnSheet = true },
                 enabled = accounts.isNotEmpty(),
                 modifier = Modifier.weight(1f),
               ) {
                 Icon(Icons.Filled.SwapHoriz, contentDescription = null)
-                Spacer(modifier = Modifier.padding(4.dp))
-                Text("Add / Reduce / Transfer")
+                Spacer(modifier = Modifier.padding(3.dp))
+                Text("Transfer / Entry")
+              }
+              OutlinedButton(
+                onClick = { csvPickerLauncher.launch("text/*") },
+                modifier = Modifier.testTag("reconcile_bank_csv_btn"),
+              ) {
+                Icon(Icons.Filled.UploadFile, contentDescription = "Reconcile CSV")
+                Spacer(modifier = Modifier.padding(2.dp))
+                Text("CSV Recon")
               }
             }
           }
@@ -172,7 +245,11 @@ fun CashBankScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+              modifier = Modifier.weight(1f),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
               Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
               Column {
                 Text(acc.aliasName, style = MaterialTheme.typography.titleSmall)
@@ -188,7 +265,92 @@ fun CashBankScreen(
                 )
               }
             }
-            Text(GstCalculator.formatInr(acc.currentBalancePaise), style = TabularMoneyMedium)
+            Column(horizontalAlignment = Alignment.End) {
+              Text(GstCalculator.formatInr(acc.currentBalancePaise), style = TabularMoneyMedium)
+              Row {
+                if (onUpdateAccount != null) {
+                  IconButton(onClick = { editingAccount = acc }) {
+                    Icon(Icons.Filled.Edit, contentDescription = "Edit ${acc.aliasName}")
+                  }
+                }
+                if (onDeleteAccount != null && !acc.isDefault) {
+                  IconButton(onClick = { onDeleteAccount(acc) }) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete ${acc.aliasName}")
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (cheques.isNotEmpty()) {
+        item {
+          Text("${strings.chequesTrackerLabel} (${cheques.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
+        }
+        items(cheques, key = { it.id }) { chq ->
+          val statusColor =
+            when (chq.chequeStatus) {
+              "CLEARED" -> ledgerColors.collectContainer to ledgerColors.onCollectContainer
+              "BOUNCED" -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+              else -> ledgerColors.gstContainer to ledgerColors.onGstContainer
+            }
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("${chq.partyName} (${chq.direction})", style = MaterialTheme.typography.titleSmall)
+                  Text(
+                    listOfNotNull(
+                      chq.bankName.takeIf { it.isNotBlank() },
+                      chq.referenceNo.takeIf { it.isNotBlank() }?.let { "#$it" },
+                      chq.chequeDateMs?.let { "Chq: ${dateFmt.format(Date(it))}" },
+                    ).joinToString(" • ").ifBlank { dateFmt.format(Date(chq.paymentDateMs)) },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                  Text(GstCalculator.formatInr(chq.amountPaise), style = TabularMoneyMedium)
+                  StatusPill(text = chq.chequeStatus, containerColor = statusColor.first, contentColor = statusColor.second)
+                }
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (chq.chequeStatus != "CLEARED") {
+                  OutlinedButton(
+                    onClick = { onUpdateChequeStatus(chq.id, "CLEARED") },
+                    modifier = Modifier.testTag("clear_cheque_${chq.id}"),
+                  ) { Text("Clear") }
+                }
+                if (chq.chequeStatus != "BOUNCED") {
+                  OutlinedButton(
+                    onClick = { onUpdateChequeStatus(chq.id, "BOUNCED") },
+                    modifier = Modifier.testTag("bounce_cheque_${chq.id}"),
+                  ) { Text("Bounce") }
+                }
+                if (business != null) {
+                  OutlinedButton(
+                    onClick = {
+                      InvoicePdfGenerator.generateAndSharePaymentReceiptPdf(context, business, chq, null)
+                        .onFailure { onShowMessage("PDF failed: ${it.message}") }
+                    },
+                  ) {
+                    Icon(Icons.Filled.ReceiptLong, contentDescription = "Share Receipt PDF")
+                    Spacer(modifier = Modifier.padding(2.dp))
+                    Text("Receipt")
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -230,12 +392,22 @@ fun CashBankScreen(
     }
   }
 
-  if (showAddAccount) {
+  if (showAddAccount || editingAccount != null) {
+    val editTarget = editingAccount
     AddBankAccountSheet(
-      onDismiss = { showAddAccount = false },
-      onSave = { type, alias, masked, ifsc, bank, branch, upi, openBal ->
-        onSaveAccount(type, alias, masked, ifsc, bank, branch, upi, openBal)
+      existing = editTarget,
+      onDismiss = {
         showAddAccount = false
+        editingAccount = null
+      },
+      onSave = { type, alias, masked, ifsc, bank, branch, upi, openBal ->
+        if (editTarget != null && onUpdateAccount != null) {
+          onUpdateAccount(editTarget, type, alias, masked, ifsc, bank, branch, upi)
+        } else {
+          onSaveAccount(type, alias, masked, ifsc, bank, branch, upi, openBal)
+        }
+        showAddAccount = false
+        editingAccount = null
       },
     )
   }
@@ -250,23 +422,57 @@ fun CashBankScreen(
       },
     )
   }
+
+  reconRows?.let { rows ->
+    val matchedCount = rows.count { it.matchedLocally }
+    AlertDialog(
+      onDismissRequest = { reconRows = null },
+      title = { Text("Bank CSV Reconciliation (${matchedCount}/${rows.size} matched)") },
+      text = {
+        LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(rows) { r ->
+            Column {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("${r.dateText} • ${if (r.isCredit) "CR" else "DR"}", style = MaterialTheme.typography.labelMedium)
+                Text(
+                  if (r.matchedLocally) "MATCHED" else "UNMATCHED",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (r.matchedLocally) ledgerColors.collect else ledgerColors.pay,
+                )
+              }
+              Text("${r.description} • ${GstCalculator.formatInr(r.amountPaise)}", style = MaterialTheme.typography.bodySmall)
+              HorizontalDivider(modifier = Modifier.padding(top = 6.dp))
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(onClick = { reconRows = null }) { Text("Close") }
+      },
+    )
+  }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddBankAccountSheet(
+  existing: BankAccountEntity? = null,
   onDismiss: () -> Unit,
   onSave: (String, String, String, String, String, String, String, Long) -> Unit,
 ) {
   val scope = rememberCoroutineScope()
-  var accountType by remember { mutableStateOf("BANK") }
-  var aliasName by remember { mutableStateOf("") }
-  var accountNo by remember { mutableStateOf("") }
-  var ifsc by remember { mutableStateOf("") }
-  var bankName by remember { mutableStateOf("") }
-  var branchName by remember { mutableStateOf("") }
-  var upiId by remember { mutableStateOf("") }
-  var openingRupees by remember { mutableStateOf("") }
+  var accountType by remember(existing) { mutableStateOf(existing?.accountType ?: "BANK") }
+  var aliasName by remember(existing) { mutableStateOf(existing?.aliasName ?: "") }
+  var accountNo by remember(existing) { mutableStateOf(existing?.accountNoMasked ?: "") }
+  var ifsc by remember(existing) { mutableStateOf(existing?.ifsc ?: "") }
+  var bankName by remember(existing) { mutableStateOf(existing?.bankName ?: "") }
+  var branchName by remember(existing) { mutableStateOf(existing?.branchName ?: "") }
+  var upiId by remember(existing) { mutableStateOf(existing?.upiId ?: "") }
+  var openingRupees by remember(existing) {
+    mutableStateOf(
+      existing?.openingBalancePaise?.takeIf { it != 0L }?.let { GstCalculator.paiseToPlainRupees(it) } ?: ""
+    )
+  }
   var lookupMsg by remember { mutableStateOf<String?>(null) }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -274,18 +480,18 @@ private fun AddBankAccountSheet(
       modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      Text("Add Cash / Bank / UPI Account", style = MaterialTheme.typography.titleLarge)
+      Text(if (existing == null) "Add Cash / Bank / Loan Account" else "Edit Account", style = MaterialTheme.typography.titleLarge)
       SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        listOf("BANK", "CASH", "UPI").forEachIndexed { idx, t ->
+        listOf("BANK", "CASH", "UPI", "LOAN").forEachIndexed { idx, t ->
           SegmentedButton(
             selected = accountType == t,
             onClick = { accountType = t },
-            shape = SegmentedButtonDefaults.itemShape(idx, 3),
+            shape = SegmentedButtonDefaults.itemShape(idx, 4),
           ) { Text(t) }
         }
       }
       OutlinedTextField(value = aliasName, onValueChange = { aliasName = it }, label = { Text("Account Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-      if (accountType == "BANK") {
+      if (accountType == "BANK" || accountType == "LOAN") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
           OutlinedTextField(
             value = ifsc,
@@ -316,21 +522,23 @@ private fun AddBankAccountSheet(
           }
         }
         lookupMsg?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
-        OutlinedTextField(value = bankName, onValueChange = { bankName = it }, label = { Text("Bank Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = bankName, onValueChange = { bankName = it }, label = { Text("Bank / Lender Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = branchName, onValueChange = { branchName = it }, label = { Text("Branch") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = accountNo, onValueChange = { accountNo = it }, label = { Text("Account No (last 4 or masked)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = accountNo, onValueChange = { accountNo = it }, label = { Text("Account / Loan No") }, singleLine = true, modifier = Modifier.fillMaxWidth())
       }
-      if (accountType != "CASH") {
+      if (accountType != "CASH" && accountType != "LOAN") {
         OutlinedTextField(value = upiId, onValueChange = { upiId = it }, label = { Text("UPI ID (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
       }
-      OutlinedTextField(
-        value = openingRupees,
-        onValueChange = { openingRupees = it },
-        label = { Text("Opening Balance (₹)") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
+      if (existing == null) {
+        OutlinedTextField(
+          value = openingRupees,
+          onValueChange = { openingRupees = it },
+          label = { Text(if (accountType == "LOAN") "Opening Principal (e.g. -50000 for payable)" else "Opening Balance (₹)") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
       Button(
         onClick = {
           onSave(accountType, aliasName, accountNo, ifsc, bankName, branchName, upiId, GstCalculator.parseRupeesToPaise(openingRupees))
@@ -411,6 +619,9 @@ fun ExpensesScreen(
     notes: String,
   ) -> Unit,
   onDeleteExpense: (ExpenseEntity) -> Unit,
+  savedCategories: List<CategoryEntity> = emptyList(),
+  onCreateCategory: ((String) -> Unit)? = null,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
@@ -418,7 +629,12 @@ fun ExpensesScreen(
   var selectedCatFilter by remember { mutableStateOf("ALL") }
 
   val totalExp = remember(expenses) { expenses.sumOf { it.amountPaise } }
-  val categories = remember(expenses) { listOf("ALL") + expenses.map { it.categoryName }.distinct().sorted() }
+  val savedExpCats = remember(savedCategories) {
+    savedCategories.filter { it.categoryType == "EXPENSE" }.map { it.name }
+  }
+  val categories = remember(expenses, savedExpCats) {
+    listOf("ALL") + (expenses.map { it.categoryName } + savedExpCats).distinct().sorted()
+  }
   val filtered = remember(expenses, selectedCatFilter) {
     if (selectedCatFilter == "ALL") expenses else expenses.filter { it.categoryName == selectedCatFilter }
   }
@@ -426,13 +642,13 @@ fun ExpensesScreen(
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Business Expenses") },
+        title = { Text(strings.expenses) },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
     },
     floatingActionButton = {
-      FloatingActionButton(onClick = { showAdd = true }) { Icon(Icons.Filled.Add, contentDescription = "Add Expense") }
+      FloatingActionButton(onClick = { showAdd = true }) { Icon(Icons.Filled.Add, contentDescription = strings.recordExpense) }
     },
   ) { innerPadding ->
     LazyColumn(
@@ -499,7 +715,8 @@ fun ExpensesScreen(
   }
 
   if (showAdd) {
-    val presetCats = listOf("Rent", "Electricity & Utilities", "Salary & Wages", "Transport & Freight", "Office Supplies", "Marketing", "Tea & Refreshments", "Repair & Maintenance")
+    val presetCats =
+      (listOf("Rent", "Electricity & Utilities", "Salary & Wages", "Transport & Freight", "Office Supplies", "Marketing", "Tea & Refreshments", "Repair & Maintenance") + savedExpCats).distinct()
     var categoryName by remember { mutableStateOf(presetCats.first()) }
     var partyName by remember { mutableStateOf("") }
     var amountStr by remember { mutableStateOf("") }
@@ -507,12 +724,21 @@ fun ExpensesScreen(
     var mode by remember { mutableStateOf("CASH") }
     var accountId by remember { mutableStateOf(accounts.firstOrNull()?.id ?: "") }
     var notes by remember { mutableStateOf("") }
+    var showCreateExpCat by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = { showAdd = false }) {
       Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Record Expense", style = MaterialTheme.typography.titleLarge)
+        Text(strings.recordExpense, style = MaterialTheme.typography.titleLarge)
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           presetCats.forEach { c -> FilterChip(selected = categoryName == c, onClick = { categoryName = c }, label = { Text(c) }) }
+          if (onCreateCategory != null) {
+            FilterChip(
+              selected = false,
+              onClick = { showCreateExpCat = true },
+              label = { Text(strings.createCategory) },
+              modifier = Modifier.testTag("create_expense_category_chip"),
+            )
+          }
         }
         OutlinedTextField(value = categoryName, onValueChange = { categoryName = it }, label = { Text("Category *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = amountStr, onValueChange = { amountStr = it }, label = { Text("Total Amount (₹) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -540,9 +766,42 @@ fun ExpensesScreen(
             showAdd = false
           },
           modifier = Modifier.fillMaxWidth(),
-        ) { Text("Save Expense") }
+        ) { Text(strings.saveLabel) }
         Spacer(modifier = Modifier.height(12.dp))
       }
+    }
+
+    if (showCreateExpCat && onCreateCategory != null) {
+      var newCat by remember { mutableStateOf("") }
+      AlertDialog(
+        onDismissRequest = { showCreateExpCat = false },
+        title = { Text("Create Expense Category") },
+        text = {
+          OutlinedTextField(
+            value = newCat,
+            onValueChange = { newCat = it },
+            label = { Text("Category Name *") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("expense_category_name_input"),
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              val clean = newCat.trim()
+              if (clean.isNotEmpty()) {
+                onCreateCategory(clean)
+                categoryName = clean
+                showCreateExpCat = false
+              }
+            },
+            modifier = Modifier.testTag("confirm_create_expense_category"),
+          ) { Text(strings.saveLabel) }
+        },
+        dismissButton = {
+          TextButton(onClick = { showCreateExpCat = false }) { Text(strings.cancelLabel) }
+        },
+      )
     }
   }
 }

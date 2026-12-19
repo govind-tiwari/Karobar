@@ -26,7 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -62,17 +65,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.PartyEntity
+import com.example.data.local.PaymentEntity
 import com.example.domain.GstCalculator
 import com.example.domain.InvoiceTheme
+import com.example.domain.ReportsAndComplianceEngine
 import com.example.domain.SupplyType
 import com.example.domain.VoucherType
 import com.example.pdf.EscPosThermalPrinter
 import com.example.pdf.InvoicePdfGenerator
 import com.example.pdf.QrAndBarcodeHelper
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.components.InvoiceStatusPill
+import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
@@ -102,6 +111,25 @@ fun InvoiceDetailScreen(
   onConvertVoucher: (sourceId: String, targetType: String) -> Unit = { _, _ -> },
   onMoveToRecycleBin: (String) -> Unit = {},
   printerPaperWidthMm: Int = 80,
+  savedPrinterMac: String = "",
+  strings: AppStrings = AppLocalization.forLang("en"),
+  payments: List<PaymentEntity> = emptyList(),
+  bankAccounts: List<BankAccountEntity> = emptyList(),
+  onEditInvoice: (String) -> Unit = {},
+  onDuplicateInvoice: (String) -> Unit = {},
+  onRecordPaymentFull: ((
+    party: PartyEntity,
+    invoiceId: String?,
+    direction: String,
+    paymentMode: String,
+    amountPaise: Long,
+    referenceNo: String,
+    notes: String,
+    accountId: String,
+    chequeStatus: String,
+    chequeDateMs: Long?,
+    bankName: String,
+  ) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -127,6 +155,7 @@ fun InvoiceDetailScreen(
     }
 
   val balanceDue = (inv.grandTotalPaise - inv.paidPaise).coerceAtLeast(0L)
+  val linkedPayments = remember(payments, inv.id) { payments.filter { it.invoiceId == inv.id } }
 
   Scaffold(
     topBar = {
@@ -138,6 +167,20 @@ fun InvoiceDetailScreen(
           }
         },
         actions = {
+          if (inv.status != "CANCELLED") {
+            IconButton(
+              onClick = { onEditInvoice(inv.id) },
+              modifier = Modifier.testTag("edit_invoice_btn"),
+            ) {
+              Icon(Icons.Filled.Edit, contentDescription = "Edit Voucher")
+            }
+          }
+          IconButton(
+            onClick = { onDuplicateInvoice(inv.id) },
+            modifier = Modifier.testTag("duplicate_invoice_btn"),
+          ) {
+            Icon(Icons.Filled.ContentCopy, contentDescription = "Duplicate Voucher")
+          }
           if (inv.status != "CANCELLED") {
             IconButton(
               onClick = { showCancelDialog = true },
@@ -202,6 +245,40 @@ fun InvoiceDetailScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
+            if (inv.dueDateMs != null) {
+              val isOverdue = balanceDue > 0L && inv.status != "CANCELLED" && inv.dueDateMs < System.currentTimeMillis()
+              Text(
+                "${strings.dueDateLabel}: ${dateFmt.format(Date(inv.dueDateMs))}${if (isOverdue) " (${strings.overdueBillsLabel})" else ""}",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isOverdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            if (inv.poNumber.isNotBlank() || inv.shippingAddress.isNotBlank() || inv.ewayBillNo.isNotBlank() || inv.vehicleNo.isNotBlank()) {
+              if (inv.poNumber.isNotBlank()) {
+                Text("PO #: ${inv.poNumber}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              if (inv.shippingAddress.isNotBlank()) {
+                Text("Ship To: ${inv.shippingAddress}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              if (inv.ewayBillNo.isNotBlank() || inv.vehicleNo.isNotBlank() || inv.transporterName.isNotBlank()) {
+                Text(
+                  listOfNotNull(
+                    inv.ewayBillNo.takeIf { it.isNotBlank() }?.let { "E-Way: $it" },
+                    inv.vehicleNo.takeIf { it.isNotBlank() }?.let { "Veh: $it" },
+                    inv.transporterName.takeIf { it.isNotBlank() }?.let { "Transporter: $it" },
+                  ).joinToString(" • "),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+            if (business.gstRegType == "COMPOSITION" && voucherType == VoucherType.SALES_INVOICE) {
+              Text(
+                strings.compositionSupplyNotice,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -234,6 +311,7 @@ fun InvoiceDetailScreen(
                       business = business,
                       party = party,
                       invoiceWithLines = invoiceWithLines,
+                      thermalWidthMm = printerPaperWidthMm,
                     )
                   if (res.isFailure) {
                     onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
@@ -288,6 +366,24 @@ fun InvoiceDetailScreen(
                 Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
                 Text("Thermal")
+              }
+              OutlinedButton(
+                onClick = {
+                  val ewbJson = ReportsAndComplianceEngine.buildEwayBillJson(business, party, invoiceWithLines)
+                  InvoicePdfGenerator.shareExportFile(
+                    context = context,
+                    fileName = "EWB_${inv.invoiceNumber.replace(Regex("[^A-Za-z0-9]"), "_")}.json",
+                    mimeType = "application/json",
+                    content = ewbJson,
+                    chooserTitle = "Export NIC E-Way Bill JSON",
+                  ).onFailure { onShowMessage("E-Way JSON error: ${it.message}") }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("export_eway_json_btn"),
+              ) {
+                Icon(Icons.Filled.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("E-Way")
               }
             }
 
@@ -386,6 +482,13 @@ fun InvoiceDetailScreen(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
+              if (line.serialNumbersJson.isNotBlank()) {
+                Text(
+                  "SN/IMEI: ${line.serialNumbersJson}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
             }
             Text(GstCalculator.formatInr(line.totalPaise), style = TabularMoneyMedium)
           }
@@ -443,6 +546,55 @@ fun InvoiceDetailScreen(
           }
         }
       }
+
+      if (linkedPayments.isNotEmpty()) {
+        item {
+          Text(
+            "Linked Payments (${linkedPayments.size})",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          )
+        }
+        items(linkedPayments, key = { it.id }) { pay ->
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(12.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text("${pay.paymentMode} • ${dateFmt.format(Date(pay.paymentDateMs))}", style = MaterialTheme.typography.titleSmall)
+                  if (pay.paymentMode == "CHEQUE") {
+                    StatusPill(
+                      text = pay.chequeStatus,
+                      containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                  }
+                }
+                if (pay.referenceNo.isNotBlank()) {
+                  Text("Ref: ${pay.referenceNo}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(GstCalculator.formatInr(pay.amountPaise), style = TabularMoneyMedium)
+                IconButton(onClick = {
+                  InvoicePdfGenerator.generateAndSharePaymentReceiptPdf(context, business, pay, party)
+                    .onFailure { onShowMessage("Receipt PDF error: ${it.message}") }
+                }) {
+                  Icon(Icons.Filled.PictureAsPdf, contentDescription = "Share Receipt PDF")
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 
@@ -473,11 +625,18 @@ fun InvoiceDetailScreen(
     RecordPaymentBottomSheet(
       party = party,
       unpaidInvoices = listOf(invoiceWithLines),
+      bankAccounts = bankAccounts,
       onDismiss = { showPaymentSheet = false },
       onSave = { invoiceId, direction, mode, amountPaise, refNo, notes ->
         onRecordPayment(party, invoiceId, direction, mode, amountPaise, refNo, notes)
         showPaymentSheet = false
       },
+      onSaveExtended = if (onRecordPaymentFull != null) {
+        { invoiceId, direction, mode, amountPaise, refNo, notes, accId, chqStatus, chqDateMs, bName ->
+          onRecordPaymentFull(party, invoiceId, direction, mode, amountPaise, refNo, notes, accId, chqStatus, chqDateMs, bName)
+          showPaymentSheet = false
+        }
+      } else null,
     )
   }
 
@@ -511,6 +670,7 @@ fun InvoiceDetailScreen(
             party = party,
             invoiceWithLines = invoiceWithLines,
             themeOverride = InvoiceTheme.fromId(tid),
+            thermalWidthMm = printerPaperWidthMm,
           )
         if (res.isFailure) onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
       },
@@ -526,6 +686,24 @@ fun InvoiceDetailScreen(
           if (pairedDevices.isEmpty()) {
             Text("No paired Bluetooth printers found. Pair your thermal printer in Android Bluetooth settings first.")
           } else {
+            val savedDevice = pairedDevices.firstOrNull { it.address.equals(savedPrinterMac, ignoreCase = true) }
+            if (savedDevice != null) {
+              Button(
+                onClick = {
+                  showThermalDialog = false
+                  scope.launch {
+                    val bytes = EscPosThermalPrinter.buildReceiptBytes(business, invoiceWithLines, printerPaperWidthMm)
+                    val res = EscPosThermalPrinter.printBytes(savedDevice, bytes)
+                    onShowMessage(if (res.isSuccess) "Printed to saved printer" else "Print failed: ${res.exceptionOrNull()?.message}")
+                  }
+                },
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                @Suppress("MissingPermission")
+                val sName = savedDevice.name ?: savedDevice.address
+                Text("Print to Saved ($sName)")
+              }
+            }
             Text("Tap a paired printer to send ESC/POS receipt:")
             pairedDevices.forEach { dev ->
               @Suppress("MissingPermission")

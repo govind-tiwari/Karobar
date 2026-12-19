@@ -7,6 +7,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
+import com.example.data.local.CategoryEntity
 import com.example.data.local.ExpenseEntity
 import com.example.data.local.GodownEntity
 import com.example.data.local.InvoiceEntity
@@ -14,19 +15,26 @@ import com.example.data.local.InvoiceLineEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
+import com.example.data.local.ItemSerialEntity
 import com.example.data.local.LekhaDao
 import com.example.data.local.LekhaDatabase
 import com.example.data.local.PartyEntity
+import com.example.data.local.PartyItemPriceEntity
+import com.example.data.local.PartyReminderEntity
 import com.example.data.local.PaymentAllocationInput
 import com.example.data.local.PaymentEntity
+import com.example.data.local.UserPreferences
 import com.example.domain.BackupAndImportManager
 import com.example.domain.GstCalculator
 import com.example.domain.InvoiceLineInput
+import com.example.domain.InvoiceTheme
 import com.example.domain.ReportsAndComplianceEngine
 import com.example.domain.VoucherType
 import com.example.ocr.OnDeviceOcrAndVoiceParser
 import com.example.pdf.EscPosThermalPrinter
+import com.example.pdf.InvoicePdfGenerator
 import com.example.pdf.QrAndBarcodeHelper
+import com.example.ui.AppLocalization
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -487,7 +495,7 @@ class ReconstructionSuiteTest {
 
     val migratedDb =
       Room.databaseBuilder(context, LekhaDatabase::class.java, dbName)
-        .addMigrations(LekhaDatabase.MIGRATION_1_2)
+        .addMigrations(LekhaDatabase.MIGRATION_1_2, LekhaDatabase.MIGRATION_2_3)
         .allowMainThreadQueries()
         .build()
     runBlocking {
@@ -498,5 +506,108 @@ class ReconstructionSuiteTest {
     }
     migratedDb.close()
     context.deleteDatabase(dbName)
+  }
+
+  @Test
+  fun `categories party item prices serial lifecycle loyalty redemption and due alert queries work`() = runBlocking {
+    dao.upsertBusiness(
+      BusinessEntity(
+        id = bid,
+        userId = uid,
+        legalName = "Bharat Mobiles",
+        gstRegistered = true,
+        gstRegType = "REGULAR",
+        loyaltyEnabled = true,
+        loyaltyPointsPer100Rs = 2,
+      )
+    )
+    val party =
+      PartyEntity(
+        id = "p_loyal",
+        userId = uid,
+        businessId = bid,
+        name = "Amit Telecom",
+        loyaltyPoints = 50L,
+      )
+    val item =
+      ItemEntity(
+        id = "it_phone",
+        userId = uid,
+        businessId = bid,
+        name = "Smartphone X",
+        salePricePaise = 100_000L,
+        wholesalePricePaise = 90_000L,
+        wholesaleMinQtyMilli = 5000L,
+        altUnit = "BOX",
+        altUnitConversionMilli = 10_000L,
+        serialTracking = true,
+        stockQtyMilli = 1000L,
+        lowStockAlertMilli = 2000L,
+      )
+    dao.upsertParty(party)
+    dao.upsertItem(item)
+
+    // Categories CRUD (ITEM, PARTY, EXPENSE)
+    dao.upsertCategory(CategoryEntity(id = "c1", userId = uid, businessId = bid, name = "Electronics", categoryType = "ITEM"))
+    dao.upsertCategory(CategoryEntity(id = "c2", userId = uid, businessId = bid, name = "VIP", categoryType = "PARTY"))
+    dao.upsertCategory(CategoryEntity(id = "c3", userId = uid, businessId = bid, name = "Tea & Snacks", categoryType = "EXPENSE"))
+    assertEquals(3, dao.observeCategories(uid, bid).first().size)
+
+    // Party-wise custom item pricing CRUD
+    dao.upsertPartyItemPrice(PartyItemPriceEntity(id = "pip1", userId = uid, businessId = bid, partyId = party.id, itemId = item.id, customPricePaise = 95_000L))
+    assertEquals(95_000L, dao.getPartyItemPrice(party.id, item.id)?.customPricePaise)
+    dao.deletePartyItemPrice("pip1")
+    assertEquals(null, dao.getPartyItemPrice(party.id, item.id))
+
+    // Serial Purchase -> IN_STOCK -> Sale -> SOLD -> Cancel restores IN_STOCK
+    val purchInv = testInvoice(id = "inv_pur", partyId = party.id, partyName = party.name, voucherType = VoucherType.PURCHASE.code, number = "PU-01", grandTotalPaise = 100_000L)
+    val purchLine = testLine("lp1", purchInv.id, item.id, item.name, qtyMilli = 2000L).copy(serialNumbersJson = "IMEI-101,IMEI-102")
+    dao.createInvoiceAtomically(purchInv, listOf(purchLine), null)
+    assertEquals("IN_STOCK", dao.getSerialByCode(item.id, "IMEI-101")?.status)
+    assertEquals("IN_STOCK", dao.getSerialByCode(item.id, "IMEI-102")?.status)
+
+    // Sales invoice redeeming 30 points and selling IMEI-101, grandTotal ₹500 -> earns 5*2 = 10 pts => 50 - 30 + 10 = 30 pts
+    val saleInv = testInvoice(id = "inv_sal", partyId = party.id, partyName = party.name, voucherType = VoucherType.SALES_INVOICE.code, number = "LB-01", grandTotalPaise = 50_000L)
+    val saleLine = testLine("ls1", saleInv.id, item.id, item.name, qtyMilli = 1000L).copy(serialNumbersJson = "IMEI-101")
+    dao.createInvoiceAtomically(saleInv, listOf(saleLine), null, redeemedLoyaltyPoints = 30L)
+    assertEquals("SOLD", dao.getSerialByCode(item.id, "IMEI-101")?.status)
+    assertEquals(30L, dao.getPartyById(party.id)?.loyaltyPoints)
+
+    dao.cancelInvoiceAtomically(saleInv.id)
+    assertEquals("IN_STOCK", dao.getSerialByCode(item.id, "IMEI-101")?.status)
+
+    // Due reminders and low stock queries for WorkManager
+    val lowItem = ItemEntity(id = "it_low", userId = uid, businessId = bid, name = "USB Cable", stockQtyMilli = 1000L, lowStockAlertMilli = 2000L)
+    dao.upsertItem(lowItem)
+    dao.upsertPartyReminder(PartyReminderEntity(id = "r1", userId = uid, businessId = bid, partyId = party.id, partyName = party.name, title = "Collect ₹500", remindAtMs = nowMs - 1000L))
+    assertEquals(1, dao.getDueReminders(nowMs).size)
+    val lowList = dao.getLowStockItems()
+    assertTrue(lowList.any { it.id == lowItem.id })
+    assertTrue(lowList.none { it.id == item.id }) // item has 3000m > 2000m threshold
+  }
+
+  @Test
+  fun `preferences localization and composition Bill of Supply rules work cleanly`() = runBlocking {
+    val prefs = UserPreferences(context)
+    prefs.setThermalWidthMm(58)
+    prefs.setPrinterMac("AA:BB:CC:DD:EE:FF")
+    prefs.setCalcSoundEnabled(false)
+    assertEquals(58, prefs.thermalWidthMm.first())
+    assertEquals("AA:BB:CC:DD:EE:FF", prefs.printerMac.first())
+    assertEquals(false, prefs.calcSoundEnabled.first())
+
+    listOf("en", "hi", "gu", "hig").forEach { lang ->
+      val s = AppLocalization.forLang(lang)
+      assertTrue(s.partiesTitle.isNotBlank() && s.createCategory.isNotBlank() && s.dateFilterCustom.isNotBlank())
+    }
+
+    val compBiz = BusinessEntity(id = bid, userId = uid, legalName = "Comp Mart", gstRegistered = true, gstRegType = "COMPOSITION")
+    val regBiz = BusinessEntity(id = bid, userId = uid, legalName = "Reg Mart", gstRegistered = true, gstRegType = "REGULAR")
+    val compInv = testInvoice(id = "inv_comp", number = "LB-C1", grandTotalPaise = 20_000L).copy(gstInvoice = false)
+    val taxInv = testInvoice(id = "inv_tax", number = "LB-T1", grandTotalPaise = 23_600L).copy(gstInvoice = true)
+    assertEquals("BILL OF SUPPLY", InvoicePdfGenerator.resolveDocumentTitle(compBiz, compInv))
+    assertTrue(InvoicePdfGenerator.resolveComplianceFootnote(compBiz, compInv).contains("Composition taxable person"))
+    assertEquals("TAX INVOICE", InvoicePdfGenerator.resolveDocumentTitle(regBiz, taxInv))
+    assertEquals("", InvoicePdfGenerator.resolveComplianceFootnote(regBiz, taxInv))
   }
 }

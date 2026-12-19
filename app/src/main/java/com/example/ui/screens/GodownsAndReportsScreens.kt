@@ -21,11 +21,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -38,8 +42,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BankAccountEntity
@@ -62,7 +69,11 @@ import com.example.data.local.PaymentEntity
 import com.example.data.local.StockMovementEntity
 import com.example.domain.GstCalculator
 import com.example.domain.ReportsAndComplianceEngine
+import com.example.domain.XlsxSheet
+import com.example.domain.XlsxWorkbookWriter
 import com.example.pdf.InvoicePdfGenerator
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
@@ -71,6 +82,103 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+private enum class ReportDateRangePreset {
+  ALL,
+  TODAY,
+  YESTERDAY,
+  LAST_7_DAYS,
+  THIS_MONTH,
+  LAST_MONTH,
+  THIS_QUARTER,
+  THIS_FY,
+  LAST_FY,
+  CUSTOM,
+}
+
+private fun resolveReportDateBounds(
+  preset: ReportDateRangePreset,
+  customStartMs: Long?,
+  customEndMs: Long?,
+): Pair<Long?, Long?> {
+  val now = Calendar.getInstance()
+  return when (preset) {
+    ReportDateRangePreset.ALL -> null to null
+    ReportDateRangePreset.TODAY -> {
+      val s = (now.clone() as Calendar).apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+      }
+      val e = (s.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1); add(Calendar.MILLISECOND, -1) }
+      s.timeInMillis to e.timeInMillis
+    }
+    ReportDateRangePreset.YESTERDAY -> {
+      val s = (now.clone() as Calendar).apply {
+        add(Calendar.DAY_OF_MONTH, -1)
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+      }
+      val e = (s.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1); add(Calendar.MILLISECOND, -1) }
+      s.timeInMillis to e.timeInMillis
+    }
+    ReportDateRangePreset.LAST_7_DAYS -> {
+      val e = (now.clone() as Calendar).apply {
+        set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59); set(Calendar.MILLISECOND, 999)
+      }
+      val s = (now.clone() as Calendar).apply {
+        add(Calendar.DAY_OF_MONTH, -6)
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+      }
+      s.timeInMillis to e.timeInMillis
+    }
+    ReportDateRangePreset.THIS_MONTH -> {
+      val s = (now.clone() as Calendar).apply {
+        set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+      }
+      val e = (s.clone() as Calendar).apply { add(Calendar.MONTH, 1); add(Calendar.MILLISECOND, -1) }
+      s.timeInMillis to e.timeInMillis
+    }
+    ReportDateRangePreset.LAST_MONTH -> {
+      val s = (now.clone() as Calendar).apply {
+        add(Calendar.MONTH, -1); set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+      }
+      val e = (s.clone() as Calendar).apply { add(Calendar.MONTH, 1); add(Calendar.MILLISECOND, -1) }
+      s.timeInMillis to e.timeInMillis
+    }
+    ReportDateRangePreset.THIS_QUARTER -> {
+      val curMonth = now.get(Calendar.MONTH)
+      val qStartMonth = (curMonth / 3) * 3
+      val s = (now.clone() as Calendar).apply {
+        set(Calendar.MONTH, qStartMonth); set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+      }
+      val e = (s.clone() as Calendar).apply { add(Calendar.MONTH, 3); add(Calendar.MILLISECOND, -1) }
+      s.timeInMillis to e.timeInMillis
+    }
+    ReportDateRangePreset.THIS_FY -> {
+      val curY = now.get(Calendar.YEAR)
+      val fyStartYear = if (now.get(Calendar.MONTH) >= Calendar.APRIL) curY else curY - 1
+      val s = Calendar.getInstance().apply {
+        set(fyStartYear, Calendar.APRIL, 1, 0, 0, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+      val e = (s.clone() as Calendar).apply { add(Calendar.YEAR, 1); add(Calendar.MILLISECOND, -1) }
+      s.timeInMillis to e.timeInMillis
+    }
+    ReportDateRangePreset.LAST_FY -> {
+      val curY = now.get(Calendar.YEAR)
+      val fyStartYear = (if (now.get(Calendar.MONTH) >= Calendar.APRIL) curY else curY - 1) - 1
+      val s = Calendar.getInstance().apply {
+        set(fyStartYear, Calendar.APRIL, 1, 0, 0, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+      val e = (s.clone() as Calendar).apply { add(Calendar.YEAR, 1); add(Calendar.MILLISECOND, -1) }
+      s.timeInMillis to e.timeInMillis
+    }
+    ReportDateRangePreset.CUSTOM -> {
+      val start = customStartMs
+      val end = customEndMs?.let { it + 86_399_999L }
+      start to end
+    }
+  }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +190,7 @@ fun GodownsScreen(
   onBack: () -> Unit,
   onSaveGodown: (String, String) -> Unit,
   onTransferStock: (itemId: String, fromId: String, toId: String, qtyMilli: Long, remarks: String) -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH) }
   var showAddGodown by remember { mutableStateOf(false) }
@@ -90,13 +199,15 @@ fun GodownsScreen(
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Godowns & Stock Log") },
+        title = { Text(strings.godowns) },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
     },
     floatingActionButton = {
-      FloatingActionButton(onClick = { showAddGodown = true }) { Icon(Icons.Filled.Add, contentDescription = "Add Godown") }
+      FloatingActionButton(onClick = { showAddGodown = true }, modifier = Modifier.testTag("add_godown_fab")) {
+        Icon(Icons.Filled.Add, contentDescription = strings.addGodown)
+      }
     },
   ) { innerPadding ->
     LazyColumn(
@@ -115,13 +226,13 @@ fun GodownsScreen(
           Button(onClick = { showTransfer = true }, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
             Icon(Icons.Filled.SwapHoriz, contentDescription = null)
             Spacer(modifier = Modifier.padding(4.dp))
-            Text("Transfer Stock Between Godowns")
+            Text(strings.transferStock)
           }
         }
       }
 
       item {
-        Text("Warehouses / Godowns (${godowns.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
+        Text("${strings.godowns} (${godowns.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
       }
 
       items(godowns, key = { it.id }) { g ->
@@ -174,7 +285,7 @@ fun GodownsScreen(
     var addr by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = { showAddGodown = false }) {
       Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Add Godown / Warehouse", style = MaterialTheme.typography.titleLarge)
+        Text(strings.addGodown, style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Godown Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Address / Location") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Button(
@@ -185,7 +296,7 @@ fun GodownsScreen(
             }
           },
           modifier = Modifier.fillMaxWidth(),
-        ) { Text("Save Godown") }
+        ) { Text(strings.saveLabel) }
         Spacer(modifier = Modifier.height(12.dp))
       }
     }
@@ -199,7 +310,7 @@ fun GodownsScreen(
     var remarks by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = { showTransfer = false }) {
       Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Transfer Stock", style = MaterialTheme.typography.titleLarge)
+        Text(strings.transferStock, style = MaterialTheme.typography.titleLarge)
         Text("Item", style = MaterialTheme.typography.labelMedium)
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           items.filter { it.itemType == "PRODUCT" }.forEach { it ->
@@ -222,7 +333,7 @@ fun GodownsScreen(
             showTransfer = false
           },
           modifier = Modifier.fillMaxWidth(),
-        ) { Text("Confirm Transfer") }
+        ) { Text(strings.saveLabel) }
         Spacer(modifier = Modifier.height(12.dp))
       }
     }
@@ -241,27 +352,199 @@ fun ReportsScreen(
   bankAccounts: List<BankAccountEntity>,
   onBack: () -> Unit,
   onShowMessage: (String) -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
   var selectedTab by remember { mutableIntStateOf(0) }
-  val tabs = listOf("P&L", "Balance Sheet", "GST & Tally", "Daybook", "Stock")
+  val tabs = listOf(
+    "P&L",
+    "Balance Sheet",
+    "GST & Tally",
+    "HSN & 3B",
+    "Party Ageing",
+    "Item Profit",
+    "Expenses & ITC",
+    "TDS & TCS",
+    "Trial Balance",
+    "Daybook",
+    "Stock",
+  )
+
+  var datePreset by remember { mutableStateOf(ReportDateRangePreset.ALL) }
+  var customStartMs by remember { mutableStateOf<Long?>(null) }
+  var customEndMs by remember { mutableStateOf<Long?>(null) }
+  var showCustomDateDialog by remember { mutableStateOf(false) }
+  val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
+
+  val (rangeStartMs, rangeEndMs) =
+    remember(datePreset, customStartMs, customEndMs) {
+      resolveReportDateBounds(datePreset, customStartMs, customEndMs)
+    }
+
+  val filteredInvoices =
+    remember(invoices, rangeStartMs, rangeEndMs) {
+      invoices.filter { iw ->
+        val dt = iw.invoice.invoiceDateMs
+        (rangeStartMs == null || dt >= rangeStartMs) && (rangeEndMs == null || dt <= rangeEndMs)
+      }
+    }
+  val filteredPayments =
+    remember(payments, rangeStartMs, rangeEndMs) {
+      payments.filter { p ->
+        val dt = p.paymentDateMs
+        (rangeStartMs == null || dt >= rangeStartMs) && (rangeEndMs == null || dt <= rangeEndMs)
+      }
+    }
+  val filteredExpenses =
+    remember(expenses, rangeStartMs, rangeEndMs) {
+      expenses.filter { e ->
+        val dt = e.expenseDateMs
+        (rangeStartMs == null || dt >= rangeStartMs) && (rangeEndMs == null || dt <= rangeEndMs)
+      }
+    }
 
   val itemsById = remember(items) { items.associateBy { it.id } }
-  val pnl = remember(invoices, expenses, itemsById) { ReportsAndComplianceEngine.computeProfitAndLoss(invoices, expenses, itemsById) }
-  val billProfit = remember(invoices, itemsById) { ReportsAndComplianceEngine.computeBillWiseProfit(invoices, itemsById) }
+  val pnl = remember(filteredInvoices, filteredExpenses, itemsById) { ReportsAndComplianceEngine.computeProfitAndLoss(filteredInvoices, filteredExpenses, itemsById) }
+  val billProfit = remember(filteredInvoices, itemsById) { ReportsAndComplianceEngine.computeBillWiseProfit(filteredInvoices, itemsById) }
   val balSheet = remember(bankAccounts, parties, items) {
     ReportsAndComplianceEngine.computeBalanceSheet(bankAccounts, parties.map { it.balancePaise }, items)
   }
-  val gstr1 = remember(invoices) { ReportsAndComplianceEngine.computeGstrSummary(invoices, forSales = true) }
-  val gstr2 = remember(invoices) { ReportsAndComplianceEngine.computeGstrSummary(invoices, forSales = false) }
-  val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
+  val gstr1 = remember(filteredInvoices) { ReportsAndComplianceEngine.computeGstrSummary(filteredInvoices, forSales = true) }
+  val gstr2 = remember(filteredInvoices) { ReportsAndComplianceEngine.computeGstrSummary(filteredInvoices, forSales = false) }
+  val gstr3b = remember(business, filteredInvoices, filteredExpenses) { ReportsAndComplianceEngine.computeGstr3bSummary(business, filteredInvoices, filteredExpenses) }
+  val hsnRows = remember(filteredInvoices) { ReportsAndComplianceEngine.computeHsnSummary(filteredInvoices) }
+  val ageingRows = remember(parties, filteredInvoices) { ReportsAndComplianceEngine.computePartyAgeing(parties.map { it.party }, filteredInvoices) }
+  val itemProfitRows = remember(filteredInvoices, itemsById) { ReportsAndComplianceEngine.computeItemProfitability(filteredInvoices, itemsById) }
+  val tdsTcsSummary = remember(filteredInvoices, filteredPayments) { ReportsAndComplianceEngine.computeTdsTcsSummary(filteredInvoices, filteredPayments) }
+  val trialBalanceRows = remember(bankAccounts, parties, items, filteredInvoices, filteredExpenses) {
+    ReportsAndComplianceEngine.computeTrialBalance(bankAccounts, parties.map { it.balancePaise }, items, filteredInvoices, filteredExpenses)
+  }
 
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Reports & GST Exports") },
+        title = { Text(strings.reports) },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+        actions = {
+          IconButton(
+            onClick = {
+              val sheets =
+                listOf(
+                  XlsxSheet(
+                    name = "Profit & Loss",
+                    headers = listOf("Metric", "Amount (INR)"),
+                    rows = listOf(
+                      listOf("Gross Sales", GstCalculator.paiseToPlainRupees(pnl.grossSalesPaise)),
+                      listOf("Credit Notes", GstCalculator.paiseToPlainRupees(pnl.salesReturnPaise)),
+                      listOf("Net Sales", GstCalculator.paiseToPlainRupees(pnl.netSalesPaise)),
+                      listOf("COGS", GstCalculator.paiseToPlainRupees(pnl.estimatedCogsPaise)),
+                      listOf("Gross Profit", GstCalculator.paiseToPlainRupees(pnl.grossProfitPaise)),
+                      listOf("Expenses", GstCalculator.paiseToPlainRupees(pnl.totalExpensesPaise)),
+                      listOf("Net Profit", GstCalculator.paiseToPlainRupees(pnl.netProfitPaise)),
+                    ),
+                  ),
+                  XlsxSheet(
+                    name = "Vouchers",
+                    headers = listOf("Number", "Type", "Date", "Party", "Taxable", "GST", "Total", "Status"),
+                    rows = filteredInvoices.map { iw ->
+                      val inv = iw.invoice
+                      listOf(
+                        inv.invoiceNumber,
+                        inv.voucherType,
+                        dateFmt.format(Date(inv.invoiceDateMs)),
+                        inv.partyName,
+                        GstCalculator.paiseToPlainRupees(inv.subtotalPaise),
+                        GstCalculator.paiseToPlainRupees(inv.cgstPaise + inv.sgstPaise + inv.igstPaise),
+                        GstCalculator.paiseToPlainRupees(inv.grandTotalPaise),
+                        inv.status,
+                      )
+                    },
+                  ),
+                  XlsxSheet(
+                    name = "HSN Summary",
+                    headers = listOf("HSN/SAC", "UQC", "GST %", "Qty", "Taxable", "Tax", "Total"),
+                    rows = hsnRows.map { r ->
+                      listOf(
+                        r.hsnSac,
+                        r.uqc,
+                        "${r.taxRateBps / 100.0}",
+                        GstCalculator.formatQty(r.totalQtyMilli),
+                        GstCalculator.paiseToPlainRupees(r.taxablePaise),
+                        GstCalculator.paiseToPlainRupees(r.taxPaise),
+                        GstCalculator.paiseToPlainRupees(r.totalValuePaise),
+                      )
+                    },
+                  ),
+                  XlsxSheet(
+                    name = "Party Ageing",
+                    headers = listOf("Party", "0-30d", "31-60d", "61-90d", "90+d", "Total"),
+                    rows = ageingRows.map { r ->
+                      listOf(
+                        r.partyName,
+                        GstCalculator.paiseToPlainRupees(r.bucket0To30Paise),
+                        GstCalculator.paiseToPlainRupees(r.bucket31To60Paise),
+                        GstCalculator.paiseToPlainRupees(r.bucket61To90Paise),
+                        GstCalculator.paiseToPlainRupees(r.bucketOver90Paise),
+                        GstCalculator.paiseToPlainRupees(r.totalOutstandingPaise),
+                      )
+                    },
+                  ),
+                )
+              val bytes = XlsxWorkbookWriter.writeWorkbookBytes(sheets)
+              InvoicePdfGenerator.shareBinaryExportFile(
+                context = context,
+                fileName = "LekhaBill_Reports.xlsx",
+                mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                bytes = bytes,
+                chooserTitle = "Export Excel Workbook (.xlsx)",
+              ).onFailure { onShowMessage("Excel export failed: ${it.message}") }
+            },
+            modifier = Modifier.testTag("export_reports_excel_btn"),
+          ) {
+            Icon(Icons.Filled.TableView, contentDescription = "Export Excel (.xlsx)")
+          }
+          IconButton(
+            onClick = {
+              val (title, headers, rows) =
+                when (selectedTab) {
+                  4 -> Triple(
+                    "PARTY AGEING REPORT",
+                    listOf("Party", "0-30d", "31-60d", "61-90d", "90+d", "Total"),
+                    ageingRows.map { r ->
+                      listOf(r.partyName.take(16), GstCalculator.paiseToPlainRupees(r.bucket0To30Paise), GstCalculator.paiseToPlainRupees(r.bucket31To60Paise), GstCalculator.paiseToPlainRupees(r.bucket61To90Paise), GstCalculator.paiseToPlainRupees(r.bucketOver90Paise), GstCalculator.formatInr(r.totalOutstandingPaise))
+                    },
+                  )
+                  5 -> Triple(
+                    "ITEM PROFITABILITY",
+                    listOf("Item", "Qty", "Revenue", "Cost", "Margin", "Margin %"),
+                    itemProfitRows.map { r ->
+                      listOf(r.name.take(16), GstCalculator.formatQty(r.qtySoldMilli), GstCalculator.paiseToPlainRupees(r.revenuePaise), GstCalculator.paiseToPlainRupees(r.costPaise), GstCalculator.paiseToPlainRupees(r.marginPaise), "${r.marginPct}%")
+                    },
+                  )
+                  else -> Triple(
+                    "SUMMARY VOUCHER REPORT",
+                    listOf("Number", "Type", "Party", "Taxable", "GST", "Total"),
+                    filteredInvoices.take(80).map { iw ->
+                      val inv = iw.invoice
+                      listOf(inv.invoiceNumber, inv.voucherType.take(8), inv.partyName.take(15), GstCalculator.paiseToPlainRupees(inv.subtotalPaise), GstCalculator.paiseToPlainRupees(inv.cgstPaise + inv.sgstPaise + inv.igstPaise), GstCalculator.formatInr(inv.grandTotalPaise))
+                    },
+                  )
+                }
+              InvoicePdfGenerator.generateAndShareTabularReportPdf(
+                context = context,
+                fileName = "lekhabil_report.pdf",
+                title = "${business.legalName} • $title",
+                subtitle = "Generated ${dateFmt.format(Date())} • Period: ${datePreset.name}",
+                headers = headers,
+                rows = rows,
+              ).onFailure { onShowMessage("PDF export failed: ${it.message}") }
+            },
+            modifier = Modifier.testTag("export_reports_pdf_btn"),
+          ) {
+            Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export Report PDF")
+          }
+        },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
     }
@@ -280,7 +563,55 @@ fun ReportsScreen(
       item {
         Row(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           tabs.forEachIndexed { i, title ->
-            FilterChip(selected = selectedTab == i, onClick = { selectedTab = i }, label = { Text(title) })
+            FilterChip(
+              selected = selectedTab == i,
+              onClick = { selectedTab = i },
+              label = { Text(title) },
+              modifier = Modifier.testTag("report_tab_$i"),
+            )
+          }
+        }
+      }
+
+      if (selectedTab != 1 && selectedTab != 10) {
+        item {
+          Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              val presets =
+                listOf(
+                  ReportDateRangePreset.ALL to strings.dateFilterAll,
+                  ReportDateRangePreset.TODAY to strings.dateFilterToday,
+                  ReportDateRangePreset.YESTERDAY to "Yesterday",
+                  ReportDateRangePreset.LAST_7_DAYS to "Last 7 Days",
+                  ReportDateRangePreset.THIS_MONTH to strings.dateFilterThisMonth,
+                  ReportDateRangePreset.LAST_MONTH to strings.dateFilterLastMonth,
+                  ReportDateRangePreset.THIS_QUARTER to strings.dateFilterQuarter,
+                  ReportDateRangePreset.THIS_FY to "This FY",
+                  ReportDateRangePreset.LAST_FY to "Last FY",
+                  ReportDateRangePreset.CUSTOM to strings.dateFilterCustom,
+                )
+              presets.forEach { (preset, label) ->
+                FilterChip(
+                  selected = datePreset == preset,
+                  onClick = {
+                    if (preset == ReportDateRangePreset.CUSTOM) {
+                      showCustomDateDialog = true
+                    } else {
+                      datePreset = preset
+                    }
+                  },
+                  label = { Text(label) },
+                  modifier = Modifier.testTag("report_date_filter_${preset.name}"),
+                )
+              }
+            }
+            if (rangeStartMs != null && rangeEndMs != null) {
+              Text(
+                text = "${dateFmt.format(Date(rangeStartMs))} — ${dateFmt.format(Date(rangeEndMs))}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
           }
         }
       }
@@ -333,7 +664,7 @@ fun ReportsScreen(
                 ReportRow("Closing Stock Value", GstCalculator.formatInr(balSheet.closingStockCostPaise))
                 HorizontalDivider()
                 ReportRow("Total Current Assets", GstCalculator.formatInr(balSheet.totalAssetsPaise), bold = true)
-                ReportRow("Accounts Payable", GstCalculator.formatInr(balSheet.payablesPaise))
+                ReportRow("Accounts Payable & Loans", GstCalculator.formatInr(balSheet.payablesPaise))
                 HorizontalDivider()
                 ReportRow("Net Working Capital", GstCalculator.formatInr(balSheet.netWorthEstimatePaise, includeSign = true), bold = true)
               }
@@ -341,6 +672,25 @@ fun ReportsScreen(
           }
         }
         2 -> {
+          item {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("report_gst_reg_banner"),
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("GST Mode: ${business.gstRegType}", style = MaterialTheme.typography.titleSmall)
+                Text(
+                  when (business.gstRegType) {
+                    "COMPOSITION" -> "Composition scheme (CMP-08): outward sales issue Bill of Supply without charging GST; flat 1% turnover estimate applies."
+                    "UNREGISTERED" -> "Unregistered supplier: GST collection and GSTR-1 portal filing are disabled."
+                    else -> "Regular GST taxpayer: eligible for B2B/B2C tax invoices, GSTR-1/2/3B & Input Tax Credit."
+                  },
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+            }
+          }
           item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
               Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -351,12 +701,10 @@ fun ReportsScreen(
                 HorizontalDivider()
                 Text("GSTR-2 (Inward Purchases)", style = MaterialTheme.typography.titleMedium)
                 ReportRow("Taxable Purchase", GstCalculator.formatInr(gstr2.totalTaxablePaise))
-                ReportRow("Input Tax Credit (GST)", GstCalculator.formatInr(gstr2.cgstPaise + gstr2.sgstPaise + gstr2.igstPaise))
+                ReportRow("Input Tax Credit (Purchases + Expenses)", GstCalculator.formatInr(gstr3b.inwardItcEligibleTaxPaise))
                 HorizontalDivider()
                 Text("GSTR-3B Net Liability Est.", style = MaterialTheme.typography.titleSmall)
-                val outTax = gstr1.cgstPaise + gstr1.sgstPaise + gstr1.igstPaise
-                val inTax = gstr2.cgstPaise + gstr2.sgstPaise + gstr2.igstPaise
-                ReportRow("Net Tax Payable (Out - ITC)", GstCalculator.formatInr((outTax - inTax).coerceAtLeast(0L)), bold = true)
+                ReportRow("Net Tax Payable", GstCalculator.formatInr(gstr3b.netGstPayablePaise), bold = true)
               }
             }
           }
@@ -364,12 +712,13 @@ fun ReportsScreen(
             Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(
                 onClick = {
-                  val cal = Calendar.getInstance()
+                  val cal = Calendar.getInstance().apply { if (rangeStartMs != null) timeInMillis = rangeStartMs }
                   val fp = "${(cal.get(Calendar.MONTH) + 1).toString().padStart(2, '0')}${cal.get(Calendar.YEAR)}"
-                  val json = ReportsAndComplianceEngine.buildGstr1Json(business, invoices, fp)
+                  val json = ReportsAndComplianceEngine.buildGstr1Json(business, filteredInvoices, fp)
                   InvoicePdfGenerator.shareExportFile(context, "GSTR1_$fp.json", "application/json", json, "Export GSTR-1 JSON")
                     .onFailure { onShowMessage("Export failed: ${it.message}") }
                 },
+                enabled = business.gstRegType == "REGULAR",
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Icon(Icons.Filled.Download, contentDescription = null)
@@ -378,7 +727,17 @@ fun ReportsScreen(
               }
               OutlinedButton(
                 onClick = {
-                  val xml = ReportsAndComplianceEngine.buildTallyXml(business, invoices)
+                  val cal = Calendar.getInstance().apply { if (rangeStartMs != null) timeInMillis = rangeStartMs }
+                  val fp = "${(cal.get(Calendar.MONTH) + 1).toString().padStart(2, '0')}${cal.get(Calendar.YEAR)}"
+                  val json = ReportsAndComplianceEngine.buildGstr3bJson(business, filteredInvoices, filteredExpenses, fp)
+                  InvoicePdfGenerator.shareExportFile(context, "GSTR3B_$fp.json", "application/json", json, "Export GSTR-3B JSON")
+                    .onFailure { onShowMessage("Export failed: ${it.message}") }
+                },
+                modifier = Modifier.fillMaxWidth(),
+              ) { Text("Export GSTR-3B JSON") }
+              OutlinedButton(
+                onClick = {
+                  val xml = ReportsAndComplianceEngine.buildTallyXml(business, filteredInvoices)
                   InvoicePdfGenerator.shareExportFile(context, "tally_vouchers.xml", "application/xml", xml, "Export Tally XML")
                     .onFailure { onShowMessage("Export failed: ${it.message}") }
                 },
@@ -386,7 +745,7 @@ fun ReportsScreen(
               ) { Text("Export Tally XML") }
               OutlinedButton(
                 onClick = {
-                  val csv = ReportsAndComplianceEngine.buildVouchersCsv(invoices)
+                  val csv = ReportsAndComplianceEngine.buildVouchersCsv(filteredInvoices)
                   InvoicePdfGenerator.shareExportFile(context, "vouchers_report.csv", "text/csv", csv, "Export Vouchers CSV")
                     .onFailure { onShowMessage("Export failed: ${it.message}") }
                 },
@@ -396,8 +755,145 @@ fun ReportsScreen(
           }
         }
         3 -> {
-          item { Text("Daybook (${invoices.size} bills, ${payments.size} payments, ${expenses.size} expenses)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
-          items(invoices.take(35), key = { it.invoice.id }) { iw ->
+          item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("GSTR-3B Summary", style = MaterialTheme.typography.titleMedium)
+                ReportRow("Outward Taxable", GstCalculator.formatInr(gstr3b.outwardTaxablePaise))
+                ReportRow("Outward Tax", GstCalculator.formatInr(gstr3b.outwardTaxPaise))
+                ReportRow("Eligible Input Tax Credit (ITC)", GstCalculator.formatInr(gstr3b.inwardItcEligibleTaxPaise))
+                ReportRow("Net GST Payable", GstCalculator.formatInr(gstr3b.netGstPayablePaise), bold = true)
+                if (business.gstRegType == "COMPOSITION") {
+                  HorizontalDivider()
+                  ReportRow("CMP-08 Composition Turnover", GstCalculator.formatInr(gstr3b.compositionTurnoverPaise))
+                  ReportRow("Est. Composition Tax (1%)", GstCalculator.formatInr(gstr3b.compositionTaxPaise), bold = true)
+                }
+              }
+            }
+          }
+          item { Text("HSN-Wise Outward Summary (${hsnRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
+          items(hsnRows) { row ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                  Text("HSN ${row.hsnSac} • GST ${GstCalculator.formatTaxRate(row.taxRateBps)}", style = MaterialTheme.typography.titleSmall)
+                  Text("Qty: ${GstCalculator.formatQty(row.totalQtyMilli)} ${row.uqc} • Taxable: ${GstCalculator.formatInr(row.taxablePaise)}", style = MaterialTheme.typography.bodySmall)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                  Text(GstCalculator.formatInr(row.totalValuePaise), style = TabularMoneyMedium)
+                  Text("Tax ${GstCalculator.formatInr(row.taxPaise)}", style = MaterialTheme.typography.labelSmall)
+                }
+              }
+            }
+          }
+        }
+        4 -> {
+          item { Text("Receivable / Payable Ageing (${ageingRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
+          items(ageingRows, key = { it.partyId }) { row ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                  Text("${row.partyName} (${row.partyType})", style = MaterialTheme.typography.titleSmall)
+                  Text(
+                    GstCalculator.formatInr(row.totalOutstandingPaise),
+                    style = TabularMoneyMedium,
+                    color = if (row.totalOutstandingPaise >= 0L) ledgerColors.collect else ledgerColors.pay,
+                  )
+                }
+                Text(
+                  "0-30d: ${GstCalculator.formatInr(row.bucket0To30Paise)} • 31-60d: ${GstCalculator.formatInr(row.bucket31To60Paise)} • 61-90d: ${GstCalculator.formatInr(row.bucket61To90Paise)} • 90+d: ${GstCalculator.formatInr(row.bucketOver90Paise)}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+        }
+        5 -> {
+          item { Text("Item Profitability (${itemProfitRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
+          items(itemProfitRows, key = { it.itemId }) { row ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(row.name, style = MaterialTheme.typography.titleSmall)
+                  Text(
+                    "Sold: ${GstCalculator.formatQty(row.qtySoldMilli)} • Rev: ${GstCalculator.formatInr(row.revenuePaise)} • Cost: ${GstCalculator.formatInr(row.costPaise)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                  Text(
+                    GstCalculator.formatInr(row.marginPaise, includeSign = true),
+                    style = TabularMoneyMedium,
+                    color = if (row.marginPaise >= 0L) ledgerColors.collect else ledgerColors.pay,
+                  )
+                  Text("${row.marginPct}% margin", style = MaterialTheme.typography.labelSmall)
+                }
+              }
+            }
+          }
+        }
+        6 -> {
+          val byCategory = filteredExpenses.groupBy { it.categoryName }
+          item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Expenses & Eligible ITC", style = MaterialTheme.typography.titleMedium)
+                ReportRow("Total Expenses", GstCalculator.formatInr(filteredExpenses.sumOf { it.amountPaise }))
+                ReportRow("Expense Input GST (ITC)", GstCalculator.formatInr(filteredExpenses.sumOf { it.gstPaise }), bold = true)
+              }
+            }
+          }
+          items(byCategory.entries.toList()) { (cat, list) ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                  Text(cat, style = MaterialTheme.typography.titleSmall)
+                  Text("${list.size} entries • ITC ${GstCalculator.formatInr(list.sumOf { it.gstPaise })}", style = MaterialTheme.typography.bodySmall)
+                }
+                Text(GstCalculator.formatInr(list.sumOf { it.amountPaise }), style = TabularMoneyMedium, color = ledgerColors.pay)
+              }
+            }
+          }
+        }
+        7 -> {
+          item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("TDS & TCS Compliance Summary", style = MaterialTheme.typography.titleMedium)
+                ReportRow("Total TDS Deducted", GstCalculator.formatInr(tdsTcsSummary.totalTdsDeductedPaise))
+                ReportRow("Total TCS Collected", GstCalculator.formatInr(tdsTcsSummary.totalTcsCollectedPaise))
+                if (tdsTcsSummary.breakdownBySection.isNotEmpty()) {
+                  HorizontalDivider()
+                  tdsTcsSummary.breakdownBySection.forEach { (sec, amt) ->
+                    ReportRow(sec, GstCalculator.formatInr(amt))
+                  }
+                }
+              }
+            }
+          }
+        }
+        8 -> {
+          item { Text("Trial Balance (${trialBalanceRows.size} ledgers)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
+          items(trialBalanceRows) { row ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(row.ledgerName, style = MaterialTheme.typography.titleSmall)
+                  Text(row.groupName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                  if (row.debitPaise > 0L) Text("Dr ${GstCalculator.formatInr(row.debitPaise)}", style = TabularMoneyMedium)
+                  if (row.creditPaise > 0L) Text("Cr ${GstCalculator.formatInr(row.creditPaise)}", style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary)
+                }
+              }
+            }
+          }
+        }
+        9 -> {
+          item { Text("Daybook (${filteredInvoices.size} bills, ${filteredPayments.size} payments, ${filteredExpenses.size} expenses)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
+          items(filteredInvoices.take(35), key = { it.invoice.id }) { iw ->
             val i = iw.invoice
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
               Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -410,7 +906,7 @@ fun ReportsScreen(
             }
           }
         }
-        4 -> {
+        10 -> {
           item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
               Column(modifier = Modifier.padding(16.dp)) {
@@ -434,6 +930,36 @@ fun ReportsScreen(
           }
         }
       }
+    }
+  }
+
+  if (showCustomDateDialog) {
+    val pickerState =
+      rememberDateRangePickerState(
+        initialSelectedStartDateMillis = customStartMs,
+        initialSelectedEndDateMillis = customEndMs,
+      )
+    DatePickerDialog(
+      onDismissRequest = { showCustomDateDialog = false },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            val s = pickerState.selectedStartDateMillis
+            val e = pickerState.selectedEndDateMillis ?: s
+            if (s != null) {
+              customStartMs = s
+              customEndMs = e
+              datePreset = ReportDateRangePreset.CUSTOM
+            }
+            showCustomDateDialog = false
+          }
+        ) { Text(strings.saveLabel) }
+      },
+      dismissButton = {
+        TextButton(onClick = { showCustomDateDialog = false }) { Text(strings.cancelLabel) }
+      },
+    ) {
+      DateRangePicker(state = pickerState, modifier = Modifier.height(420.dp))
     }
   }
 }

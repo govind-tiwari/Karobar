@@ -203,7 +203,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `business setup screen renders core inputs and save button`() {
+  fun `business setup screen renders 3-step wizard and save button`() {
     composeTestRule.setContent {
       LekhaBillTheme {
         BusinessSetupScreen(
@@ -216,7 +216,7 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("business_name_input").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("save_business_button").assertExists()
+    composeTestRule.onNodeWithTag("business_next_step_btn").performScrollTo().assertIsDisplayed()
   }
 
   @Test

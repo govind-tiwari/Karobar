@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.bluetooth.BluetoothDevice
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddBusiness
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Download
@@ -29,6 +35,8 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,12 +45,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,15 +66,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.auth.BiometricLockHelper
 import com.example.data.local.BusinessEntity
 import com.example.domain.InvoiceTheme
+import com.example.pdf.EscPosThermalPrinter
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.SyncUiState
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 
 @Composable
 fun SettingsScreen(
@@ -99,13 +120,44 @@ fun SettingsScreen(
   onRestoreJsonBackup: (String) -> Unit = {},
   onBuildItemsCsv: () -> String = { "" },
   onBuildPartiesCsv: () -> String = { "" },
+  thermalWidthMm: Int = 80,
+  onSetThermalWidth: (Int) -> Unit = {},
+  printerMac: String = "",
+  onSetPrinterMac: (String) -> Unit = {},
+  calcSoundEnabled: Boolean = true,
+  onSetCalcSound: (Boolean) -> Unit = {},
+  strings: AppStrings = AppLocalization.forLang("en"),
+  pinLockEnabled: Boolean = false,
+  hasPinConfigured: Boolean = activeBusiness.pinHash.isNotBlank(),
+  onSetBusinessPin: (String) -> Unit = {},
+  onDisableBusinessPin: () -> Unit = {},
+  onSetAllowNegativeStock: (Boolean) -> Unit = {},
+  onUpdateReferredByCode: (String) -> Unit = {},
+  onResetBusinessData: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
   var showSignaturePad by remember { mutableStateOf(false) }
   var showThemePicker by remember { mutableStateOf(false) }
   var showCloseFyDialog by remember { mutableStateOf(false) }
+  var showPrinterPicker by remember { mutableStateOf(false) }
+  var showPinDialog by remember { mutableStateOf(false) }
+  var showResetDialog by remember { mutableStateOf(false) }
+  var pinDraft by remember { mutableStateOf("") }
+  var pinConfirm by remember { mutableStateOf("") }
+  var pinError by remember { mutableStateOf<String?>(null) }
+  var resetConfirmText by remember { mutableStateOf("") }
+  var referredByDraft by remember(activeBusiness.id, activeBusiness.referredByCode) { mutableStateOf(activeBusiness.referredByCode) }
+  var pairedDevices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
   var fyNewPrefix by remember { mutableStateOf("${activeBusiness.invoicePrefix.trimEnd('-')}-26-") }
+
+  val btPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (granted) {
+        pairedDevices = EscPosThermalPrinter.getPairedDevices(context)
+        showPrinterPicker = true
+      }
+    }
 
   val logoPicker =
     rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -141,7 +193,7 @@ fun SettingsScreen(
   ) {
     item {
       Text(
-        "Business & Backup",
+        strings.settingsTitle,
         style = MaterialTheme.typography.headlineSmall,
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
       )
@@ -214,6 +266,11 @@ fun SettingsScreen(
             text =
               if (lastSyncMs > 0L) "Last synced: ${dateFmt.format(Date(lastSyncMs))} • Pending: $pendingSyncCount"
               else "Pending offline changes: $pendingSyncCount",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            text = "Multi-device sync resolves conflicts automatically via Last-Write-Wins timestamps.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -376,18 +433,142 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("Customer Loyalty Points", style = MaterialTheme.typography.bodyMedium)
-              Text("Earn ${activeBusiness.loyaltyPointsPer100Rs} pt per ₹100 billed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(strings.loyaltyProgram, style = MaterialTheme.typography.bodyMedium)
+              Text("Earn ${activeBusiness.loyaltyPointsPer100Rs} pt per ₹100 billed (1 pt = ₹1)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(
               checked = activeBusiness.loyaltyEnabled,
               onCheckedChange = { onUpdateBranding(null, null, null, null, it, null, null, null) },
             )
           }
+          if (activeBusiness.loyaltyEnabled) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text("Points per ₹100", style = MaterialTheme.typography.labelLarge)
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(
+                  onClick = {
+                    val next = (activeBusiness.loyaltyPointsPer100Rs - 1).coerceAtLeast(1)
+                    onUpdateBranding(null, null, null, null, null, next, null, null)
+                  },
+                  modifier = Modifier.testTag("loyalty_rate_dec"),
+                ) {
+                  Icon(Icons.Filled.Remove, contentDescription = "Decrease loyalty rate")
+                }
+                Text("${activeBusiness.loyaltyPointsPer100Rs} pt", style = MaterialTheme.typography.titleMedium)
+                IconButton(
+                  onClick = {
+                    val next = (activeBusiness.loyaltyPointsPer100Rs + 1).coerceAtMost(50)
+                    onUpdateBranding(null, null, null, null, null, next, null, null)
+                  },
+                  modifier = Modifier.testTag("loyalty_rate_inc"),
+                ) {
+                  Icon(Icons.Filled.Add, contentDescription = "Increase loyalty rate")
+                }
+              }
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(strings.allowNegativeStockLabel, style = MaterialTheme.typography.bodyMedium)
+              Text("Allow selling items even when stock hits 0", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(
+              checked = activeBusiness.allowNegativeStock,
+              onCheckedChange = onSetAllowNegativeStock,
+              modifier = Modifier.testTag("negative_stock_switch"),
+            )
+          }
           OutlinedButton(onClick = { showCloseFyDialog = true }, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Filled.EventRepeat, contentDescription = null)
             Spacer(modifier = Modifier.padding(horizontal = 4.dp))
             Text("Close Financial Year & Reset Numbering")
+          }
+        }
+      }
+    }
+
+    // Thermal Printer & POS Hardware
+    item {
+      Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+      ) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.Print, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Text(strings.printerSettings, style = MaterialTheme.typography.titleMedium)
+          }
+          Text("Thermal Paper Roll Width", style = MaterialTheme.typography.labelLarge)
+          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            listOf(58 to "58mm Roll", 80 to "80mm Roll").forEachIndexed { idx, (mm, label) ->
+              SegmentedButton(
+                selected = thermalWidthMm == mm,
+                onClick = { onSetThermalWidth(mm) },
+                shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
+                modifier = Modifier.testTag("thermal_width_$mm"),
+              ) { Text(label) }
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Saved Bluetooth Printer", style = MaterialTheme.typography.bodyMedium)
+              Text(
+                printerMac.ifBlank { "None selected (choose at print time)" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              if (printerMac.isNotBlank()) {
+                TextButton(onClick = { onSetPrinterMac("") }) { Text("Clear") }
+              }
+              OutlinedButton(
+                onClick = {
+                  if (Build.VERSION.SDK_INT >= 31 &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+                      PackageManager.PERMISSION_GRANTED
+                  ) {
+                    btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                  } else {
+                    pairedDevices = EscPosThermalPrinter.getPairedDevices(context)
+                    showPrinterPicker = true
+                  }
+                },
+                modifier = Modifier.testTag("pick_saved_printer_btn"),
+              ) { Text("Select") }
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Calculator Key Sound & Haptics", style = MaterialTheme.typography.bodyMedium)
+              Text("Audible tap feedback in Smart Calculator", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(
+              checked = calcSoundEnabled,
+              onCheckedChange = onSetCalcSound,
+              modifier = Modifier.testTag("calc_sound_switch"),
+            )
           }
         }
       }
@@ -422,6 +603,24 @@ fun SettingsScreen(
               onCheckedChange = onSetBiometric,
             )
           }
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(strings.appPinLockLabel, style = MaterialTheme.typography.titleSmall)
+              Text(
+                if (pinLockEnabled && hasPinConfigured) "Active • 4-6 digit PIN required on launch"
+                else "Protect access with a dedicated LekhaBill PIN",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            TextButton(onClick = {
+              pinDraft = ""
+              pinConfirm = ""
+              pinError = null
+              showPinDialog = true
+            }) { Text(if (pinLockEnabled && hasPinConfigured) "Manage" else "Set PIN") }
+          }
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.Filled.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Text("App Language", style = MaterialTheme.typography.titleSmall)
@@ -437,6 +636,53 @@ fun SettingsScreen(
                   Text(label, maxLines = 1)
                 }
               }
+          }
+        }
+      }
+    }
+
+    // Refer & Earn
+    item {
+      Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.CardGiftcard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Text(strings.referAndEarnLabel, style = MaterialTheme.typography.titleMedium)
+          }
+          Text(
+            "Your Referral Code: ${activeBusiness.referralCode.ifBlank { "Generating..." }}",
+            style = MaterialTheme.typography.labelLarge,
+          )
+          OutlinedButton(
+            onClick = {
+              val text =
+                "Try LekhaBill for free GST billing, offline inventory & e-Way Bills! Use my code: ${activeBusiness.referralCode}"
+              context.startActivity(
+                Intent.createChooser(
+                  Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, text)
+                  },
+                  "Share Referral Code",
+                )
+              )
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) { Text("Invite Fellow Businesses") }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+              value = referredByDraft,
+              onValueChange = { referredByDraft = it.uppercase().take(12) },
+              label = { Text("Referred By Code") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(onClick = { onUpdateReferredByCode(referredByDraft) }) { Text("Apply") }
           }
         }
       }
@@ -465,6 +711,35 @@ fun SettingsScreen(
                   Text(label)
                 }
               }
+          }
+        }
+      }
+    }
+
+    item {
+      Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.errorContainer),
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(strings.resetBusinessLabel, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+          Text(
+            "Permanently clears vouchers, payments, expenses & resets stock for ${activeBusiness.legalName}. Business profile stays intact.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedButton(
+            onClick = {
+              resetConfirmText = ""
+              showResetDialog = true
+            },
+            modifier = Modifier.fillMaxWidth().testTag("reset_business_btn"),
+          ) {
+            Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+            Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+            Text("Reset All Transactions", color = MaterialTheme.colorScheme.error)
           }
         }
       }
@@ -535,8 +810,124 @@ fun SettingsScreen(
         }) { Text("Reset & Close FY") }
       },
       dismissButton = {
-        TextButton(onClick = { showCloseFyDialog = false }) { Text("Cancel") }
+        TextButton(onClick = { showCloseFyDialog = false }) { Text(strings.cancelLabel) }
       },
+    )
+  }
+
+  if (showPrinterPicker) {
+    AlertDialog(
+      onDismissRequest = { showPrinterPicker = false },
+      title = { Text("Select Default Thermal Printer") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (pairedDevices.isEmpty()) {
+            Text("No paired Bluetooth printers found. Pair your printer in Android Bluetooth settings first.")
+          } else {
+            pairedDevices.forEach { dev ->
+              @Suppress("MissingPermission")
+              val label = "${dev.name ?: "Printer"} (${dev.address})"
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().clickable {
+                  onSetPrinterMac(dev.address)
+                  showPrinterPicker = false
+                },
+              ) {
+                Text(label, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showPrinterPicker = false }) { Text("Close") }
+      },
+    )
+  }
+
+  if (showPinDialog) {
+    AlertDialog(
+      onDismissRequest = { showPinDialog = false },
+      title = { Text(strings.appPinLockLabel) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = pinDraft,
+            onValueChange = { if (it.length <= 6) { pinDraft = it; pinError = null } },
+            label = { Text("Enter 4-6 digit PIN") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            value = pinConfirm,
+            onValueChange = { if (it.length <= 6) { pinConfirm = it; pinError = null } },
+            label = { Text("Confirm PIN") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            isError = pinError != null,
+            supportingText = pinError?.let { msg -> { Text(msg) } },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          if (pinLockEnabled && hasPinConfigured) {
+            TextButton(
+              onClick = {
+                onDisableBusinessPin()
+                showPinDialog = false
+              }
+            ) { Text("Disable App PIN Lock", color = MaterialTheme.colorScheme.error) }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (pinDraft.length < 4) {
+              pinError = "PIN must be at least 4 digits"
+            } else if (pinDraft != pinConfirm) {
+              pinError = "PINs do not match"
+            } else {
+              onSetBusinessPin(pinDraft)
+              showPinDialog = false
+            }
+          }
+        ) { Text("Save PIN") }
+      },
+      dismissButton = { TextButton(onClick = { showPinDialog = false }) { Text(strings.cancelLabel) } },
+    )
+  }
+
+  if (showResetDialog) {
+    AlertDialog(
+      onDismissRequest = { showResetDialog = false },
+      title = { Text("Reset Business Data?") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("This permanently clears all bills, payments, expenses, stock movements & resets stock to 0. Type RESET to confirm.")
+          OutlinedTextField(
+            value = resetConfirmText,
+            onValueChange = { resetConfirmText = it.uppercase() },
+            label = { Text("Type RESET") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onResetBusinessData()
+            showResetDialog = false
+          },
+          enabled = resetConfirmText.trim() == "RESET",
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) { Text("Reset Data") }
+      },
+      dismissButton = { TextButton(onClick = { showResetDialog = false }) { Text(strings.cancelLabel) } },
     )
   }
 }

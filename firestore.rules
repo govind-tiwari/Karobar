@@ -8,24 +8,20 @@ rules_version = '2';
 //
 // Collection: /users/{userId}
 //   - userId: string (required, == userId, immutable)
-//   - email: string (optional, <= 200)
-//   - displayName: string (optional, <= 120)
-//   - activeBusinessId: string (optional, <= 128)
-//   - createdAt: timestamp (required, <= request.time, immutable)
-//   - updatedAt: timestamp (required, <= request.time)
+//   - email, displayName, activeBusinessId, createdAt, updatedAt
 //
 // Collection: /users/{userId}/businesses/{businessId}
 //   - Required: userId, legalName, gstRegistered, stateCode, stateName,
 //     invoicePrefix, nextInvoiceNumber, deleted, clientUpdatedAtMs, createdAt, updatedAt
-//   - Optional: tradeName, phone, email, gstin, address, upiId, termsAndConditions,
-//     fyStartMonth (1..12), gstRegType (<= 20), isGodownEnabled (bool),
-//     selectedThemeId (<= 30), themeColorHex (<= 16), loyaltyEnabled (bool),
-//     loyaltyPointsPer100Rs (int >= 0)
+//   - Optional fields include v2 & v3 settings (fyStartMonth, gstRegType,
+//     isGodownEnabled, selectedThemeId, themeColorHex, loyaltyEnabled,
+//     loyaltyPointsPer100Rs, allowNegativeStock, pinHash, referralCode,
+//     referredByCode, lastResetAtMs).
 //
 // Subcollections under /users/{userId}/businesses/{businessId} (all require parent existsAfter):
 //   - parties/{partyId}
 //   - items/{itemId}
-//   - invoices/{invoiceId} (CANCELLED invoices are locked; voucherType is immutable)
+//   - invoices/{invoiceId} (CANCELLED invoices locked except Recycle Bin recovery)
 //   - payments/{paymentId}
 //   - categories/{categoryId}
 //   - godowns/{godownId}
@@ -33,6 +29,14 @@ rules_version = '2';
 //   - cashBankTxns/{txnId}
 //   - expenses/{expenseId}
 //   - stockMovements/{movementId}
+//   - itemGodownStock/{stockId}
+//   - itemSerials/{serialId}
+//   - partyItemPrices/{priceId}
+//   - partyReminders/{reminderId}
+//   - voucherSequences/{seqId}
+//   - recurringTemplates/{templateId}
+//   - staffMembers/{staffId}
+//   - auditLogs/{logId}
 //
 // ===============================================================
 
@@ -44,7 +48,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_:\\-]+$');
     }
 
     function incoming() {
@@ -114,6 +118,11 @@ service cloud.firestore {
              isOptStr(data, 'themeColorHex', 16) &&
              isOptBool(data, 'loyaltyEnabled') &&
              isOptIntMin(data, 'loyaltyPointsPer100Rs', 0) &&
+             isOptBool(data, 'allowNegativeStock') &&
+             isOptStr(data, 'pinHash', 128) &&
+             isOptStr(data, 'referralCode', 32) &&
+             isOptStr(data, 'referredByCode', 32) &&
+             isOptIntMin(data, 'lastResetAtMs', 0) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -140,6 +149,8 @@ service cloud.firestore {
              isOptIntMin(data, 'loyaltyPoints', 0) &&
              isOptIntMin(data, 'dobMs', 0) &&
              isOptStr(data, 'notes', 500) &&
+             isOptStr(data, 'contactPerson', 120) &&
+             isOptStr(data, 'customFieldsJson', 2000) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -156,7 +167,7 @@ service cloud.firestore {
              data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
              data.salePricePaise is int && data.salePricePaise >= 0 &&
              data.purchasePricePaise is int && data.purchasePricePaise >= 0 &&
-             data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 2800 &&
+             data.taxRateBps is int && data.taxRateBps >= 0 && data.taxRateBps <= 4000 &&
              data.taxInclusive is bool &&
              data.stockQtyMilli is int &&
              data.lowStockAlertMilli is int && data.lowStockAlertMilli >= 0 &&
@@ -171,6 +182,8 @@ service cloud.firestore {
              isOptStr(data, 'batchNo', 64) &&
              isOptIntMin(data, 'expiryMs', 0) &&
              isOptBool(data, 'serialTracking') &&
+             isOptStr(data, 'imageUri', 500) &&
+             isOptBool(data, 'purchaseTaxInclusive') &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -213,6 +226,12 @@ service cloud.firestore {
              isOptIntMin(data, 'exchangeRateMicros', 1) &&
              isOptStr(data, 'godownId', 128) &&
              isOptIntMin(data, 'deletedAtMs', 0) &&
+             isOptStr(data, 'shippingAddress', 300) &&
+             isOptStr(data, 'poNumber', 64) &&
+             isOptStr(data, 'ewayBillNo', 64) &&
+             isOptStr(data, 'vehicleNo', 32) &&
+             isOptStr(data, 'transporterName', 120) &&
+             isOptIntMin(data, 'transportDistanceKm', 0) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -234,6 +253,9 @@ service cloud.firestore {
              isOptIntMin(data, 'tdsPaise', 0) &&
              isOptStr(data, 'accountId', 128) &&
              isOptStr(data, 'allocationsJson', 4000) &&
+             isOptStr(data, 'chequeStatus', 16) &&
+             isOptIntMin(data, 'chequeDateMs', 0) &&
+             isOptStr(data, 'bankName', 120) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -266,7 +288,7 @@ service cloud.firestore {
              data.userId == userId &&
              data.businessId is string &&
              data.businessId == businessId &&
-             data.accountType is string && data.accountType in ['CASH', 'BANK', 'UPI'] &&
+             data.accountType is string && data.accountType in ['CASH', 'BANK', 'UPI', 'LOAN'] &&
              data.aliasName is string && data.aliasName.size() >= 1 && data.aliasName.size() <= 120 &&
              isOptStr(data, 'accountNoMasked', 32) &&
              isOptStr(data, 'ifsc', 16) &&
@@ -310,7 +332,7 @@ service cloud.firestore {
              isOptStr(data, 'accountId', 128) &&
              data.amountPaise is int && data.amountPaise >= 0 &&
              data.gstPaise is int && data.gstPaise >= 0 &&
-             data.gstRateBps is int && data.gstRateBps >= 0 && data.gstRateBps <= 2800 &&
+             data.gstRateBps is int && data.gstRateBps >= 0 && data.gstRateBps <= 4000 &&
              data.expenseDateMs is int && data.expenseDateMs >= 0 &&
              isOptStr(data, 'notes', 500) &&
              data.deleted is bool &&
@@ -331,6 +353,15 @@ service cloud.firestore {
              isOptStr(data, 'voucherId', 128) &&
              isOptStr(data, 'remarks', 300) &&
              data.occurredAtMs is int && data.occurredAtMs >= 0 &&
+             data.deleted is bool &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
+    }
+
+    function isValidScopedDoc(data, userId, businessId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.businessId is string &&
+             data.businessId == businessId &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -360,7 +391,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(businessId) &&
                          incoming().keys().hasAll(['userId', 'legalName', 'gstRegistered', 'stateCode', 'stateName', 'invoicePrefix', 'nextInvoiceNumber', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'allowNegativeStock', 'pinHash', 'referralCode', 'referredByCode', 'lastResetAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidTs(incoming().createdAt) &&
                          isValidTs(incoming().updatedAt) &&
                          isValidBusiness(incoming(), userId);
@@ -370,7 +401,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidTs(incoming().updatedAt) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'allowNegativeStock', 'pinHash', 'referralCode', 'referredByCode', 'lastResetAtMs', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(businessId);
 
         match /parties/{partyId} {
@@ -380,7 +411,7 @@ service cloud.firestore {
                            isValidId(businessId) &&
                            isValidId(partyId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'name', 'partyType', 'stateCode', 'stateName', 'openingBalancePaise', 'creditLimitPaise', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'contactPerson', 'customFieldsJson', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidParty(incoming(), userId, businessId) &&
@@ -393,7 +424,7 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'contactPerson', 'customFieldsJson', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(partyId);
         }
 
@@ -404,7 +435,7 @@ service cloud.firestore {
                            isValidId(businessId) &&
                            isValidId(itemId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'name', 'itemType', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'imageUri', 'purchaseTaxInclusive', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidItem(incoming(), userId, businessId) &&
@@ -417,7 +448,7 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'imageUri', 'purchaseTaxInclusive', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(itemId);
         }
 
@@ -428,7 +459,7 @@ service cloud.firestore {
                            isValidId(businessId) &&
                            isValidId(invoiceId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'partyId', 'partyName', 'partyStateCode', 'invoiceNumber', 'invoiceSeq', 'invoiceDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'lineItems', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'partyGstin', 'partyStateCode', 'invoiceNumber', 'invoiceSeq', 'invoiceDateMs', 'dueDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'notes', 'lineItems', 'voucherType', 'sourceVoucherId', 'tdsPaise', 'tcsPaise', 'taxSourceName', 'cessPaise', 'currencyCode', 'exchangeRateMicros', 'godownId', 'deletedAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'partyGstin', 'partyStateCode', 'invoiceNumber', 'invoiceSeq', 'invoiceDateMs', 'dueDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'notes', 'lineItems', 'voucherType', 'sourceVoucherId', 'tdsPaise', 'tcsPaise', 'taxSourceName', 'cessPaise', 'currencyCode', 'exchangeRateMicros', 'godownId', 'deletedAtMs', 'shippingAddress', 'poNumber', 'ewayBillNo', 'vehicleNo', 'transporterName', 'transportDistanceKm', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidInvoice(incoming(), userId, businessId) &&
@@ -441,8 +472,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           existing().status != 'CANCELLED' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['paidPaise', 'status', 'notes', 'deleted', 'deletedAtMs', 'clientUpdatedAtMs', 'updatedAt']);
+                           (existing().status != 'CANCELLED' || (existing().deleted == true && incoming().deleted == false)) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['partyId', 'partyName', 'partyGstin', 'partyStateCode', 'invoiceDateMs', 'dueDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'notes', 'lineItems', 'tdsPaise', 'tcsPaise', 'taxSourceName', 'cessPaise', 'currencyCode', 'exchangeRateMicros', 'godownId', 'shippingAddress', 'poNumber', 'ewayBillNo', 'vehicleNo', 'transporterName', 'transportDistanceKm', 'deleted', 'deletedAtMs', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(invoiceId);
         }
 
@@ -453,7 +484,7 @@ service cloud.firestore {
                            isValidId(businessId) &&
                            isValidId(paymentId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'partyId', 'partyName', 'direction', 'paymentMode', 'amountPaise', 'paymentDateMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'invoiceId', 'direction', 'paymentMode', 'amountPaise', 'paymentDateMs', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'invoiceId', 'direction', 'paymentMode', 'amountPaise', 'paymentDateMs', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'chequeStatus', 'chequeDateMs', 'bankName', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidPayment(incoming(), userId, businessId) &&
@@ -466,7 +497,7 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['paymentMode', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['paymentMode', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'chequeStatus', 'chequeDateMs', 'bankName', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(paymentId);
         }
 
@@ -612,6 +643,122 @@ service cloud.firestore {
                            isValidTs(incoming().updatedAt) &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['remarks', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(movementId);
+        }
+
+        match /itemGodownStock/{stockId} {
+          allow read: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(stockId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().itemId is string && incoming().godownId is string && incoming().qtyMilli is int &&
+                           isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(stockId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(stockId);
+        }
+
+        match /itemSerials/{serialId} {
+          allow read: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(serialId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().itemId is string && incoming().serialNo is string &&
+                           incoming().status in ['IN_STOCK', 'SOLD', 'RETURNED'] &&
+                           isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(serialId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(serialId);
+        }
+
+        match /partyItemPrices/{priceId} {
+          allow read: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(priceId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().partyId is string && incoming().itemId is string &&
+                           incoming().customPricePaise is int && incoming().customPricePaise >= 0 &&
+                           isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(priceId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(priceId);
+        }
+
+        match /partyReminders/{reminderId} {
+          allow read: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(reminderId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().partyId is string && incoming().title is string &&
+                           incoming().remindAtMs is int && incoming().completed is bool &&
+                           isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(reminderId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(reminderId);
+        }
+
+        match /voucherSequences/{seqId} {
+          allow read: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(seqId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().voucherType is string && incoming().fiscalYear is string &&
+                           incoming().nextSeq is int && incoming().nextSeq >= 1 &&
+                           isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(seqId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(seqId);
+        }
+
+        match /recurringTemplates/{templateId} {
+          allow read: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(templateId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().title is string && incoming().partyId is string &&
+                           incoming().frequency in ['DAILY', 'WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'] &&
+                           isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(templateId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(templateId);
+        }
+
+        match /staffMembers/{staffId} {
+          allow read: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(staffId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().name is string && incoming().name.size() >= 1 &&
+                           incoming().role in ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT'] &&
+                           isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(staffId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(staffId);
+        }
+
+        match /auditLogs/{logId} {
+          allow read: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(logId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().action is string && incoming().entityType is string &&
+                           incoming().occurredAtMs is int &&
+                           isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if false; // Audit logs are append-only
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(logId);
         }
       }
     }

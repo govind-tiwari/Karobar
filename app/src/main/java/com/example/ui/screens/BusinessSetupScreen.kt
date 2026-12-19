@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,9 +20,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -30,6 +34,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,8 +67,24 @@ fun BusinessSetupScreen(
     nextInvoiceNumber: Long,
     upiId: String,
     terms: String,
-  ) -> Unit,
+  ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+  onSaveWithReferral: ((
+    legalName: String,
+    tradeName: String,
+    phone: String,
+    email: String,
+    gstin: String,
+    gstRegistered: Boolean,
+    stateCode: String,
+    address: String,
+    invoicePrefix: String,
+    nextInvoiceNumber: Long,
+    upiId: String,
+    terms: String,
+    referredByCode: String,
+  ) -> Unit)? = null,
 ) {
+  var currentStep by remember { mutableIntStateOf(0) }
   var legalName by remember(existingBusiness) { mutableStateOf(existingBusiness?.legalName ?: "") }
   var tradeName by remember(existingBusiness) { mutableStateOf(existingBusiness?.tradeName ?: "") }
   var phone by remember(existingBusiness) { mutableStateOf(existingBusiness?.phone ?: "") }
@@ -89,17 +110,80 @@ fun BusinessSetupScreen(
         ?: "Goods once sold will not be taken back. Subject to local jurisdiction."
     )
   }
+  var referredByCode by remember(existingBusiness) {
+    mutableStateOf(existingBusiness?.referredByCode ?: "")
+  }
+  var showValidationError by remember { mutableStateOf(false) }
+
+  val gstinInvalid = gstRegistered && gstin.isNotBlank() && !IndianStates.isValidGstin(gstin)
+  val emailInvalid = email.isNotBlank() && (!email.contains("@") || !email.contains("."))
+  val legalNameMissing = legalName.isBlank()
+  val derivedPan = remember(gstin) { IndianStates.extractPanFromGstin(gstin).orEmpty() }
+
+  BackHandler(enabled = currentStep > 0) {
+    currentStep -= 1
+  }
+
+  fun performSave() {
+    if (legalNameMissing || gstinInvalid || emailInvalid) {
+      showValidationError = true
+      if (legalNameMissing || gstinInvalid) currentStep = 0
+      else if (emailInvalid) currentStep = 1
+      return
+    }
+    val nextNum = nextNumberText.toLongOrNull()?.coerceAtLeast(1L) ?: 1L
+    if (onSaveWithReferral != null) {
+      onSaveWithReferral(
+        legalName,
+        tradeName,
+        phone,
+        email,
+        gstin,
+        gstRegistered,
+        stateCode,
+        address,
+        invoicePrefix,
+        nextNum,
+        upiId,
+        terms,
+        referredByCode,
+      )
+    } else {
+      onSave(
+        legalName,
+        tradeName,
+        phone,
+        email,
+        gstin,
+        gstRegistered,
+        stateCode,
+        address,
+        invoicePrefix,
+        nextNum,
+        upiId,
+        terms,
+      )
+    }
+  }
 
   Scaffold(
     topBar = {
       TopAppBar(
         title = {
           Text(
-            if (existingBusiness == null) "Setup Your Business" else "Edit Business Profile"
+            if (existingBusiness == null) "Setup Your Business (${currentStep + 1}/3)"
+            else "Edit Business Profile"
           )
         },
         navigationIcon = {
-          if (canNavigateBack) {
+          if (currentStep > 0) {
+            IconButton(
+              onClick = { currentStep -= 1 },
+              modifier = Modifier.testTag("business_setup_step_back"),
+            ) {
+              Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous step")
+            }
+          } else if (canNavigateBack) {
             IconButton(
               onClick = onNavigateBack,
               modifier = Modifier.testTag("business_setup_back"),
@@ -124,182 +208,269 @@ fun BusinessSetupScreen(
         modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        Card(
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          shape = RoundedCornerShape(18.dp),
+        LinearProgressIndicator(
+          progress = { (currentStep + 1) / 3f },
+          modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Text("Identity & GST Details", style = MaterialTheme.typography.titleMedium)
-
-            OutlinedTextField(
-              value = legalName,
-              onValueChange = { legalName = it },
-              label = { Text("Business Legal Name *") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("business_name_input"),
-            )
-
-            OutlinedTextField(
-              value = tradeName,
-              onValueChange = { tradeName = it },
-              label = { Text("Trade / Shop Name (Optional)") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text("GST Registered Business", style = MaterialTheme.typography.titleSmall)
-                Text(
-                  "Enable tax invoices with CGST, SGST & IGST",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              Switch(
-                checked = gstRegistered,
-                onCheckedChange = { gstRegistered = it },
-                modifier = Modifier.testTag("gst_registered_switch"),
-              )
-            }
-
-            if (gstRegistered) {
-              OutlinedTextField(
-                value = gstin,
-                onValueChange = { raw ->
-                  val upper = raw.uppercase().take(15)
-                  gstin = upper
-                  IndianStates.fromGstin(upper)?.let { matched -> stateCode = matched.code }
-                },
-                label = { Text("15-Digit GSTIN (Optional)") },
-                placeholder = { Text("e.g. 27ABCDE1234F1Z5") },
-                singleLine = true,
-                isError = gstin.isNotBlank() && !IndianStates.isValidGstin(gstin),
-                supportingText = {
-                  if (gstin.isNotBlank() && !IndianStates.isValidGstin(gstin)) {
-                    Text("Invalid GSTIN format")
-                  }
-                },
-                keyboardOptions =
-                  KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                modifier = Modifier.fillMaxWidth().testTag("business_gstin_input"),
-              )
-            }
-
-            IndianStatePicker(
-              selectedStateCode = stateCode,
-              onStateSelected = { stateCode = it.code },
-              label = "Business State (For CGST/SGST vs IGST)",
+          listOf("1. Tax & Name", "2. Contact & UPI", "3. Billing & Referral").forEachIndexed { idx, label ->
+            FilterChip(
+              selected = currentStep == idx,
+              onClick = {
+                if (idx == 0 || !legalNameMissing) {
+                  currentStep = idx
+                } else {
+                  showValidationError = true
+                }
+              },
+              label = { Text(label) },
+              modifier = Modifier.weight(1f).testTag("business_step_chip_$idx"),
             )
           }
         }
 
-        Card(
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          shape = RoundedCornerShape(18.dp),
-        ) {
-          Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Text("Contact & Invoice Numbering", style = MaterialTheme.typography.titleMedium)
+        when (currentStep) {
+          0 -> {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              shape = RoundedCornerShape(18.dp),
+            ) {
+              Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Text("Step 1: Identity & GST Details", style = MaterialTheme.typography.titleMedium)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              OutlinedTextField(
-                value = phone,
-                onValueChange = { phone = it.take(15) },
-                label = { Text("Phone") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-              )
-              OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                label = { Text("Email") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-              )
+                OutlinedTextField(
+                  value = legalName,
+                  onValueChange = {
+                    legalName = it
+                    if (it.isNotBlank()) showValidationError = false
+                  },
+                  label = { Text("Business Legal Name *") },
+                  isError = showValidationError && legalNameMissing,
+                  supportingText = {
+                    if (showValidationError && legalNameMissing) {
+                      Text("Business legal name is required")
+                    }
+                  },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth().testTag("business_name_input"),
+                )
+
+                OutlinedTextField(
+                  value = tradeName,
+                  onValueChange = { tradeName = it },
+                  label = { Text("Trade / Shop Name (Optional)") },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text("GST Registered Business", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                      "Enable tax invoices with CGST, SGST & IGST",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Switch(
+                    checked = gstRegistered,
+                    onCheckedChange = { gstRegistered = it },
+                    modifier = Modifier.testTag("gst_registered_switch"),
+                  )
+                }
+
+                if (gstRegistered) {
+                  OutlinedTextField(
+                    value = gstin,
+                    onValueChange = { raw ->
+                      val upper = raw.uppercase().take(15)
+                      gstin = upper
+                      IndianStates.fromGstin(upper)?.let { matched -> stateCode = matched.code }
+                    },
+                    label = { Text("15-Digit GSTIN (Optional)") },
+                    placeholder = { Text("e.g. 27ABCDE1234F1Z5") },
+                    singleLine = true,
+                    isError = gstinInvalid,
+                    supportingText = {
+                      when {
+                        gstinInvalid -> Text("Invalid 15-character GSTIN format")
+                        derivedPan.isNotBlank() -> Text("Auto-detected PAN: $derivedPan")
+                      }
+                    },
+                    keyboardOptions =
+                      KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth().testTag("business_gstin_input"),
+                  )
+                }
+
+                IndianStatePicker(
+                  selectedStateCode = stateCode,
+                  onStateSelected = { stateCode = it.code },
+                  label = "Business State (For CGST/SGST vs IGST)",
+                )
+              }
             }
+          }
 
-            OutlinedTextField(
-              value = address,
-              onValueChange = { address = it },
-              label = { Text("Business Address") },
-              minLines = 2,
-              maxLines = 3,
-              modifier = Modifier.fillMaxWidth(),
-            )
+          1 -> {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              shape = RoundedCornerShape(18.dp),
+            ) {
+              Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Text("Step 2: Contact, Address & UPI", style = MaterialTheme.typography.titleMedium)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              OutlinedTextField(
-                value = invoicePrefix,
-                onValueChange = { invoicePrefix = it.take(16) },
-                label = { Text("Invoice Prefix") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-              )
-              OutlinedTextField(
-                value = nextNumberText,
-                onValueChange = { nextNumberText = it.filter { ch -> ch.isDigit() } },
-                label = { Text("Next Bill #") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-              )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                  OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it.take(15) },
+                    label = { Text("Phone") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                  )
+                  OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email") },
+                    isError = showValidationError && emailInvalid,
+                    supportingText = {
+                      if (showValidationError && emailInvalid) Text("Enter valid email")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+
+                OutlinedTextField(
+                  value = address,
+                  onValueChange = { address = it },
+                  label = { Text("Business Address") },
+                  minLines = 2,
+                  maxLines = 3,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                  value = upiId,
+                  onValueChange = { upiId = it },
+                  label = { Text("UPI ID for Payment QR & Reminders (Optional)") },
+                  placeholder = { Text("business@upi") },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+              }
             }
+          }
 
-            OutlinedTextField(
-              value = upiId,
-              onValueChange = { upiId = it },
-              label = { Text("UPI ID for Payment Reminders (Optional)") },
-              placeholder = { Text("business@upi") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth(),
-            )
+          else -> {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              shape = RoundedCornerShape(18.dp),
+            ) {
+              Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Text("Step 3: Invoice Series & Referral", style = MaterialTheme.typography.titleMedium)
 
-            OutlinedTextField(
-              value = terms,
-              onValueChange = { terms = it },
-              label = { Text("Invoice Terms & Conditions") },
-              minLines = 2,
-              maxLines = 3,
-              modifier = Modifier.fillMaxWidth(),
-            )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                  OutlinedTextField(
+                    value = invoicePrefix,
+                    onValueChange = { invoicePrefix = it.take(16) },
+                    label = { Text("Invoice Prefix") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                  )
+                  OutlinedTextField(
+                    value = nextNumberText,
+                    onValueChange = { nextNumberText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Next Bill #") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+
+                OutlinedTextField(
+                  value = referredByCode,
+                  onValueChange = { referredByCode = it.uppercase().take(24) },
+                  label = { Text("Referral Code (Optional)") },
+                  placeholder = { Text("e.g. LB-A1B2C3") },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                  value = terms,
+                  onValueChange = { terms = it },
+                  label = { Text("Invoice Terms & Conditions") },
+                  minLines = 2,
+                  maxLines = 3,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+              }
+            }
           }
         }
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        Button(
-          onClick = {
-            onSave(
-              legalName,
-              tradeName,
-              phone,
-              email,
-              gstin,
-              gstRegistered,
-              stateCode,
-              address,
-              invoicePrefix,
-              nextNumberText.toLongOrNull()?.coerceAtLeast(1L) ?: 1L,
-              upiId,
-              terms,
-            )
-          },
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().height(52.dp).testTag("save_business_button"),
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Text(if (existingBusiness == null) "Save & Open Dashboard" else "Update Business")
+          if (currentStep > 0) {
+            OutlinedButton(
+              onClick = { currentStep -= 1 },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.weight(1f).height(52.dp),
+            ) {
+              Text("Back")
+            }
+          }
+          if (currentStep < 2) {
+            Button(
+              onClick = {
+                if (currentStep == 0 && (legalNameMissing || gstinInvalid)) {
+                  showValidationError = true
+                } else if (currentStep == 1 && emailInvalid) {
+                  showValidationError = true
+                } else {
+                  showValidationError = false
+                  currentStep += 1
+                }
+              },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.weight(1f).height(52.dp).testTag("business_next_step_btn"),
+            ) {
+              Text("Next Step")
+            }
+          }
+          if (currentStep == 2 || existingBusiness != null) {
+            Button(
+              onClick = { performSave() },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.weight(1f).height(52.dp).testTag("save_business_button"),
+            ) {
+              Text(if (existingBusiness == null) "Save & Open Dashboard" else "Update Business")
+            }
+          }
         }
 
         Spacer(modifier = Modifier.height(24.dp))

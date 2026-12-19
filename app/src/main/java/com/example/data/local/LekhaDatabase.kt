@@ -26,8 +26,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     ExpenseEntity::class,
     PartyReminderEntity::class,
     VoucherSequenceEntity::class,
+    RecurringTemplateEntity::class,
+    StaffMemberEntity::class,
+    AuditLogEntity::class,
   ],
-  version = 2,
+  version = 3,
   exportSchema = false,
 )
 abstract class LekhaDatabase : RoomDatabase() {
@@ -244,6 +247,85 @@ abstract class LekhaDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_2_3 =
+      object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE businesses ADD COLUMN allowNegativeStock INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN pinHash TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN referralCode TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN referredByCode TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN lastResetAtMs INTEGER")
+
+          db.execSQL("ALTER TABLE parties ADD COLUMN contactPerson TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE parties ADD COLUMN customFieldsJson TEXT NOT NULL DEFAULT ''")
+
+          db.execSQL("ALTER TABLE items ADD COLUMN imageUri TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE items ADD COLUMN purchaseTaxInclusive INTEGER NOT NULL DEFAULT 0")
+
+          db.execSQL("ALTER TABLE invoices ADD COLUMN shippingAddress TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN poNumber TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN ewayBillNo TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN vehicleNo TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN transporterName TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN transportDistanceKm INTEGER NOT NULL DEFAULT 0")
+
+          db.execSQL("ALTER TABLE payments ADD COLUMN chequeStatus TEXT NOT NULL DEFAULT 'CLEARED'")
+          db.execSQL("ALTER TABLE payments ADD COLUMN chequeDateMs INTEGER")
+          db.execSQL("ALTER TABLE payments ADD COLUMN bankName TEXT NOT NULL DEFAULT ''")
+
+          for (tbl in listOf("item_godown_stock", "item_serials", "party_item_prices", "party_reminders", "voucher_sequences")) {
+            db.execSQL("ALTER TABLE `$tbl` ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `$tbl` ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'PENDING_UPSERT'")
+            db.execSQL("ALTER TABLE `$tbl` ADD COLUMN clientUpdatedAtMs INTEGER NOT NULL DEFAULT 0")
+          }
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `recurring_templates` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `title` TEXT NOT NULL, `partyId` TEXT NOT NULL, `partyName` TEXT NOT NULL,
+              `voucherType` TEXT NOT NULL, `frequency` TEXT NOT NULL, `intervalCount` INTEGER NOT NULL,
+              `nextRunMs` INTEGER NOT NULL, `lastRunMs` INTEGER, `active` INTEGER NOT NULL,
+              `linesJson` TEXT NOT NULL, `notes` TEXT NOT NULL, `autoSendReminder` INTEGER NOT NULL,
+              `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_recurring_templates_businessId` ON `recurring_templates` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_recurring_templates_userId` ON `recurring_templates` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `staff_members` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `name` TEXT NOT NULL, `phone` TEXT NOT NULL, `role` TEXT NOT NULL,
+              `pinHash` TEXT NOT NULL, `active` INTEGER NOT NULL,
+              `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_members_businessId` ON `staff_members` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_members_userId` ON `staff_members` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `audit_logs` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `staffId` TEXT NOT NULL, `staffName` TEXT NOT NULL, `action` TEXT NOT NULL,
+              `entityType` TEXT NOT NULL, `entityId` TEXT NOT NULL, `summary` TEXT NOT NULL,
+              `occurredAtMs` INTEGER NOT NULL, `deleted` INTEGER NOT NULL,
+              `syncStatus` TEXT NOT NULL, `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_audit_logs_businessId` ON `audit_logs` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_audit_logs_userId` ON `audit_logs` (`userId`)")
+        }
+      }
+
     @Volatile private var instance: LekhaDatabase? = null
 
     fun getInstance(context: Context): LekhaDatabase {
@@ -255,7 +337,7 @@ abstract class LekhaDatabase : RoomDatabase() {
                 LekhaDatabase::class.java,
                 "lekhabill.db",
               )
-              .addMigrations(MIGRATION_1_2)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
               .build()
               .also { instance = it }
         }

@@ -25,12 +25,21 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.ContactPage
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
@@ -38,9 +47,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,13 +64,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceWithLines
+import com.example.data.local.PartyEntity
 import com.example.domain.GstCalculator
+import com.example.pdf.InvoicePdfGenerator
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.DailySalePoint
@@ -67,6 +81,7 @@ import com.example.ui.DashboardMetrics
 import com.example.ui.SyncUiState
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.InvoiceStatusPill
+import com.example.ui.components.StatusPill
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
@@ -97,11 +112,31 @@ fun DashboardScreen(
   onOpenReports: () -> Unit = {},
   onOpenVoiceBill: () -> Unit = {},
   onOpenOcrScan: () -> Unit = {},
+  onOpenPosCounter: () -> Unit = {},
+  onOpenRecurring: () -> Unit = {},
+  onOpenBusinessCard: () -> Unit = {},
+  onShareCataloguePdf: () -> Unit = {},
+  onQuickPayInvoice: ((InvoiceWithLines) -> Unit)? = null,
+  partiesById: Map<String, PartyEntity> = emptyMap(),
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
+  val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM", Locale.ENGLISH) }
   var switcherExpanded by remember { mutableStateOf(false) }
+  var metricsExpanded by remember { mutableStateOf(false) }
+
+  val nowMs = remember(recentInvoices) { System.currentTimeMillis() }
+  val overdueCount =
+    remember(recentInvoices, nowMs) {
+      recentInvoices.count { iw ->
+        val inv = iw.invoice
+        inv.status != "CANCELLED" &&
+          inv.paidPaise < inv.grandTotalPaise &&
+          inv.dueDateMs != null &&
+          inv.dueDateMs < nowMs
+      }
+    }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -216,7 +251,7 @@ fun DashboardScreen(
       }
     }
 
-    // Monthly Sales & 7-Day Bar Chart
+    // Monthly Sales & Expandable Metrics + 7-Day Bar Chart
     item {
       Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -235,7 +270,7 @@ fun DashboardScreen(
           ) {
             Column {
               Text(
-                "This Month's Sales",
+                strings.monthSales,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -245,21 +280,70 @@ fun DashboardScreen(
                 color = MaterialTheme.colorScheme.onSurface,
               )
             }
-            Surface(
-              color = ledgerColors.gstContainer,
-              shape = RoundedCornerShape(10.dp),
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Surface(
+                color = ledgerColors.gstContainer,
+                shape = RoundedCornerShape(10.dp),
+              ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                  Text(
+                    "GST Output",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ledgerColors.onGstContainer,
+                  )
+                  Text(
+                    GstCalculator.formatInr(metrics.monthGstPaise),
+                    style = TabularMoneyMedium,
+                    color = ledgerColors.onGstContainer,
+                  )
+                }
+              }
+              IconButton(
+                onClick = { metricsExpanded = !metricsExpanded },
+                modifier = Modifier.testTag("toggle_more_metrics_btn"),
+              ) {
+                Icon(
+                  if (metricsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  contentDescription = if (metricsExpanded) "Hide extra metrics" else "Show more metrics",
+                )
+              }
+            }
+          }
+
+          if (metricsExpanded) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                Text(
-                  "GST Output",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = ledgerColors.onGstContainer,
-                )
-                Text(
-                  GstCalculator.formatInr(metrics.monthGstPaise),
-                  style = TabularMoneyMedium,
-                  color = ledgerColors.onGstContainer,
-                )
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                  Text(strings.monthPurchases, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                  Text(GstCalculator.formatInr(metrics.monthPurchasesPaise), style = TabularMoneyMedium, maxLines = 1)
+                }
+              }
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                  Text(strings.monthExpenses, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                  Text(GstCalculator.formatInr(metrics.monthExpensesPaise), style = TabularMoneyMedium, maxLines = 1)
+                }
+              }
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                  Text(strings.netGstLiability, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                  Text(GstCalculator.formatInr(metrics.monthGstPaise), style = TabularMoneyMedium, maxLines = 1)
+                }
               }
             }
           }
@@ -269,6 +353,38 @@ fun DashboardScreen(
             barColor = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
           )
+        }
+      }
+    }
+
+    // Overdue Alert Banner if any
+    if (overdueCount > 0) {
+      item {
+        Surface(
+          color = ledgerColors.payContainer,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("overdue_alert_banner"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              Icons.Filled.Schedule,
+              contentDescription = strings.overdueBillsLabel,
+              tint = ledgerColors.onPayContainer,
+            )
+            Text(
+              text = "$overdueCount ${strings.overdueBillsLabel.lowercase()} invoice(s) past due date",
+              style = MaterialTheme.typography.titleSmall,
+              color = ledgerColors.onPayContainer,
+              modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onOpenReports) {
+              Text("Ageing")
+            }
+          }
         }
       }
     }
@@ -302,7 +418,7 @@ fun DashboardScreen(
       }
     }
 
-    // Quick Actions Row
+    // Quick Actions Rows
     item {
       Column(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
@@ -314,7 +430,7 @@ fun DashboardScreen(
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           QuickActionTile(
-            label = "New Bill",
+            label = strings.createBill,
             icon = Icons.AutoMirrored.Filled.ReceiptLong,
             onClick = onCreateInvoice,
             modifier = Modifier.weight(1f).testTag("quick_new_bill"),
@@ -326,13 +442,13 @@ fun DashboardScreen(
             modifier = Modifier.weight(1f).testTag("quick_payment_in"),
           )
           QuickActionTile(
-            label = "Add Party",
+            label = strings.addParty,
             icon = Icons.Filled.PersonAdd,
             onClick = onQuickAddParty,
             modifier = Modifier.weight(1f).testTag("quick_add_party"),
           )
           QuickActionTile(
-            label = "Add Item",
+            label = strings.addItem,
             icon = Icons.Filled.Inventory2,
             onClick = onQuickAddItem,
             modifier = Modifier.weight(1f).testTag("quick_add_item"),
@@ -342,6 +458,12 @@ fun DashboardScreen(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+          QuickActionTile(
+            label = strings.posCounterLabel,
+            icon = Icons.Filled.PointOfSale,
+            onClick = onOpenPosCounter,
+            modifier = Modifier.weight(1f).testTag("quick_pos_counter"),
+          )
           QuickActionTile(
             label = strings.voiceBill,
             icon = Icons.Filled.Mic,
@@ -355,15 +477,38 @@ fun DashboardScreen(
             modifier = Modifier.weight(1f),
           )
           QuickActionTile(
-            label = strings.expenses,
-            icon = Icons.Filled.Receipt,
-            onClick = onOpenExpenses,
-            modifier = Modifier.weight(1f),
-          )
-          QuickActionTile(
             label = strings.reports,
             icon = Icons.Filled.Assessment,
             onClick = onOpenReports,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          QuickActionTile(
+            label = strings.recurringBillsLabel,
+            icon = Icons.Filled.Repeat,
+            onClick = onOpenRecurring,
+            modifier = Modifier.weight(1f).testTag("quick_recurring_bills"),
+          )
+          QuickActionTile(
+            label = strings.businessCardLabel,
+            icon = Icons.Filled.ContactPage,
+            onClick = onOpenBusinessCard,
+            modifier = Modifier.weight(1f).testTag("quick_business_card"),
+          )
+          QuickActionTile(
+            label = strings.productCatalogueLabel,
+            icon = Icons.Filled.MenuBook,
+            onClick = onShareCataloguePdf,
+            modifier = Modifier.weight(1f).testTag("quick_catalogue_pdf"),
+          )
+          QuickActionTile(
+            label = strings.expenses,
+            icon = Icons.Filled.Receipt,
+            onClick = onOpenExpenses,
             modifier = Modifier.weight(1f),
           )
         }
@@ -446,6 +591,10 @@ fun DashboardScreen(
     } else {
       items(recentInvoices, key = { it.invoice.id }) { item ->
         val inv = item.invoice
+        val duePaise = (inv.grandTotalPaise - inv.paidPaise).coerceAtLeast(0L)
+        val isOverdue = inv.status != "CANCELLED" && duePaise > 0L && inv.dueDateMs != null && inv.dueDateMs < nowMs
+        val invParty = partiesById[inv.partyId]
+
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
           shape = RoundedCornerShape(16.dp),
@@ -456,27 +605,70 @@ fun DashboardScreen(
               .clickable { onOpenInvoice(inv.id) }
               .testTag("dashboard_invoice_${inv.invoiceNumber}"),
         ) {
-          Row(
-            modifier = Modifier.padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(inv.partyName, style = MaterialTheme.typography.titleMedium)
-              Spacer(modifier = Modifier.height(2.dp))
-              Text(
-                "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+          Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text(inv.partyName, style = MaterialTheme.typography.titleMedium)
+                  if (isOverdue) {
+                    StatusPill(
+                      text = strings.overdueBillsLabel,
+                      containerColor = ledgerColors.payContainer,
+                      contentColor = ledgerColors.onPayContainer,
+                    )
+                  }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                  "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Column(horizontalAlignment = Alignment.End) {
+                Text(
+                  GstCalculator.formatInr(inv.grandTotalPaise),
+                  style = TabularMoneyMedium,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                InvoiceStatusPill(inv.status)
+              }
             }
-            Column(horizontalAlignment = Alignment.End) {
-              Text(
-                GstCalculator.formatInr(inv.grandTotalPaise),
-                style = TabularMoneyMedium,
-              )
-              Spacer(modifier = Modifier.height(4.dp))
-              InvoiceStatusPill(inv.status)
+
+            // Inline Quick Actions (Pay / WhatsApp / PDF)
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+              horizontalArrangement = Arrangement.End,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              if (duePaise > 0L && inv.status != "CANCELLED" && onQuickPayInvoice != null) {
+                IconButton(
+                  onClick = { onQuickPayInvoice(item) },
+                  modifier = Modifier.testTag("dash_pay_${inv.invoiceNumber}"),
+                ) {
+                  Icon(Icons.Filled.Payments, contentDescription = "Receive Payment", tint = ledgerColors.collect)
+                }
+              }
+              if (duePaise > 0L && invParty != null && inv.status != "CANCELLED") {
+                IconButton(
+                  onClick = { InvoicePdfGenerator.sharePaymentReminder(context, activeBusiness, invParty, duePaise) },
+                  modifier = Modifier.testTag("dash_remind_${inv.invoiceNumber}"),
+                ) {
+                  Icon(Icons.Filled.Share, contentDescription = "WhatsApp Reminder", tint = MaterialTheme.colorScheme.primary)
+                }
+              }
+              IconButton(
+                onClick = {
+                  InvoicePdfGenerator.generateAndShareInvoice(context, activeBusiness, invParty, item)
+                },
+                modifier = Modifier.testTag("dash_pdf_${inv.invoiceNumber}"),
+              ) {
+                Icon(Icons.Filled.PictureAsPdf, contentDescription = "Share Bill PDF", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
             }
           }
         }

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import android.view.SoundEffectConstants
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,6 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -62,17 +64,29 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.local.InvoiceWithLines
 import com.example.domain.GstCalculator
 import com.example.domain.InvoiceTheme
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.theme.TabularMoneyLarge
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.EventRepeat
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PointOfSale
 
 @Composable
 fun ToolsHubScreen(
@@ -87,18 +101,32 @@ fun ToolsHubScreen(
   onOpenOcrScan: () -> Unit,
   onOpenSettings: () -> Unit,
   contentPadding: PaddingValues,
+  strings: AppStrings = AppLocalization.forLang("en"),
+  onOpenPosCounter: () -> Unit = {},
+  onOpenRecurring: () -> Unit = {},
+  onOpenBusinessCard: () -> Unit = {},
+  onShareCataloguePdf: () -> Unit = {},
+  onOpenBulkReminders: () -> Unit = {},
+  onOpenStaffAndAudit: () -> Unit = {},
+  staffRoleLabel: String = "Admin / Owner",
 ) {
   val cards =
     listOf(
-      ToolEntry("Reports & GST JSON", "P&L, Balance Sheet, GSTR-1/2/3B, Tally XML", Icons.Filled.Assessment, onOpenReports),
-      ToolEntry("Cash & Bank", "Accounts, IFSC lookup, Add/Reduce/Transfer", Icons.Filled.AccountBalance, onOpenCashBank),
-      ToolEntry("Business Expenses", "Categorized expenses with GST & account link", Icons.Filled.Receipt, onOpenExpenses),
-      ToolEntry("Godowns & Stock Log", "Multi-warehouse stock & movement timeline", Icons.Filled.Warehouse, onOpenGodowns),
-      ToolEntry("Voice-to-Invoice", "Speak party, items & rates hands-free", Icons.Filled.Mic, onOpenVoiceBill),
-      ToolEntry("Scan Bill (OCR)", "Extract GSTIN, bill # & items from photo", Icons.Filled.DocumentScanner, onOpenOcrScan),
-      ToolEntry("Smart GST Calculator", "Quick billing & +GST / -GST calculator", Icons.Filled.Calculate, onOpenCalculator),
-      ToolEntry("Recycle Bin ($deletedCount)", "Recover or purge deleted bills & vouchers", Icons.Filled.RestoreFromTrash, onOpenRecycleBin),
-      ToolEntry("Business & Backup Settings", "Themes, Signature, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings),
+      ToolEntry(strings.posCounterLabel, "Fast retail counter checkout with quick items & UPI", Icons.Filled.PointOfSale, onOpenPosCounter),
+      ToolEntry(strings.reports, "P&L, Balance Sheet, GSTR-1/2/3B, HSN, Ageing, Excel & Tally", Icons.Filled.Assessment, onOpenReports),
+      ToolEntry(strings.cashAndBank, "Accounts, Loans, IFSC lookup, CSV Recon & Cheques", Icons.Filled.AccountBalance, onOpenCashBank),
+      ToolEntry(strings.expenses, "Categorized expenses with GST ITC & account link", Icons.Filled.Receipt, onOpenExpenses),
+      ToolEntry(strings.godowns, "Multi-warehouse stock & movement timeline", Icons.Filled.Warehouse, onOpenGodowns),
+      ToolEntry(strings.recurringBillsLabel, "Automated Daily, Weekly & Monthly bill schedules", Icons.Filled.EventRepeat, onOpenRecurring),
+      ToolEntry(strings.voiceBill, "Speak party, items & rates hands-free", Icons.Filled.Mic, onOpenVoiceBill),
+      ToolEntry(strings.scanBill, "Extract GSTIN, bill # & items from photo", Icons.Filled.DocumentScanner, onOpenOcrScan),
+      ToolEntry("Bulk Payment Reminders", "Send WhatsApp & UPI collection reminders fast", Icons.Filled.Campaign, onOpenBulkReminders),
+      ToolEntry(strings.businessCardLabel, "Digital visiting card & festival greetings with UPI QR", Icons.Filled.Badge, onOpenBusinessCard),
+      ToolEntry(strings.productCatalogueLabel, "Generate & share item price catalogue PDF", Icons.Filled.MenuBook, onShareCataloguePdf),
+      ToolEntry("${strings.staffAndRolesLabel} ($staffRoleLabel)", "Multi-user PIN roles & tamper-evident audit log", Icons.Filled.Groups, onOpenStaffAndAudit),
+      ToolEntry(strings.calculator, "Quick billing & +GST / -GST calculator", Icons.Filled.Calculate, onOpenCalculator),
+      ToolEntry("${strings.recycleBin} ($deletedCount)", "Recover or purge deleted bills & vouchers", Icons.Filled.RestoreFromTrash, onOpenRecycleBin),
+      ToolEntry(strings.settingsTitle, "Themes, Signature, PIN Lock, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings),
     )
 
   LazyColumn(
@@ -113,7 +141,7 @@ fun ToolsHubScreen(
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     item {
-      Text("Business Tools & Accounting", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
+      Text(strings.navTools, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
     }
     items(cards) { entry ->
       Card(
@@ -143,11 +171,24 @@ private data class ToolEntry(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SmartCalculatorScreen(onBack: () -> Unit) {
+fun SmartCalculatorScreen(
+  onBack: () -> Unit,
+  soundEnabled: Boolean = true,
+  strings: AppStrings = AppLocalization.forLang("en"),
+) {
+  val view = LocalView.current
+  val haptic = LocalHapticFeedback.current
   var display by remember { mutableStateOf("0") }
   var pendingOp by remember { mutableStateOf<String?>(null) }
   var operand by remember { mutableStateOf<Double?>(null) }
   var resetNext by remember { mutableStateOf(false) }
+
+  fun playClickFeedback() {
+    if (soundEnabled) {
+      runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
+      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+  }
 
   fun currentNum(): Double = display.toDoubleOrNull() ?: 0.0
   fun formatNum(v: Double): String {
@@ -185,6 +226,7 @@ fun SmartCalculatorScreen(onBack: () -> Unit) {
   }
 
   fun applyGst(pct: Double, add: Boolean) {
+    playClickFeedback()
     val cur = currentNum()
     val res = if (add) cur * (1.0 + pct / 100.0) else cur / (1.0 + pct / 100.0)
     display = formatNum(res)
@@ -194,7 +236,7 @@ fun SmartCalculatorScreen(onBack: () -> Unit) {
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Smart GST Calculator") },
+        title = { Text(strings.calculator) },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
@@ -250,6 +292,7 @@ fun SmartCalculatorScreen(onBack: () -> Unit) {
             val isAction = key in listOf("C", "⌫", "%", "÷", "×", "-", "+", "=")
             Button(
               onClick = {
+                playClickFeedback()
                 when (key) {
                   "C" -> { display = "0"; operand = null; pendingOp = null }
                   "⌫" -> display = if (display.length > 1) display.dropLast(1) else "0"
@@ -278,11 +321,12 @@ fun RecycleBinScreen(
   onBack: () -> Unit,
   onRecover: (String) -> Unit,
   onPurge: (String) -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Recycle Bin (${deletedInvoices.size})") },
+        title = { Text("${strings.recycleBin} (${deletedInvoices.size})") },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
@@ -433,7 +477,8 @@ fun InvoiceThemePickerSheet(
           val c = Color(android.graphics.Color.parseColor(hex))
           Box(
             modifier =
-              Modifier.size(34.dp)
+              Modifier.minimumInteractiveComponentSize()
+                .size(36.dp)
                 .clip(CircleShape)
                 .background(c)
                 .clickable { selectedColor = hex }

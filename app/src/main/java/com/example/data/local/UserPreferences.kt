@@ -81,10 +81,30 @@ class UserPreferences(context: Context) {
     appContext.dataStore.edit { prefs -> prefs[printerMacKey] = mac }
   }
 
+  private fun activeStaffKey(businessId: String) = stringPreferencesKey("active_staff_$businessId")
+  private val appPinLockKey = booleanPreferencesKey("app_pin_lock")
+
   val thermalWidthMm: Flow<Int> =
     appContext.dataStore.data.map { prefs -> prefs[thermalWidthKey] ?: 80 }
 
   suspend fun setThermalWidthMm(mm: Int) {
     appContext.dataStore.edit { prefs -> prefs[thermalWidthKey] = mm }
+  }
+
+  val appPinLockEnabled: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[appPinLockKey] ?: false }
+
+  suspend fun setAppPinLockEnabled(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[appPinLockKey] = enabled }
+  }
+
+  fun activeStaffId(businessId: String): Flow<String?> =
+    appContext.dataStore.data.map { prefs -> prefs[activeStaffKey(businessId)] }
+
+  suspend fun setActiveStaffId(businessId: String, staffId: String?) {
+    appContext.dataStore.edit { prefs ->
+      if (staffId.isNullOrBlank()) prefs.remove(activeStaffKey(businessId))
+      else prefs[activeStaffKey(businessId)] = staffId
+    }
   }
 }

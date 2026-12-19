@@ -48,6 +48,7 @@ object IndianStates {
     )
 
   private val gstinRegex = Regex("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
+  private val panRegex = Regex("^[A-Z]{5}[0-9]{4}[A-Z]{1}$")
 
   fun findByCode(code: String): IndianState? = all.firstOrNull { it.code == code.trim() }
 
@@ -55,6 +56,19 @@ object IndianStates {
     val clean = gstin.trim().uppercase()
     if (clean.length < 2) return null
     return findByCode(clean.substring(0, 2))
+  }
+
+  fun extractPanFromGstin(gstin: String): String? {
+    val clean = gstin.trim().uppercase()
+    if (clean.length < 12) return null
+    val candidate = clean.substring(2, 12)
+    return if (panRegex.matches(candidate)) candidate else null
+  }
+
+  fun isValidPan(pan: String): Boolean {
+    val clean = pan.trim().uppercase()
+    if (clean.isEmpty()) return true
+    return panRegex.matches(clean)
   }
 
   fun isValidGstin(gstin: String): Boolean {

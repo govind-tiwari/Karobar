@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -26,13 +27,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -47,6 +53,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,13 +77,19 @@ import com.example.domain.GstCalculator
 import com.example.domain.IndianStates
 import com.example.ocr.DeviceContactEntry
 import com.example.ocr.OnDeviceOcrAndVoiceParser
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.IndianStatePicker
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,9 +130,31 @@ fun PartiesScreen(
     shippingAddress: String,
     notes: String,
   ) -> Unit)? = null,
+  onSavePartyFull: ((
+    existingId: String?,
+    name: String,
+    partyType: String,
+    phone: String,
+    email: String,
+    gstin: String,
+    stateCode: String,
+    billingAddress: String,
+    openingBalancePaise: Long,
+    creditLimitPaise: Long,
+    pan: String,
+    creditPeriodDays: Int,
+    categoryId: String,
+    shippingAddress: String,
+    notes: String,
+    dobMs: Long?,
+    contactPerson: String,
+    customFieldsJson: String,
+  ) -> Unit)? = null,
   onImportDeviceContacts: (List<DeviceContactEntry>) -> Unit = {},
   onImportPartiesCsv: (String) -> Unit = {},
   onShowMessage: (String) -> Unit = {},
+  onCreateCategory: ((String) -> Unit)? = null,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -192,7 +227,7 @@ fun PartiesScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text("Parties & Khata", style = MaterialTheme.typography.headlineSmall)
+          Text(strings.partiesTitle, style = MaterialTheme.typography.headlineSmall)
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             IconButton(
               onClick = {
@@ -218,7 +253,7 @@ fun PartiesScreen(
               containerColor = MaterialTheme.colorScheme.primary,
               modifier = Modifier.testTag("add_party_fab"),
             ) {
-              Icon(Icons.Filled.Add, contentDescription = "Add Party")
+              Icon(Icons.Filled.Add, contentDescription = strings.addParty)
             }
           }
         }
@@ -226,7 +261,7 @@ fun PartiesScreen(
         OutlinedTextField(
           value = query,
           onValueChange = { query = it },
-          placeholder = { Text("Search name, phone, or GSTIN") },
+          placeholder = { Text(strings.searchPartiesHint) },
           leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
           singleLine = true,
           shape = RoundedCornerShape(14.dp),
@@ -238,11 +273,11 @@ fun PartiesScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           listOf(
-            "ALL" to "All",
-            "CUSTOMER" to "Customers",
-            "SUPPLIER" to "Suppliers",
-            "COLLECT" to "To Collect",
-            "PAY" to "To Pay",
+            "ALL" to strings.allLabel,
+            "CUSTOMER" to strings.customersLabel,
+            "SUPPLIER" to strings.suppliersLabel,
+            "COLLECT" to strings.toCollect,
+            "PAY" to strings.toPay,
           ).forEach { (key, label) ->
             FilterChip(
               selected = filter == key,
@@ -257,9 +292,9 @@ fun PartiesScreen(
     if (filtered.isEmpty()) {
       item {
         EmptyLedgerCard(
-          title = if (parties.isEmpty()) "No parties yet" else "No matching parties",
+          title = if (parties.isEmpty()) strings.noPartiesYet else "No matching parties",
           subtitle = "Add customers and suppliers with their GSTIN and opening balance.",
-          actionLabel = "Add First Party",
+          actionLabel = strings.addParty,
           onAction = { showAddSheet = true },
           modifier = Modifier.widthIn(max = 720.dp),
         )
@@ -297,6 +332,7 @@ fun PartiesScreen(
               Spacer(modifier = Modifier.height(4.dp))
               val sub =
                 buildList {
+                  if (party.contactPerson.isNotBlank()) add(party.contactPerson)
                   if (party.phone.isNotBlank()) add(party.phone)
                   if (party.gstin.isNotBlank()) add(party.gstin) else add(party.stateName)
                 }.joinToString(" • ")
@@ -357,6 +393,15 @@ fun PartiesScreen(
           onConsumeInitialAddSheet()
         }
       } else null,
+      onSaveFull = if (onSavePartyFull != null) {
+        { name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit, pan, days, catId, shipAddr, notes, dobMs, contactPerson, customJson ->
+          onSavePartyFull(null, name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit, pan, days, catId, shipAddr, notes, dobMs, contactPerson, customJson)
+          showAddSheet = false
+          onConsumeInitialAddSheet()
+        }
+      } else null,
+      onCreateCategory = onCreateCategory,
+      strings = strings,
     )
   }
 
@@ -448,13 +493,41 @@ fun PartyEditorBottomSheet(
     shippingAddress: String,
     notes: String,
   ) -> Unit)? = null,
+  onSaveFull: ((
+    name: String,
+    partyType: String,
+    phone: String,
+    email: String,
+    gstin: String,
+    stateCode: String,
+    billingAddress: String,
+    openingBalancePaise: Long,
+    creditLimitPaise: Long,
+    pan: String,
+    creditPeriodDays: Int,
+    categoryId: String,
+    shippingAddress: String,
+    notes: String,
+    dobMs: Long?,
+    contactPerson: String,
+    customFieldsJson: String,
+  ) -> Unit)? = null,
+  onCreateCategory: ((String) -> Unit)? = null,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var showCreateCatDialog by remember { mutableStateOf(false) }
+  var showDobPicker by remember { mutableStateOf(false) }
+  var showDiscardConfirm by remember { mutableStateOf(false) }
+  var showValidationError by remember { mutableStateOf(false) }
   val scope = rememberCoroutineScope()
+  val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
+
   var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
   var partyType by remember(existing) { mutableStateOf(existing?.partyType ?: "CUSTOMER") }
   var phone by remember(existing) { mutableStateOf(existing?.phone ?: "") }
   var email by remember(existing) { mutableStateOf(existing?.email ?: "") }
+  var contactPerson by remember(existing) { mutableStateOf(existing?.contactPerson ?: "") }
   var gstin by remember(existing) { mutableStateOf(existing?.gstin ?: "") }
   var stateCode by remember(existing) {
     mutableStateOf(existing?.stateCode ?: defaultStateCode)
@@ -469,6 +542,21 @@ fun PartyEditorBottomSheet(
   }
   var categoryId by remember(existing) { mutableStateOf(existing?.categoryId ?: "") }
   var notes by remember(existing) { mutableStateOf(existing?.notes ?: "") }
+  var dobMs by remember(existing) { mutableStateOf(existing?.dobMs) }
+
+  val customFields = remember(existing) {
+    mutableStateListOf<Pair<String, String>>().apply {
+      if (!existing?.customFieldsJson.isNullOrBlank()) {
+        runCatching {
+          val obj = JSONObject(existing!!.customFieldsJson)
+          obj.keys().forEach { k -> add(k to obj.optString(k)) }
+        }
+      }
+    }
+  }
+  var newFieldKey by remember { mutableStateOf("") }
+  var newFieldValue by remember { mutableStateOf("") }
+
   var openingBalanceDirection by remember(existing) {
     mutableStateOf(if ((existing?.openingBalancePaise ?: 0L) < 0L) "PAY" else "COLLECT")
   }
@@ -487,7 +575,23 @@ fun PartyEditorBottomSheet(
     )
   }
 
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+  val isDirty =
+    name != (existing?.name ?: "") ||
+      phone != (existing?.phone ?: "") ||
+      gstin != (existing?.gstin ?: "") ||
+      address != (existing?.billingAddress ?: "") ||
+      shippingAddress != (existing?.shippingAddress ?: "") ||
+      contactPerson != (existing?.contactPerson ?: "") ||
+      notes != (existing?.notes ?: "")
+
+  BackHandler {
+    if (isDirty) showDiscardConfirm = true else onDismiss()
+  }
+
+  ModalBottomSheet(
+    onDismissRequest = { if (isDirty) showDiscardConfirm = true else onDismiss() },
+    sheetState = sheetState,
+  ) {
     Column(
       modifier =
         Modifier.fillMaxWidth()
@@ -502,8 +606,15 @@ fun PartyEditorBottomSheet(
 
       OutlinedTextField(
         value = name,
-        onValueChange = { name = it },
+        onValueChange = {
+          name = it
+          if (it.isNotBlank()) showValidationError = false
+        },
         label = { Text("Party / Business Name *") },
+        isError = showValidationError && name.isBlank(),
+        supportingText = {
+          if (showValidationError && name.isBlank()) Text("Party name is required")
+        },
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("party_name_input"),
       )
@@ -533,6 +644,7 @@ fun PartyEditorBottomSheet(
           value = email,
           onValueChange = { email = it },
           label = { Text("Email") },
+          isError = showValidationError && email.isNotBlank() && !email.contains("@"),
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
           singleLine = true,
           modifier = Modifier.weight(1f),
@@ -540,14 +652,29 @@ fun PartyEditorBottomSheet(
       }
 
       OutlinedTextField(
+        value = contactPerson,
+        onValueChange = { contactPerson = it.take(120) },
+        label = { Text("Contact Person (Optional)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("party_contact_person_input"),
+      )
+
+      OutlinedTextField(
         value = gstin,
         onValueChange = { raw ->
           val upper = raw.uppercase().take(15)
           gstin = upper
           IndianStates.fromGstin(upper)?.let { matched -> stateCode = matched.code }
+          val autoPan = IndianStates.extractPanFromGstin(upper).orEmpty()
+          if (autoPan.isNotBlank() && pan.isBlank()) pan = autoPan
         },
         label = { Text("Party GSTIN (Optional)") },
         isError = gstin.isNotBlank() && !IndianStates.isValidGstin(gstin),
+        supportingText = {
+          if (gstin.isNotBlank() && !IndianStates.isValidGstin(gstin)) {
+            Text("Invalid 15-character GSTIN format")
+          }
+        },
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("party_gstin_input"),
@@ -596,11 +723,26 @@ fun PartyEditorBottomSheet(
         modifier = Modifier.fillMaxWidth(),
       )
 
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+          value = shippingAddress,
+          onValueChange = { shippingAddress = it },
+          label = { Text("Shipping Address") },
+          maxLines = 2,
+          modifier = Modifier.weight(1f).testTag("party_shipping_input"),
+        )
+        if (address.isNotBlank() && shippingAddress.isBlank()) {
+          TextButton(onClick = { shippingAddress = address }) {
+            Text("Same")
+          }
+        }
+      }
+
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
           value = pan,
           onValueChange = { pan = it.uppercase().take(10) },
-          label = { Text("PAN (Optional)") },
+          label = { Text("PAN (Auto/Optional)") },
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -614,16 +756,48 @@ fun PartyEditorBottomSheet(
         )
       }
 
-      if (categories.isNotEmpty()) {
+      // Birthday / Anniversary Date Picker
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Icon(Icons.Filled.Cake, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Text(
+            text = dobMs?.let { "DOB / Anniversary: ${dateFmt.format(Date(it))}" } ?: "Birthday / Anniversary (Optional)",
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+        Row {
+          if (dobMs != null) {
+            TextButton(onClick = { dobMs = null }) { Text("Clear") }
+          }
+          TextButton(onClick = { showDobPicker = true }) {
+            Text(if (dobMs == null) "Pick Date" else "Change")
+          }
+        }
+      }
+
+      val partyCats = categories.filter { it.categoryType == "PARTY" }
+      if (partyCats.isNotEmpty() || onCreateCategory != null) {
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          categories.filter { it.categoryType == "PARTY" }.forEach { cat ->
+          partyCats.forEach { cat ->
             FilterChip(
               selected = categoryId == cat.id,
               onClick = { categoryId = if (categoryId == cat.id) "" else cat.id },
               label = { Text(cat.name) },
+            )
+          }
+          if (onCreateCategory != null) {
+            FilterChip(
+              selected = false,
+              onClick = { showCreateCatDialog = true },
+              label = { Text(strings.createCategory) },
+              modifier = Modifier.testTag("create_party_category_chip"),
             )
           }
         }
@@ -660,12 +834,89 @@ fun PartyEditorBottomSheet(
         }
       }
 
+      OutlinedTextField(
+        value = notes,
+        onValueChange = { notes = it },
+        label = { Text("Internal Notes (Optional)") },
+        maxLines = 2,
+        modifier = Modifier.fillMaxWidth().testTag("party_notes_input"),
+      )
+
+      // Custom key-value fields (M-C01)
+      Text("Custom Fields (${customFields.size})", style = MaterialTheme.typography.labelLarge)
+      customFields.forEachIndexed { idx, (k, v) ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("$k: $v", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+          IconButton(onClick = { customFields.removeAt(idx) }) {
+            Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove custom field")
+          }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+          value = newFieldKey,
+          onValueChange = { newFieldKey = it.take(30) },
+          label = { Text("Label (e.g. DL No)") },
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+          value = newFieldValue,
+          onValueChange = { newFieldValue = it.take(60) },
+          label = { Text("Value") },
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+        )
+        TextButton(
+          onClick = {
+            if (newFieldKey.isNotBlank() && newFieldValue.isNotBlank()) {
+              customFields.add(newFieldKey.trim() to newFieldValue.trim())
+              newFieldKey = ""
+              newFieldValue = ""
+            }
+          }
+        ) { Text("Add") }
+      }
+
       Button(
         onClick = {
+          if (name.isBlank() || (gstin.isNotBlank() && !IndianStates.isValidGstin(gstin))) {
+            showValidationError = true
+            return@Button
+          }
           val openMag = GstCalculator.parseRupeesToPaise(openingRupees)
           val signedOpen = if (openingBalanceDirection == "PAY") -openMag else openMag
           val creditPaise = GstCalculator.parseRupeesToPaise(creditLimitRupees)
-          if (onSaveExtended != null) {
+          val resolvedPan = pan.trim().uppercase().ifBlank { IndianStates.extractPanFromGstin(gstin).orEmpty() }
+          val customJson =
+            if (customFields.isEmpty()) ""
+            else JSONObject().apply { customFields.forEach { (k, v) -> put(k, v) } }.toString()
+
+          if (onSaveFull != null) {
+            onSaveFull(
+              name,
+              partyType,
+              phone,
+              email,
+              gstin,
+              stateCode,
+              address,
+              signedOpen,
+              creditPaise,
+              resolvedPan,
+              creditPeriodText.toIntOrNull() ?: 0,
+              categoryId,
+              shippingAddress,
+              notes,
+              dobMs,
+              contactPerson,
+              customJson,
+            )
+          } else if (onSaveExtended != null) {
             onSaveExtended(
               name,
               partyType,
@@ -676,7 +927,7 @@ fun PartyEditorBottomSheet(
               address,
               signedOpen,
               creditPaise,
-              pan,
+              resolvedPan,
               creditPeriodText.toIntOrNull() ?: 0,
               categoryId,
               shippingAddress,
@@ -693,5 +944,71 @@ fun PartyEditorBottomSheet(
       }
       Spacer(modifier = Modifier.height(16.dp))
     }
+  }
+
+  if (showDobPicker) {
+    val pickerState = rememberDatePickerState(initialSelectedDateMillis = dobMs)
+    DatePickerDialog(
+      onDismissRequest = { showDobPicker = false },
+      confirmButton = {
+        TextButton(onClick = {
+          dobMs = pickerState.selectedDateMillis
+          showDobPicker = false
+        }) { Text(strings.saveLabel) }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDobPicker = false }) { Text(strings.cancelLabel) }
+      },
+    ) {
+      DatePicker(state = pickerState)
+    }
+  }
+
+  if (showDiscardConfirm) {
+    AlertDialog(
+      onDismissRequest = { showDiscardConfirm = false },
+      title = { Text("Discard Unsaved Changes?") },
+      text = { Text("You have unsaved party details. Leave without saving?") },
+      confirmButton = {
+        TextButton(onClick = {
+          showDiscardConfirm = false
+          onDismiss()
+        }) { Text("Discard") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDiscardConfirm = false }) { Text("Keep Editing") }
+      },
+    )
+  }
+
+  if (showCreateCatDialog && onCreateCategory != null) {
+    var catName by remember { mutableStateOf("") }
+    AlertDialog(
+      onDismissRequest = { showCreateCatDialog = false },
+      title = { Text("Create Party Category") },
+      text = {
+        OutlinedTextField(
+          value = catName,
+          onValueChange = { catName = it },
+          label = { Text("Category Name *") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("party_category_name_input"),
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (catName.isNotBlank()) {
+              onCreateCategory(catName.trim())
+              showCreateCatDialog = false
+            }
+          },
+          modifier = Modifier.testTag("confirm_create_party_category"),
+        ) { Text(strings.saveLabel) }
+      },
+      dismissButton = {
+        TextButton(onClick = { showCreateCatDialog = false }) { Text(strings.cancelLabel) }
+      },
+    )
   }
 }

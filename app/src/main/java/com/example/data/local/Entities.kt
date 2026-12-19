@@ -42,6 +42,11 @@ data class BusinessEntity(
   val themeColorHex: String = "#1E3A5F",
   val loyaltyEnabled: Boolean = false,
   val loyaltyPointsPer100Rs: Int = 1,
+  val allowNegativeStock: Boolean = false,
+  val pinHash: String = "",
+  val referralCode: String = "",
+  val referredByCode: String = "",
+  val lastResetAtMs: Long? = null,
 )
 
 @Entity(
@@ -72,6 +77,8 @@ data class PartyEntity(
   val loyaltyPoints: Long = 0L,
   val dobMs: Long? = null,
   val notes: String = "",
+  val contactPerson: String = "",
+  val customFieldsJson: String = "",
 )
 
 @Entity(
@@ -107,6 +114,8 @@ data class ItemEntity(
   val batchNo: String = "",
   val expiryMs: Long? = null,
   val serialTracking: Boolean = false,
+  val imageUri: String = "",
+  val purchaseTaxInclusive: Boolean = false,
 )
 
 @Entity(
@@ -151,6 +160,12 @@ data class InvoiceEntity(
   val exchangeRateMicros: Long = 1_000_000L,
   val godownId: String = "",
   val deletedAtMs: Long? = null,
+  val shippingAddress: String = "",
+  val poNumber: String = "",
+  val ewayBillNo: String = "",
+  val vehicleNo: String = "",
+  val transporterName: String = "",
+  val transportDistanceKm: Int = 0,
 )
 
 @Entity(
@@ -217,6 +232,9 @@ data class PaymentEntity(
   val tdsPaise: Long = 0L,
   val accountId: String = "",
   val allocationsJson: String = "",
+  val chequeStatus: String = "CLEARED", // PENDING, CLEARED, BOUNCED
+  val chequeDateMs: Long? = null,
+  val bankName: String = "",
 )
 
 @Entity(
@@ -261,6 +279,9 @@ data class ItemGodownStockEntity(
   val itemId: String,
   val godownId: String,
   val qtyMilli: Long = 0L,
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
 @Entity(
@@ -299,6 +320,9 @@ data class ItemSerialEntity(
   val status: String = "IN_STOCK", // IN_STOCK, SOLD, RETURNED
   val purchaseVoucherId: String = "",
   val saleVoucherId: String = "",
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
 @Entity(
@@ -312,6 +336,9 @@ data class PartyItemPriceEntity(
   val partyId: String,
   val itemId: String,
   val customPricePaise: Long,
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
 @Entity(
@@ -322,7 +349,7 @@ data class BankAccountEntity(
   @PrimaryKey val id: String,
   val userId: String,
   val businessId: String,
-  val accountType: String, // "CASH", "BANK", "UPI"
+  val accountType: String, // "CASH", "BANK", "UPI", "LOAN"
   val aliasName: String,
   val accountNoMasked: String = "",
   val ifsc: String = "",
@@ -396,6 +423,9 @@ data class PartyReminderEntity(
   val notes: String = "",
   val remindAtMs: Long,
   val completed: Boolean = false,
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )
 
 @Entity(
@@ -410,4 +440,70 @@ data class VoucherSequenceEntity(
   val fiscalYear: String,
   val prefix: String,
   val nextSeq: Long = 1L,
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+  tableName = "recurring_templates",
+  indices = [Index("businessId"), Index("userId")],
+)
+data class RecurringTemplateEntity(
+  @PrimaryKey val id: String,
+  val userId: String,
+  val businessId: String,
+  val title: String,
+  val partyId: String,
+  val partyName: String,
+  val voucherType: String = "SALES_INVOICE",
+  val frequency: String = "MONTHLY", // DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY
+  val intervalCount: Int = 1,
+  val nextRunMs: Long,
+  val lastRunMs: Long? = null,
+  val active: Boolean = true,
+  val linesJson: String,
+  val notes: String = "",
+  val autoSendReminder: Boolean = false,
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+  tableName = "staff_members",
+  indices = [Index("businessId"), Index("userId")],
+)
+data class StaffMemberEntity(
+  @PrimaryKey val id: String,
+  val userId: String,
+  val businessId: String,
+  val name: String,
+  val phone: String = "",
+  val role: String = "CASHIER", // ADMIN, MANAGER, CASHIER, ACCOUNTANT
+  val pinHash: String = "",
+  val active: Boolean = true,
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+  tableName = "audit_logs",
+  indices = [Index("businessId"), Index("userId")],
+)
+data class AuditLogEntity(
+  @PrimaryKey val id: String,
+  val userId: String,
+  val businessId: String,
+  val staffId: String = "",
+  val staffName: String = "Owner",
+  val action: String,
+  val entityType: String,
+  val entityId: String = "",
+  val summary: String,
+  val occurredAtMs: Long = System.currentTimeMillis(),
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
 )

@@ -3,6 +3,7 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AuditLogEntity
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
 import com.example.data.local.CashBankTxnEntity
@@ -21,6 +22,8 @@ import com.example.data.local.PartyItemPriceEntity
 import com.example.data.local.PartyReminderEntity
 import com.example.data.local.PaymentAllocationInput
 import com.example.data.local.PaymentEntity
+import com.example.data.local.RecurringTemplateEntity
+import com.example.data.local.StaffMemberEntity
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.SyncStatus
 import com.example.data.local.UserPreferences
@@ -29,9 +32,15 @@ import com.example.data.remote.FirestoreSyncRepository
 import com.example.data.remote.FreePublicApis
 import com.example.data.remote.SyncSummary
 import com.example.domain.BackupAndImportManager
+import com.example.domain.BankStatementRow
 import com.example.domain.GstCalculator
 import com.example.domain.IndianStates
 import com.example.domain.InvoiceLineInput
+import com.example.domain.PinSecurityHelper
+import com.example.domain.RecurringLineSpec
+import com.example.domain.RecurringScheduleHelper
+import com.example.domain.ReportsAndComplianceEngine
+import com.example.domain.StaffRole
 import com.example.domain.SupportedCurrencies
 import com.example.domain.VoucherType
 import com.example.ocr.DeviceContactEntry
@@ -43,11 +52,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 data class PartyWithBalance(
   val party: PartyEntity,
@@ -225,6 +236,48 @@ class LekhaViewModel(
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+  val recurringTemplates: StateFlow<List<RecurringTemplateEntity>> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(emptyList()) else dao.observeRecurringTemplates(currentUserId, bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val staffMembers: StateFlow<List<StaffMemberEntity>> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(emptyList()) else dao.observeStaffMembers(currentUserId, bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val auditLogs: StateFlow<List<AuditLogEntity>> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(emptyList()) else dao.observeAuditLogs(currentUserId, bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val appPinLockEnabled: StateFlow<Boolean> =
+    prefs.appPinLockEnabled
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+  val activeStaffId: StateFlow<String?> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(null) else prefs.activeStaffId(bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+  val activeStaffMember: StateFlow<StaffMemberEntity?> =
+    combine(staffMembers, activeStaffId) { list, id ->
+      if (id.isNullOrBlank()) null else list.firstOrNull { it.id == id && it.active }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+  val activeStaffRole: StateFlow<StaffRole> =
+    activeStaffMember
+      .map { staff -> StaffRole.fromCode(staff?.role) }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), StaffRole.ADMIN)
+
   val partiesWithBalance: StateFlow<List<PartyWithBalance>> =
     combine(rawParties, invoices, payments) { partyList, invList, payList ->
       val activeInvoices = invList.filter { it.invoice.status != "CANCELLED" }
@@ -235,7 +288,8 @@ class LekhaViewModel(
             val sign = VoucherType.fromCode(iw.invoice.voucherType).partyBalanceSign
             sign.toLong() * iw.invoice.grandTotalPaise
           }
-        val partyPays = payList.filter { it.partyId == party.id }
+        // Only CLEARED cheques/payments affect party outstanding balance (P-F01)
+        val partyPays = payList.filter { it.partyId == party.id && it.chequeStatus == "CLEARED" }
         val paidIn = partyPays.filter { it.direction == "IN" }.sumOf { it.amountPaise }
         val paidOut = partyPays.filter { it.direction == "OUT" }.sumOf { it.amountPaise }
         val balance = party.openingBalancePaise + billedSigned - paidIn + paidOut
@@ -311,6 +365,17 @@ class LekhaViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DashboardMetrics())
 
   init {
+    viewModelScope.launch {
+      val cachedJson = prefs.cachedFxRatesJson.first()
+      if (cachedJson.isNotBlank()) {
+        runCatching {
+          val obj = JSONObject(cachedJson)
+          val restored = mutableMapOf<String, Double>()
+          obj.keys().forEach { k -> restored[k] = obj.optDouble(k, 1.0) }
+          if (restored.isNotEmpty()) _fxRates.value = restored
+        }
+      }
+    }
     syncNow(silent = true)
   }
 
@@ -338,8 +403,9 @@ class LekhaViewModel(
           prefs.setLastSyncMs(currentUserId, summary.syncedAtMs)
           _syncState.value = SyncUiState.Synced(summary)
           if (!silent) {
+            val conflictNote = if (summary.conflictCount > 0) ", ${summary.conflictCount} resolved" else ""
             _snackbarMessage.value =
-              "Cloud sync complete (${summary.pushedCount} uploaded, ${summary.pulledCount} restored)"
+              "Cloud sync complete (${summary.pushedCount} uploaded, ${summary.pulledCount} restored$conflictNote)"
           }
         },
         onFailure = { error ->
@@ -359,9 +425,12 @@ class LekhaViewModel(
       FreePublicApis.fetchInrRates().fold(
         onSuccess = { map ->
           _fxRates.value = map
-          _snackbarMessage.value = "Exchange rates updated (${map.size} currencies)"
+          val obj = JSONObject()
+          map.forEach { (k, v) -> obj.put(k, v) }
+          prefs.setCachedFxRatesJson(obj.toString())
+          _snackbarMessage.value = "Exchange rates updated & cached (${map.size} currencies)"
         },
-        onFailure = { _snackbarMessage.value = "Using offline FX rates" },
+        onFailure = { _snackbarMessage.value = "Using cached offline FX rates" },
       )
     }
   }
@@ -380,6 +449,8 @@ class LekhaViewModel(
     nextInvoiceNumber: Long,
     upiId: String,
     terms: String,
+    referredByCode: String = "",
+    allowNegativeStock: Boolean = false,
     onDone: () -> Unit = {},
   ) {
     val cleanName = legalName.trim()
@@ -397,6 +468,9 @@ class LekhaViewModel(
       val existing = existingId?.let { dao.getBusinessById(it) }
       val id = existingId ?: LekhaDao.newId()
       val now = System.currentTimeMillis()
+      val refCode =
+        existing?.referralCode?.takeIf { it.isNotBlank() }
+          ?: "LB-${id.replace("-", "").take(6).uppercase()}"
       val entity =
         (existing ?: BusinessEntity(id = id, userId = currentUserId, legalName = cleanName)).copy(
           id = id,
@@ -414,13 +488,15 @@ class LekhaViewModel(
           nextInvoiceNumber = nextInvoiceNumber.coerceAtLeast(1L),
           upiId = upiId.trim().take(100),
           termsAndConditions = terms.trim().take(500),
+          allowNegativeStock = existing?.allowNegativeStock ?: allowNegativeStock,
+          referralCode = refCode,
+          referredByCode = referredByCode.trim().uppercase().take(24).ifBlank { existing?.referredByCode ?: "" },
           deleted = false,
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = now,
         )
       dao.upsertBusiness(entity)
       if (existing == null) {
-        // Seed default Cash account and Main Godown for new business
         dao.upsertBankAccount(
           BankAccountEntity(
             id = LekhaDao.newId(),
@@ -444,6 +520,7 @@ class LekhaViewModel(
         )
       }
       prefs.setActiveBusinessId(currentUserId, id)
+      recordAuditInternal(id, if (existingId == null) "CREATE_BUSINESS" else "UPDATE_BUSINESS", "Business", id, cleanName)
       syncNow(silent = true)
       _snackbarMessage.value = if (existingId == null) "Business created" else "Business updated"
       onDone()
@@ -460,6 +537,8 @@ class LekhaViewModel(
     loyaltyPointsPer100Rs: Int? = null,
     fyStartMonth: Int? = null,
     gstRegType: String? = null,
+    allowNegativeStock: Boolean? = null,
+    referredByCode: String? = null,
   ) {
     val biz = activeBusiness.value ?: return
     viewModelScope.launch {
@@ -474,12 +553,96 @@ class LekhaViewModel(
           loyaltyPointsPer100Rs = loyaltyPointsPer100Rs ?: biz.loyaltyPointsPer100Rs,
           fyStartMonth = fyStartMonth ?: biz.fyStartMonth,
           gstRegType = gstRegType ?: biz.gstRegType,
+          allowNegativeStock = allowNegativeStock ?: biz.allowNegativeStock,
+          referredByCode = referredByCode?.trim()?.uppercase()?.take(24) ?: biz.referredByCode,
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = System.currentTimeMillis(),
         )
       )
       syncNow(silent = true)
       _snackbarMessage.value = "Business preferences updated"
+    }
+  }
+
+  fun setBusinessPinLock(pin: String) {
+    val biz = activeBusiness.value ?: return
+    val clean = pin.trim()
+    if (clean.length < 4) {
+      _snackbarMessage.value = "Enter at least a 4-digit PIN"
+      return
+    }
+    viewModelScope.launch {
+      val hash = PinSecurityHelper.hashPin(clean)
+      dao.upsertBusiness(
+        biz.copy(
+          pinHash = hash,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      prefs.setAppPinLockEnabled(true)
+      recordAuditInternal(biz.id, "SET_PIN_LOCK", "Business", biz.id, "App PIN lock enabled")
+      syncNow(silent = true)
+      _snackbarMessage.value = "App PIN lock enabled"
+    }
+  }
+
+  fun disableBusinessPinLock() {
+    val biz = activeBusiness.value ?: return
+    viewModelScope.launch {
+      dao.upsertBusiness(
+        biz.copy(
+          pinHash = "",
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      prefs.setAppPinLockEnabled(false)
+      recordAuditInternal(biz.id, "DISABLE_PIN_LOCK", "Business", biz.id, "App PIN lock disabled")
+      syncNow(silent = true)
+      _snackbarMessage.value = "App PIN lock disabled"
+    }
+  }
+
+  fun verifyBusinessPin(pin: String): Boolean {
+    val hash = activeBusiness.value?.pinHash.orEmpty()
+    return PinSecurityHelper.verifyPin(pin, hash)
+  }
+
+  fun resetActiveBusinessData(onDone: () -> Unit = {}) {
+    val biz = activeBusiness.value ?: return
+    if (!activeStaffRole.value.canManageBusinessSettings) {
+      _snackbarMessage.value = "Only Admin/Owner can reset business data"
+      return
+    }
+    viewModelScope.launch {
+      dao.resetBusinessOperationalDataAtomically(biz.id)
+      val now = System.currentTimeMillis()
+      dao.upsertBankAccount(
+        BankAccountEntity(
+          id = LekhaDao.newId(),
+          userId = currentUserId,
+          businessId = biz.id,
+          accountType = "CASH",
+          aliasName = "Cash in Hand",
+          isDefault = true,
+          clientUpdatedAtMs = now,
+        )
+      )
+      dao.upsertGodown(
+        GodownEntity(
+          id = LekhaDao.newId(),
+          userId = currentUserId,
+          businessId = biz.id,
+          name = "Main Godown",
+          isDefault = true,
+          clientUpdatedAtMs = now,
+        )
+      )
+      recordAuditInternal(biz.id, "RESET_BUSINESS", "Business", biz.id, "Reset operational business data")
+      syncNow(silent = true)
+      _snackbarMessage.value = "Business transactions & inventory reset cleanly"
+      onDone()
     }
   }
 
@@ -538,6 +701,9 @@ class LekhaViewModel(
     categoryId: String = "",
     shippingAddress: String = "",
     notes: String = "",
+    dobMs: Long? = null,
+    contactPerson: String = "",
+    customFieldsJson: String = "",
     onDone: (PartyEntity) -> Unit = {},
   ) {
     val biz = activeBusiness.value ?: return
@@ -551,6 +717,7 @@ class LekhaViewModel(
       _snackbarMessage.value = "Enter a valid 15-character GSTIN"
       return
     }
+    val derivedPan = pan.trim().uppercase().ifBlank { IndianStates.extractPanFromGstin(cleanGstin).orEmpty() }.take(10)
     val state = IndianStates.findByCode(stateCode) ?: IndianStates.findByCode(biz.stateCode)!!
     viewModelScope.launch {
       val existing = existingId?.let { dao.getPartyById(it) }
@@ -569,16 +736,20 @@ class LekhaViewModel(
           billingAddress = billingAddress.trim().take(300),
           openingBalancePaise = openingBalancePaise,
           creditLimitPaise = creditLimitPaise.coerceAtLeast(0L),
-          pan = pan.trim().uppercase().take(10),
+          pan = derivedPan,
           creditPeriodDays = creditPeriodDays.coerceAtLeast(0),
           categoryId = categoryId,
           shippingAddress = shippingAddress.trim().take(300),
+          dobMs = dobMs,
           notes = notes.trim().take(500),
+          contactPerson = contactPerson.trim().take(120),
+          customFieldsJson = customFieldsJson.take(1000),
           deleted = false,
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = System.currentTimeMillis(),
         )
       dao.upsertParty(party)
+      recordAuditInternal(biz.id, if (existingId == null) "CREATE_PARTY" else "UPDATE_PARTY", "Party", party.id, party.name)
       syncNow(silent = true)
       _snackbarMessage.value = if (existingId == null) "Party added" else "Party updated"
       onDone(party)
@@ -594,6 +765,7 @@ class LekhaViewModel(
           clientUpdatedAtMs = System.currentTimeMillis(),
         )
       )
+      recordAuditInternal(party.businessId, "DELETE_PARTY", "Party", party.id, party.name)
       syncNow(silent = true)
       _snackbarMessage.value = "Party removed"
     }
@@ -622,6 +794,9 @@ class LekhaViewModel(
     altUnitConversionMilli: Long = 1000L,
     batchNo: String = "",
     serialTracking: Boolean = false,
+    expiryMs: Long? = null,
+    imageUri: String = "",
+    purchaseTaxInclusive: Boolean = false,
     onDone: (ItemEntity) -> Unit = {},
   ) {
     val biz = activeBusiness.value ?: return
@@ -657,12 +832,16 @@ class LekhaViewModel(
           altUnit = altUnit.trim().take(20),
           altUnitConversionMilli = altUnitConversionMilli.coerceAtLeast(1L),
           batchNo = batchNo.trim().take(64),
+          expiryMs = expiryMs,
           serialTracking = serialTracking,
+          imageUri = imageUri.take(300),
+          purchaseTaxInclusive = purchaseTaxInclusive,
           deleted = false,
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = System.currentTimeMillis(),
         )
       dao.upsertItem(item)
+      recordAuditInternal(biz.id, if (existingId == null) "CREATE_ITEM" else "UPDATE_ITEM", "Item", item.id, item.name)
       syncNow(silent = true)
       _snackbarMessage.value = if (existingId == null) "Item saved" else "Item updated"
       onDone(item)
@@ -672,9 +851,11 @@ class LekhaViewModel(
   fun adjustItemStock(item: ItemEntity, deltaMilli: Long, remarks: String = "Manual stock adjustment") {
     viewModelScope.launch {
       val now = System.currentTimeMillis()
+      val allowNeg = activeBusiness.value?.allowNegativeStock == true
+      val rawQty = item.stockQtyMilli + deltaMilli
       dao.upsertItem(
         item.copy(
-          stockQtyMilli = (item.stockQtyMilli + deltaMilli).coerceAtLeast(0L),
+          stockQtyMilli = if (allowNeg) rawQty else rawQty.coerceAtLeast(0L),
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = now,
         )
@@ -698,21 +879,31 @@ class LekhaViewModel(
   }
 
   fun bulkUpdateItemsGstRate(itemIds: Set<String>, newTaxRateBps: Int) {
+    bulkUpdateItems(itemIds = itemIds, newTaxRateBps = newTaxRateBps, pricePctDelta = null)
+  }
+
+  fun bulkUpdateItems(itemIds: Set<String>, newTaxRateBps: Int?, pricePctDelta: Double?) {
     if (itemIds.isEmpty()) return
     viewModelScope.launch {
       val now = System.currentTimeMillis()
       for (id in itemIds) {
         val it = dao.getItemById(id) ?: continue
+        val nextSale =
+          if (pricePctDelta != null && pricePctDelta != 0.0) {
+            kotlin.math.round(it.salePricePaise * (1.0 + pricePctDelta / 100.0)).toLong().coerceAtLeast(0L)
+          } else it.salePricePaise
+        val nextRate = newTaxRateBps?.coerceIn(0, 4000) ?: it.taxRateBps
         dao.upsertItem(
           it.copy(
-            taxRateBps = newTaxRateBps.coerceIn(0, 4000),
+            taxRateBps = nextRate,
+            salePricePaise = nextSale,
             syncStatus = SyncStatus.PENDING_UPSERT,
             clientUpdatedAtMs = now,
           )
         )
       }
       syncNow(silent = true)
-      _snackbarMessage.value = "Updated GST rate on ${itemIds.size} items"
+      _snackbarMessage.value = "Bulk updated ${itemIds.size} items"
     }
   }
 
@@ -776,34 +967,80 @@ class LekhaViewModel(
     godownId: String = "",
     accountId: String = "",
     sourceVoucherId: String = "",
+    redeemedLoyaltyPoints: Long = 0L,
+    invoiceDateMs: Long? = null,
+    dueDateMs: Long? = null,
+    shippingAddress: String = "",
+    poNumber: String = "",
+    ewayBillNo: String = "",
+    vehicleNo: String = "",
+    transporterName: String = "",
+    transportDistanceKm: Int = 0,
+    chequeStatus: String = "CLEARED",
+    chequeDateMs: Long? = null,
+    bankName: String = "",
     onCreated: (String) -> Unit,
   ) {
     val biz = activeBusiness.value ?: return
+    if (!activeStaffRole.value.canCreateOrEditVouchers) {
+      _snackbarMessage.value = "Current role (${activeStaffRole.value.label}) has read-only billing access"
+      return
+    }
     if (lines.isEmpty()) {
       _snackbarMessage.value = "Add at least one item to create ${voucherType.shortLabel}"
       return
     }
     viewModelScope.launch {
-      val calc =
+      val isOutward =
+        voucherType != VoucherType.PURCHASE &&
+          voucherType != VoucherType.PURCHASE_ORDER &&
+          voucherType != VoucherType.DEBIT_NOTE
+      val effectiveGst = if (isOutward && biz.gstRegType != "REGULAR") false else gstInvoice
+      val preLoyaltyCalc =
         GstCalculator.calculateInvoice(
           lines = lines,
           businessStateCode = biz.stateCode,
           partyStateCode = party.stateCode,
-          gstInvoice = gstInvoice,
+          gstInvoice = effectiveGst,
           invoiceDiscountPaise = invoiceDiscountPaise,
           additionalChargesPaise = additionalChargesPaise,
           autoRoundOff = autoRoundOff,
           tdsRateBps = tdsRateBps,
           tcsRateBps = tcsRateBps,
         )
-      val clampedPaid =
+      val effectiveRedeemedPts =
+        if (biz.loyaltyEnabled && voucherType == VoucherType.SALES_INVOICE && redeemedLoyaltyPoints > 0L) {
+          val maxByParty = party.loyaltyPoints.coerceAtLeast(0L)
+          val maxByBill = (preLoyaltyCalc.grandTotalPaise / 100L).coerceAtLeast(0L)
+          redeemedLoyaltyPoints.coerceIn(0L, minOf(maxByParty, maxByBill))
+        } else 0L
+
+      val calc =
+        if (effectiveRedeemedPts > 0L) {
+          GstCalculator.calculateInvoice(
+            lines = lines,
+            businessStateCode = biz.stateCode,
+            partyStateCode = party.stateCode,
+            gstInvoice = effectiveGst,
+            invoiceDiscountPaise = invoiceDiscountPaise + (effectiveRedeemedPts * 100L),
+            additionalChargesPaise = additionalChargesPaise,
+            autoRoundOff = autoRoundOff,
+            tdsRateBps = tdsRateBps,
+            tcsRateBps = tcsRateBps,
+          )
+        } else {
+          preLoyaltyCalc
+        }
+      val effectiveChequeStatus = if (paymentMode == "CHEQUE") chequeStatus else "CLEARED"
+      val requestedPaid =
         if (voucherType.partyBalanceSign == 0) 0L
         else paidAtCreationPaise.coerceIn(0L, calc.grandTotalPaise)
+      val invoiceAppliedPaid = if (effectiveChequeStatus == "CLEARED") requestedPaid else 0L
       val status =
         when {
           voucherType.partyBalanceSign == 0 -> "OPEN"
-          calc.grandTotalPaise == 0L || clampedPaid >= calc.grandTotalPaise -> "PAID"
-          clampedPaid > 0L -> "PARTIAL"
+          calc.grandTotalPaise == 0L || invoiceAppliedPaid >= calc.grandTotalPaise -> "PAID"
+          invoiceAppliedPaid > 0L -> "PARTIAL"
           else -> "UNPAID"
         }
 
@@ -834,7 +1071,8 @@ class LekhaViewModel(
       val invNumber = "$prefix${seq.toString().padStart(4, '0')}"
       val invId = LekhaDao.newId()
       val now = System.currentTimeMillis()
-      val dueMs = now + party.creditPeriodDays.coerceAtLeast(1).toLong() * 86_400_000L
+      val effectiveDateMs = invoiceDateMs ?: now
+      val dueMs = dueDateMs ?: (effectiveDateMs + party.creditPeriodDays.coerceAtLeast(1).toLong() * 86_400_000L)
 
       val invEntity =
         InvoiceEntity(
@@ -847,10 +1085,10 @@ class LekhaViewModel(
           partyStateCode = party.stateCode,
           invoiceNumber = invNumber,
           invoiceSeq = seq,
-          invoiceDateMs = now,
+          invoiceDateMs = effectiveDateMs,
           dueDateMs = dueMs,
           supplyType = calc.supplyType.name,
-          gstInvoice = gstInvoice,
+          gstInvoice = effectiveGst,
           subtotalPaise = calc.subtotalPaise,
           discountPaise = calc.totalDiscountPaise,
           additionalChargesPaise = calc.additionalChargesPaise,
@@ -859,9 +1097,13 @@ class LekhaViewModel(
           igstPaise = calc.igstPaise,
           roundOffPaise = calc.roundOffPaise,
           grandTotalPaise = calc.grandTotalPaise,
-          paidPaise = clampedPaid,
+          paidPaise = invoiceAppliedPaid,
           status = status,
-          notes = notes.trim().take(500),
+          notes =
+            listOfNotNull(
+              notes.trim().takeIf { it.isNotEmpty() },
+              if (effectiveRedeemedPts > 0L) "Redeemed $effectiveRedeemedPts loyalty pts" else null,
+            ).joinToString(" • ").take(500),
           deleted = false,
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = now,
@@ -874,6 +1116,12 @@ class LekhaViewModel(
           currencyCode = currencyCode.take(8),
           exchangeRateMicros = (exchangeRate * 1_000_000.0).toLong().coerceAtLeast(1L),
           godownId = godownId,
+          shippingAddress = shippingAddress.trim().take(300),
+          poNumber = poNumber.trim().take(64),
+          ewayBillNo = ewayBillNo.trim().take(48),
+          vehicleNo = vehicleNo.trim().uppercase().take(32),
+          transporterName = transporterName.trim().take(120),
+          transportDistanceKm = transportDistanceKm.coerceAtLeast(0),
         )
 
       val lineEntities =
@@ -904,7 +1152,7 @@ class LekhaViewModel(
 
       val payDirection = if (voucherType in listOf(VoucherType.PURCHASE, VoucherType.CREDIT_NOTE)) "OUT" else "IN"
       val upfrontPayment =
-        if (clampedPaid > 0L) {
+        if (requestedPaid > 0L) {
           PaymentEntity(
             id = LekhaDao.newId(),
             userId = currentUserId,
@@ -914,21 +1162,159 @@ class LekhaViewModel(
             invoiceId = invId,
             direction = payDirection,
             paymentMode = paymentMode,
-            amountPaise = clampedPaid,
-            paymentDateMs = now,
+            amountPaise = requestedPaid,
+            paymentDateMs = effectiveDateMs,
             referenceNo = "",
             notes = "Payment on $invNumber",
             deleted = false,
             syncStatus = SyncStatus.PENDING_UPSERT,
             clientUpdatedAtMs = now,
             accountId = accountId,
+            chequeStatus = effectiveChequeStatus,
+            chequeDateMs = chequeDateMs,
+            bankName = bankName.trim().take(100),
           )
         } else null
 
-      dao.createInvoiceAtomically(invEntity, lineEntities, upfrontPayment)
+      dao.createInvoiceAtomically(
+        invoice = invEntity,
+        lines = lineEntities,
+        upfrontPayment = upfrontPayment,
+        redeemedLoyaltyPoints = effectiveRedeemedPts,
+      )
+      recordAuditInternal(biz.id, "CREATE_VOUCHER", voucherType.code, invId, "$invNumber (${party.name})")
       syncNow(silent = true)
       _snackbarMessage.value = "${voucherType.shortLabel} $invNumber saved"
       onCreated(invId)
+    }
+  }
+
+  fun updateVoucher(
+    invoiceId: String,
+    party: PartyEntity,
+    lines: List<InvoiceLineInput>,
+    gstInvoice: Boolean,
+    invoiceDiscountPaise: Long,
+    additionalChargesPaise: Long,
+    autoRoundOff: Boolean,
+    notes: String,
+    tdsRateBps: Int = 0,
+    tcsRateBps: Int = 0,
+    taxSourceName: String = "",
+    currencyCode: String = "INR",
+    exchangeRate: Double = 1.0,
+    godownId: String = "",
+    invoiceDateMs: Long? = null,
+    dueDateMs: Long? = null,
+    shippingAddress: String = "",
+    poNumber: String = "",
+    ewayBillNo: String = "",
+    vehicleNo: String = "",
+    transporterName: String = "",
+    transportDistanceKm: Int = 0,
+    onUpdated: (String) -> Unit,
+  ) {
+    val biz = activeBusiness.value ?: return
+    if (!activeStaffRole.value.canCreateOrEditVouchers) {
+      _snackbarMessage.value = "Current role cannot edit vouchers"
+      return
+    }
+    if (lines.isEmpty()) {
+      _snackbarMessage.value = "Add at least one line item"
+      return
+    }
+    viewModelScope.launch {
+      val existing = dao.getInvoiceWithLines(invoiceId) ?: return@launch
+      val old = existing.invoice
+      val vType = VoucherType.fromCode(old.voucherType)
+      val isOutward =
+        vType != VoucherType.PURCHASE &&
+          vType != VoucherType.PURCHASE_ORDER &&
+          vType != VoucherType.DEBIT_NOTE
+      val effectiveGst = if (isOutward && biz.gstRegType != "REGULAR") false else gstInvoice
+      val calc =
+        GstCalculator.calculateInvoice(
+          lines = lines,
+          businessStateCode = biz.stateCode,
+          partyStateCode = party.stateCode,
+          gstInvoice = effectiveGst,
+          invoiceDiscountPaise = invoiceDiscountPaise,
+          additionalChargesPaise = additionalChargesPaise,
+          autoRoundOff = autoRoundOff,
+          tdsRateBps = tdsRateBps,
+          tcsRateBps = tcsRateBps,
+        )
+      val newInv =
+        old.copy(
+          partyId = party.id,
+          partyName = party.name,
+          partyGstin = party.gstin,
+          partyStateCode = party.stateCode,
+          invoiceDateMs = invoiceDateMs ?: old.invoiceDateMs,
+          dueDateMs = dueDateMs ?: old.dueDateMs,
+          supplyType = calc.supplyType.name,
+          gstInvoice = effectiveGst,
+          subtotalPaise = calc.subtotalPaise,
+          discountPaise = calc.totalDiscountPaise,
+          additionalChargesPaise = calc.additionalChargesPaise,
+          cgstPaise = calc.cgstPaise,
+          sgstPaise = calc.sgstPaise,
+          igstPaise = calc.igstPaise,
+          roundOffPaise = calc.roundOffPaise,
+          grandTotalPaise = calc.grandTotalPaise,
+          notes = notes.trim().take(500),
+          tdsPaise = calc.tdsPaise,
+          tcsPaise = calc.tcsPaise,
+          taxSourceName = taxSourceName.take(64),
+          cessPaise = calc.cessPaise,
+          currencyCode = currencyCode.take(8),
+          exchangeRateMicros = (exchangeRate * 1_000_000.0).toLong().coerceAtLeast(1L),
+          godownId = godownId,
+          shippingAddress = shippingAddress.trim().take(300),
+          poNumber = poNumber.trim().take(64),
+          ewayBillNo = ewayBillNo.trim().take(48),
+          vehicleNo = vehicleNo.trim().uppercase().take(32),
+          transporterName = transporterName.trim().take(120),
+          transportDistanceKm = transportDistanceKm.coerceAtLeast(0),
+        )
+      val newLineEntities =
+        calc.lines.map { c ->
+          InvoiceLineEntity(
+            id = LekhaDao.newId(),
+            invoiceId = invoiceId,
+            itemId = c.itemId,
+            name = c.name,
+            hsnSac = c.hsnSac,
+            unit = c.unit,
+            qtyMilli = c.qtyMilli,
+            ratePaise = c.ratePaise,
+            discountPaise = c.discountPaise,
+            taxRateBps = c.taxRateBps,
+            taxablePaise = c.taxablePaise,
+            cgstPaise = c.cgstPaise,
+            sgstPaise = c.sgstPaise,
+            igstPaise = c.igstPaise,
+            totalPaise = c.totalPaise,
+            cessPaise = c.cessPaise,
+            freeQtyMilli = c.freeQtyMilli,
+            batchNo = c.batchNo,
+            serialNumbersJson = c.serialNumbersJson,
+            godownId = c.godownId.ifBlank { godownId },
+          )
+        }
+      dao.updateInvoiceAtomically(invoiceId, newInv, newLineEntities)
+      recordAuditInternal(biz.id, "EDIT_VOUCHER", vType.code, invoiceId, "${old.invoiceNumber} updated")
+      syncNow(silent = true)
+      _snackbarMessage.value = "${old.invoiceNumber} updated"
+      onUpdated(invoiceId)
+    }
+  }
+
+  fun duplicateVoucher(sourceId: String, onCreated: (String) -> Unit) {
+    viewModelScope.launch {
+      val src = dao.getInvoiceWithLines(sourceId) ?: return@launch
+      val vType = VoucherType.fromCode(src.invoice.voucherType)
+      convertVoucherToTarget(sourceId, vType, onCreated)
     }
   }
 
@@ -967,8 +1353,10 @@ class LekhaViewModel(
         autoRoundOff = true,
         paidAtCreationPaise = 0L,
         paymentMode = "CASH",
-        notes = "Converted from ${src.invoice.invoiceNumber}",
+        notes = "Based on ${src.invoice.invoiceNumber}",
         godownId = src.invoice.godownId,
+        shippingAddress = src.invoice.shippingAddress,
+        poNumber = src.invoice.poNumber,
         sourceVoucherId = src.invoice.id,
         onCreated = onConverted,
       )
@@ -984,6 +1372,9 @@ class LekhaViewModel(
     referenceNo: String,
     notes: String,
     accountId: String = "",
+    chequeStatus: String = "CLEARED",
+    chequeDateMs: Long? = null,
+    bankName: String = "",
     onDone: () -> Unit = {},
   ) {
     val biz = activeBusiness.value ?: return
@@ -993,6 +1384,7 @@ class LekhaViewModel(
     }
     viewModelScope.launch {
       val now = System.currentTimeMillis()
+      val effectiveChequeStatus = if (paymentMode == "CHEQUE") chequeStatus else "CLEARED"
       val payment =
         PaymentEntity(
           id = LekhaDao.newId(),
@@ -1011,12 +1403,30 @@ class LekhaViewModel(
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = now,
           accountId = accountId,
+          chequeStatus = effectiveChequeStatus,
+          chequeDateMs = chequeDateMs,
+          bankName = bankName.trim().take(100),
         )
       dao.recordPaymentAtomically(payment)
+      recordAuditInternal(biz.id, "RECORD_PAYMENT", "Payment", payment.id, "${party.name} ${paymentMode} ${GstCalculator.formatInr(amountPaise)}")
       syncNow(silent = true)
       _snackbarMessage.value =
-        if (direction == "IN") "Payment received recorded" else "Payment out recorded"
+        if (paymentMode == "CHEQUE" && effectiveChequeStatus == "PENDING") {
+          "Post-dated cheque logged as PENDING clearance"
+        } else if (direction == "IN") {
+          "Payment received recorded"
+        } else {
+          "Payment out recorded"
+        }
       onDone()
+    }
+  }
+
+  fun updateChequeStatus(paymentId: String, newStatus: String) {
+    viewModelScope.launch {
+      dao.updateChequeStatusAtomically(paymentId, newStatus)
+      syncNow(silent = true)
+      _snackbarMessage.value = "Cheque marked $newStatus"
     }
   }
 
@@ -1067,16 +1477,26 @@ class LekhaViewModel(
   }
 
   fun cancelInvoice(invoiceId: String) {
+    if (!activeStaffRole.value.canCreateOrEditVouchers) {
+      _snackbarMessage.value = "Current role cannot cancel vouchers"
+      return
+    }
     viewModelScope.launch {
       dao.cancelInvoiceAtomically(invoiceId)
+      activeBusiness.value?.let { recordAuditInternal(it.id, "CANCEL_VOUCHER", "Invoice", invoiceId, "Cancelled voucher") }
       syncNow(silent = true)
-      _snackbarMessage.value = "Voucher cancelled and stock restored"
+      _snackbarMessage.value = "Voucher cancelled and stock/payments restored"
     }
   }
 
   fun moveToRecycleBin(invoiceId: String) {
+    if (!activeStaffRole.value.canDeleteOrReset) {
+      _snackbarMessage.value = "Only Admin or Manager can delete vouchers"
+      return
+    }
     viewModelScope.launch {
       dao.moveInvoiceToRecycleBinAtomically(invoiceId)
+      activeBusiness.value?.let { recordAuditInternal(it.id, "BIN_VOUCHER", "Invoice", invoiceId, "Moved to Recycle Bin") }
       syncNow(silent = true)
       _snackbarMessage.value = "Moved to Recycle Bin"
     }
@@ -1085,15 +1505,25 @@ class LekhaViewModel(
   fun recoverFromRecycleBin(invoiceId: String) {
     viewModelScope.launch {
       dao.recoverInvoiceFromRecycleBinAtomically(invoiceId)
+      activeBusiness.value?.let { recordAuditInternal(it.id, "RESTORE_VOUCHER", "Invoice", invoiceId, "Restored from Recycle Bin") }
       syncNow(silent = true)
       _snackbarMessage.value = "Voucher restored from Recycle Bin"
     }
   }
 
   fun purgeFromRecycleBin(invoiceId: String) {
+    if (!activeStaffRole.value.canDeleteOrReset) {
+      _snackbarMessage.value = "Only Admin or Manager can permanently delete vouchers"
+      return
+    }
     viewModelScope.launch {
+      val bizId = activeBusiness.value?.id.orEmpty()
       dao.hardDeleteInvoice(invoiceId)
-      _snackbarMessage.value = "Permanently deleted"
+      if (bizId.isNotBlank()) {
+        syncRepo.deleteRemoteInvoice(currentUserId, bizId, invoiceId)
+        recordAuditInternal(bizId, "PURGE_VOUCHER", "Invoice", invoiceId, "Permanently purged")
+      }
+      _snackbarMessage.value = "Permanently deleted from device & cloud"
     }
   }
 
@@ -1166,6 +1596,13 @@ class LekhaViewModel(
     }
   }
 
+  fun deletePartyItemPrice(priceId: String) {
+    viewModelScope.launch {
+      dao.deletePartyItemPrice(priceId)
+      _snackbarMessage.value = "Custom rate removed"
+    }
+  }
+
   fun saveBankAccount(
     accountType: String,
     aliasName: String,
@@ -1201,6 +1638,58 @@ class LekhaViewModel(
       )
       syncNow(silent = true)
       _snackbarMessage.value = "Account '$clean' added"
+    }
+  }
+
+  fun updateBankAccount(
+    existing: BankAccountEntity,
+    accountType: String,
+    aliasName: String,
+    accountNoMasked: String,
+    ifsc: String,
+    bankName: String,
+    branchName: String,
+    upiId: String,
+  ) {
+    val clean = aliasName.trim()
+    if (clean.isEmpty()) {
+      _snackbarMessage.value = "Account name is required"
+      return
+    }
+    viewModelScope.launch {
+      dao.upsertBankAccount(
+        existing.copy(
+          accountType = accountType,
+          aliasName = clean.take(80),
+          accountNoMasked = accountNoMasked.trim().take(32),
+          ifsc = ifsc.trim().uppercase().take(16),
+          bankName = bankName.trim().take(120),
+          branchName = branchName.trim().take(120),
+          upiId = upiId.trim().take(100),
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Account '$clean' updated"
+    }
+  }
+
+  fun deleteBankAccount(account: BankAccountEntity) {
+    if (account.isDefault) {
+      _snackbarMessage.value = "Default Cash account cannot be deleted"
+      return
+    }
+    viewModelScope.launch {
+      dao.upsertBankAccount(
+        account.copy(
+          deleted = true,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Account removed"
     }
   }
 
@@ -1277,15 +1766,10 @@ class LekhaViewModel(
 
   fun deleteExpense(exp: ExpenseEntity) {
     viewModelScope.launch {
-      dao.upsertExpense(
-        exp.copy(
-          deleted = true,
-          syncStatus = SyncStatus.PENDING_UPSERT,
-          clientUpdatedAtMs = System.currentTimeMillis(),
-        )
-      )
+      dao.deleteExpenseAtomically(exp.id)
+      recordAuditInternal(exp.businessId, "DELETE_EXPENSE", "Expense", exp.id, "${exp.expenseNumber} reversed")
       syncNow(silent = true)
-      _snackbarMessage.value = "Expense deleted"
+      _snackbarMessage.value = "Expense deleted & account balance refunded"
     }
   }
 
@@ -1389,6 +1873,199 @@ class LekhaViewModel(
         onFailure = { e -> _snackbarMessage.value = "Invalid backup JSON: ${e.message}" },
       )
     }
+  }
+
+  // Recurring Templates (M-E02)
+  fun saveRecurringTemplate(
+    title: String,
+    party: PartyEntity,
+    voucherType: VoucherType,
+    frequency: String,
+    intervalCount: Int,
+    lines: List<RecurringLineSpec>,
+    notes: String,
+  ) {
+    val biz = activeBusiness.value ?: return
+    if (title.isBlank() || lines.isEmpty()) {
+      _snackbarMessage.value = "Title and at least 1 line item required"
+      return
+    }
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val nextRun = RecurringScheduleHelper.computeNextRunMs(now, frequency, intervalCount)
+      val tpl =
+        RecurringTemplateEntity(
+          id = LekhaDao.newId(),
+          userId = currentUserId,
+          businessId = biz.id,
+          title = title.trim().take(120),
+          partyId = party.id,
+          partyName = party.name,
+          voucherType = voucherType.code,
+          frequency = frequency,
+          intervalCount = intervalCount.coerceAtLeast(1),
+          nextRunMs = nextRun,
+          linesJson = RecurringScheduleHelper.encodeLines(lines),
+          notes = notes.trim().take(300),
+          clientUpdatedAtMs = now,
+        )
+      dao.upsertRecurringTemplate(tpl)
+      syncNow(silent = true)
+      _snackbarMessage.value = "Recurring schedule '${tpl.title}' saved"
+    }
+  }
+
+  fun toggleRecurringTemplate(tpl: RecurringTemplateEntity) {
+    viewModelScope.launch {
+      dao.upsertRecurringTemplate(
+        tpl.copy(
+          active = !tpl.active,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+    }
+  }
+
+  fun deleteRecurringTemplate(tpl: RecurringTemplateEntity) {
+    viewModelScope.launch {
+      dao.upsertRecurringTemplate(
+        tpl.copy(
+          deleted = true,
+          active = false,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Recurring schedule removed"
+    }
+  }
+
+  fun runRecurringTemplateNow(tpl: RecurringTemplateEntity) {
+    viewModelScope.launch {
+      val forced = tpl.copy(nextRunMs = System.currentTimeMillis() - 1000L, active = true)
+      dao.upsertRecurringTemplate(forced)
+      val count = RecurringScheduleHelper.processDueTemplates(dao, System.currentTimeMillis())
+      syncNow(silent = true)
+      _snackbarMessage.value = if (count > 0) "Generated ${tpl.title} bill" else "Could not issue bill"
+    }
+  }
+
+  // Staff Roles & Audit Trail (M-J01, M-J02, M-J03)
+  fun saveStaffMember(
+    existing: StaffMemberEntity?,
+    name: String,
+    phone: String,
+    role: StaffRole,
+    pin: String,
+  ) {
+    val biz = activeBusiness.value ?: return
+    if (!activeStaffRole.value.canManageStaff) {
+      _snackbarMessage.value = "Only Admin/Owner can manage staff"
+      return
+    }
+    val cleanName = name.trim()
+    if (cleanName.isEmpty()) {
+      _snackbarMessage.value = "Staff name is required"
+      return
+    }
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val hash = if (pin.isNotBlank()) PinSecurityHelper.hashPin(pin) else existing?.pinHash.orEmpty()
+      val staff =
+        (existing ?: StaffMemberEntity(id = LekhaDao.newId(), userId = currentUserId, businessId = biz.id, name = cleanName)).copy(
+          name = cleanName.take(100),
+          phone = phone.trim().take(20),
+          role = role.code,
+          pinHash = hash,
+          active = true,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      dao.upsertStaffMember(staff)
+      recordAuditInternal(biz.id, if (existing == null) "ADD_STAFF" else "UPDATE_STAFF", "Staff", staff.id, "${staff.name} (${role.label})")
+      syncNow(silent = true)
+      _snackbarMessage.value = "Staff '${staff.name}' saved"
+    }
+  }
+
+  fun deleteStaffMember(staff: StaffMemberEntity) {
+    val biz = activeBusiness.value ?: return
+    if (!activeStaffRole.value.canManageStaff) return
+    viewModelScope.launch {
+      dao.upsertStaffMember(
+        staff.copy(
+          deleted = true,
+          active = false,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      if (activeStaffId.value == staff.id) {
+        prefs.setActiveStaffId(biz.id, null)
+      }
+      recordAuditInternal(biz.id, "REMOVE_STAFF", "Staff", staff.id, staff.name)
+      syncNow(silent = true)
+      _snackbarMessage.value = "Staff member removed"
+    }
+  }
+
+  fun switchStaff(staff: StaffMemberEntity?, enteredPin: String, onResult: (Boolean) -> Unit = {}) {
+    val biz = activeBusiness.value ?: return
+    viewModelScope.launch {
+      if (staff == null) {
+        // Switching back to Admin / Owner requires business PIN if configured
+        val bizPin = biz.pinHash
+        if (bizPin.isNotBlank() && !PinSecurityHelper.verifyPin(enteredPin, bizPin)) {
+          _snackbarMessage.value = "Invalid Admin PIN"
+          onResult(false)
+          return@launch
+        }
+        prefs.setActiveStaffId(biz.id, null)
+        _snackbarMessage.value = "Switched to Owner (Admin)"
+        onResult(true)
+      } else {
+        if (staff.pinHash.isNotBlank() && !PinSecurityHelper.verifyPin(enteredPin, staff.pinHash)) {
+          _snackbarMessage.value = "Invalid staff PIN"
+          onResult(false)
+          return@launch
+        }
+        prefs.setActiveStaffId(biz.id, staff.id)
+        recordAuditInternal(biz.id, "STAFF_SWITCH", "Staff", staff.id, "Active operator: ${staff.name} (${staff.role})")
+        _snackbarMessage.value = "Active staff: ${staff.name} (${StaffRole.fromCode(staff.role).label})"
+        onResult(true)
+      }
+    }
+  }
+
+  fun parseBankStatementRows(csvText: String): List<BankStatementRow> {
+    return ReportsAndComplianceEngine.parseBankStatementCsv(csvText, cashBankTxns.value)
+  }
+
+  private suspend fun recordAuditInternal(
+    businessId: String,
+    action: String,
+    entityType: String,
+    entityId: String,
+    details: String,
+  ) {
+    val actor = activeStaffMember.value?.name ?: "Owner (Admin)"
+    val staffId = activeStaffMember.value?.id.orEmpty()
+    dao.upsertAuditLog(
+      AuditLogEntity(
+        id = LekhaDao.newId(),
+        userId = currentUserId,
+        businessId = businessId,
+        staffId = staffId,
+        staffName = actor,
+        action = action,
+        entityType = entityType,
+        entityId = entityId,
+        summary = details.take(300),
+      )
+    )
   }
 
   private fun buildLast7DaysBuckets(activeInvoices: List<InvoiceWithLines>): List<DailySalePoint> {

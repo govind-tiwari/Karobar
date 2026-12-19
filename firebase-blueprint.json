@@ -173,6 +173,20 @@
     "/users/{userId}/businesses/{businessId}/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/Payment" },
       "description": "Payment In and Payment Out records belonging to a business."
-    }
+    },
+    "/users/{userId}/businesses/{businessId}/categories/{categoryId}": { "description": "Party, item, and expense categories." },
+    "/users/{userId}/businesses/{businessId}/godowns/{godownId}": { "description": "Warehouses and godowns." },
+    "/users/{userId}/businesses/{businessId}/itemGodownStock/{stockId}": { "description": "Per-godown item stock balances." },
+    "/users/{userId}/businesses/{businessId}/bankAccounts/{accountId}": { "description": "Cash, Bank, UPI, and Loan accounts." },
+    "/users/{userId}/businesses/{businessId}/cashBankTxns/{txnId}": { "description": "Cash and bank ledger transactions." },
+    "/users/{userId}/businesses/{businessId}/expenses/{expenseId}": { "description": "Business and GST-eligible expenses." },
+    "/users/{userId}/businesses/{businessId}/stockMovements/{movementId}": { "description": "Inventory stock movement ledger." },
+    "/users/{userId}/businesses/{businessId}/itemSerials/{serialId}": { "description": "Serial and IMEI tracking units." },
+    "/users/{userId}/businesses/{businessId}/partyItemPrices/{priceId}": { "description": "Party-specific negotiated item rates." },
+    "/users/{userId}/businesses/{businessId}/partyReminders/{reminderId}": { "description": "Payment follow-up reminders." },
+    "/users/{userId}/businesses/{businessId}/voucherSequences/{seqId}": { "description": "Per-FY voucher numbering sequences." },
+    "/users/{userId}/businesses/{businessId}/recurringTemplates/{templateId}": { "description": "Recurring invoice schedules." },
+    "/users/{userId}/businesses/{businessId}/staffMembers/{staffId}": { "description": "In-shop staff profiles and RBAC roles." },
+    "/users/{userId}/businesses/{businessId}/auditLogs/{logId}": { "description": "Immutable activity audit trail." }
   }
 }

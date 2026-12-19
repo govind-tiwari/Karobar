@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,25 +15,34 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AlarmAdd
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,10 +54,13 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -56,22 +73,35 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
+import com.example.data.local.CategoryEntity
 import com.example.data.local.InvoiceWithLines
+import com.example.data.local.ItemEntity
 import com.example.data.local.PartyEntity
+import com.example.data.local.PartyItemPriceEntity
 import com.example.data.local.PartyReminderEntity
 import com.example.data.local.PaymentAllocationInput
 import com.example.data.local.PaymentEntity
 import com.example.domain.GstCalculator
+import com.example.domain.ReportsAndComplianceEngine
+import com.example.domain.XlsxSheet
+import com.example.domain.XlsxWorkbookWriter
+import com.example.notifications.NotificationHelper
+import com.example.notifications.NotificationScheduler
 import com.example.pdf.InvoicePdfGenerator
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
 import com.example.ui.components.InvoiceStatusPill
+import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.json.JSONObject
 
 private sealed interface LedgerEntry {
   val dateMs: Long
@@ -129,6 +159,47 @@ fun PartyDetailScreen(
     referenceNo: String,
     notes: String,
   ) -> Unit)? = null,
+  items: List<ItemEntity> = emptyList(),
+  partyItemPrices: List<PartyItemPriceEntity> = emptyList(),
+  onSavePartyItemPrice: (partyId: String, itemId: String, pricePaise: Long) -> Unit = { _, _, _ -> },
+  onDeletePartyItemPrice: (priceId: String) -> Unit = {},
+  categories: List<CategoryEntity> = emptyList(),
+  bankAccounts: List<BankAccountEntity> = emptyList(),
+  onUpdatePartyFull: ((
+    existingId: String,
+    name: String,
+    partyType: String,
+    phone: String,
+    email: String,
+    gstin: String,
+    stateCode: String,
+    billingAddress: String,
+    openingBalancePaise: Long,
+    creditLimitPaise: Long,
+    pan: String,
+    creditPeriodDays: Int,
+    categoryId: String,
+    shippingAddress: String,
+    notes: String,
+    dobMs: Long?,
+    contactPerson: String,
+    customFieldsJson: String,
+  ) -> Unit)? = null,
+  onRecordPaymentFull: ((
+    party: PartyEntity,
+    invoiceId: String?,
+    direction: String,
+    paymentMode: String,
+    amountPaise: Long,
+    referenceNo: String,
+    notes: String,
+    accountId: String,
+    chequeStatus: String,
+    chequeDateMs: Long?,
+    bankName: String,
+  ) -> Unit)? = null,
+  onShowMessage: (String) -> Unit = {},
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -138,11 +209,22 @@ fun PartyDetailScreen(
   var showEditSheet by remember { mutableStateOf(false) }
   var showPaymentSheet by remember { mutableStateOf(false) }
   var showReminderDialog by remember { mutableStateOf(false) }
+  var showCustomRateDialog by remember { mutableStateOf(false) }
+  var showRunningLedger by remember { mutableStateOf(true) }
+
+  val notificationPermLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (granted) NotificationScheduler.triggerImmediateCheck(context)
+    }
 
   val timeline =
     remember(invoices, payments) {
       (invoices.map { LedgerEntry.InvEntry(it) } + payments.map { LedgerEntry.PayEntry(it) })
         .sortedByDescending { it.dateMs }
+    }
+  val ledgerRows =
+    remember(party, invoices, payments) {
+      ReportsAndComplianceEngine.computePartyLedger(party, invoices, payments)
     }
 
   Scaffold(
@@ -218,18 +300,52 @@ fun PartyDetailScreen(
               color = balColor,
             )
 
-            if (party.gstin.isNotBlank() || party.phone.isNotBlank()) {
+            Text(
+              text =
+                listOfNotNull(
+                  party.contactPerson.takeIf { it.isNotBlank() }?.let { "Contact: $it" },
+                  party.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" },
+                  party.gstin.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" },
+                  party.pan.takeIf { it.isNotBlank() }?.let { "PAN: $it" },
+                  "${party.stateName} (${party.stateCode})",
+                ).joinToString(" • "),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (party.billingAddress.isNotBlank()) {
+              Text("Billing: ${party.billingAddress}", style = MaterialTheme.typography.bodySmall)
+            }
+            if (party.shippingAddress.isNotBlank()) {
+              Text("Shipping: ${party.shippingAddress}", style = MaterialTheme.typography.bodySmall)
+            }
+            if (party.dobMs != null) {
               Text(
-                text =
-                  listOfNotNull(
-                    party.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" },
-                    party.gstin.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" },
-                    party.pan.takeIf { it.isNotBlank() }?.let { "PAN: $it" },
-                    "${party.stateName} (${party.stateCode})",
-                  ).joinToString(" • "),
+                "DOB / Anniversary: ${dateFmt.format(Date(party.dobMs))}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            if (party.notes.isNotBlank()) {
+              Text(
+                "Notes: ${party.notes}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+            }
+            if (party.customFieldsJson.isNotBlank()) {
+              val parsedPairs = remember(party.customFieldsJson) {
+                runCatching {
+                  val obj = JSONObject(party.customFieldsJson)
+                  obj.keys().asSequence().map { k -> "$k: ${obj.optString(k)}" }.toList()
+                }.getOrDefault(emptyList())
+              }
+              if (parsedPairs.isNotEmpty()) {
+                Text(
+                  parsedPairs.joinToString(" • "),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
 
             if (loyaltyEnabled) {
@@ -265,6 +381,59 @@ fun PartyDetailScreen(
                   Spacer(modifier = Modifier.padding(horizontal = 4.dp))
                   Text("Remind")
                 }
+              }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              OutlinedButton(
+                onClick = {
+                  InvoicePdfGenerator.generateAndSharePartyStatementPdf(context, business, party, ledgerRows)
+                    .onFailure { onShowMessage("PDF export failed: ${it.message}") }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("export_party_statement_pdf_btn"),
+              ) {
+                Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("${strings.partyStatementLabel} PDF")
+              }
+              OutlinedButton(
+                onClick = {
+                  val sheetRows =
+                    ledgerRows.map { r ->
+                      listOf(
+                        if (r.dateMs == 0L) "-" else dateFmt.format(Date(r.dateMs)),
+                        r.voucherNo,
+                        r.label,
+                        GstCalculator.paiseToPlainRupees(r.debitPaise),
+                        GstCalculator.paiseToPlainRupees(r.creditPaise),
+                        GstCalculator.paiseToPlainRupees(r.runningBalancePaise),
+                      )
+                    }
+                  val xlsx =
+                    XlsxWorkbookWriter.writeWorkbookBytes(
+                      listOf(
+                        XlsxSheet(
+                          name = party.name,
+                          headers = listOf("Date", "Ref #", "Particulars", "Debit (INR)", "Credit (INR)", "Running Balance (INR)"),
+                          rows = sheetRows,
+                        )
+                      )
+                    )
+                  InvoicePdfGenerator.shareBinaryExportFile(
+                    context = context,
+                    fileName = "statement_${party.name.replace(Regex("[^A-Za-z0-9]"), "_").take(20)}.xlsx",
+                    mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    bytes = xlsx,
+                    chooserTitle = "Export Party Statement Excel",
+                  ).onFailure { onShowMessage("Excel export failed: ${it.message}") }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("export_party_statement_xlsx_btn"),
+              ) {
+                Icon(Icons.Filled.TableChart, contentDescription = null)
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("Excel .xlsx")
               }
             }
           }
@@ -305,80 +474,205 @@ fun PartyDetailScreen(
       }
 
       item {
-        Text(
-          "Ledger Timeline (${timeline.size})",
-          style = MaterialTheme.typography.titleMedium,
+        val myCustomRates = remember(partyItemPrices, party.id) {
+          partyItemPrices.filter { it.partyId == party.id }
+        }
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
           modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-        )
-      }
-
-      items(timeline) { entry ->
-        when (entry) {
-          is LedgerEntry.InvEntry -> {
-            val inv = entry.item.invoice
-            Card(
-              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-              shape = RoundedCornerShape(14.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              modifier =
-                Modifier.widthIn(max = 720.dp)
-                  .fillMaxWidth()
-                  .clickable { onOpenInvoice(inv.id) },
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Row(
-                modifier = Modifier.padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+              Text("${strings.customRates} (${myCustomRates.size})", style = MaterialTheme.typography.titleSmall)
+              TextButton(
+                onClick = { showCustomRateDialog = true },
+                enabled = items.isNotEmpty(),
+                modifier = Modifier.testTag("add_custom_rate_btn"),
               ) {
-                Column {
-                  Text("Sale • ${inv.invoiceNumber}", style = MaterialTheme.typography.titleSmall)
-                  Text(
-                    dateFmt.format(Date(inv.invoiceDateMs)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                  Text(
-                    GstCalculator.formatInr(inv.grandTotalPaise),
-                    style = TabularMoneyMedium,
-                  )
-                  Spacer(modifier = Modifier.height(4.dp))
-                  InvoiceStatusPill(inv.status)
+                Icon(Icons.Filled.Sell, contentDescription = null)
+                Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+                Text(strings.addRate)
+              }
+            }
+            if (myCustomRates.isEmpty()) {
+              Text(
+                "Set special per-item prices applied automatically when billing ${party.name}.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            } else {
+              myCustomRates.forEach { priceRow ->
+                val itemName = items.firstOrNull { it.id == priceRow.itemId }?.name ?: "Item"
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(itemName, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                      "Custom Rate: ${GstCalculator.formatInr(priceRow.customPricePaise)}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                  IconButton(onClick = { onDeletePartyItemPrice(priceRow.id) }) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove custom rate")
+                  }
                 }
               }
             }
           }
-          is LedgerEntry.PayEntry -> {
-            val pay = entry.item
-            val isIn = pay.direction == "IN"
-            Card(
-              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-              shape = RoundedCornerShape(14.dp),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        }
+      }
+
+      item {
+        Row(
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            if (showRunningLedger) "${strings.runningBalanceLabel} (${ledgerRows.size})" else "Ledger Timeline (${timeline.size})",
+            style = MaterialTheme.typography.titleMedium,
+          )
+          FilterChip(
+            selected = showRunningLedger,
+            onClick = { showRunningLedger = !showRunningLedger },
+            label = { Text(if (showRunningLedger) strings.runningBalanceLabel else "Cards") },
+            modifier = Modifier.testTag("toggle_running_ledger_chip"),
+          )
+        }
+      }
+
+      if (showRunningLedger) {
+        items(ledgerRows.reversed(), key = { "bal_${it.id}_${it.voucherNo}" }) { row ->
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(14.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Row(
-                modifier = Modifier.padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Column {
-                  Text(
-                    if (isIn) "Payment In • ${pay.paymentMode}" else "Payment Out • ${pay.paymentMode}",
-                    style = MaterialTheme.typography.titleSmall,
-                  )
-                  Text(
-                    "${dateFmt.format(Date(pay.paymentDateMs))}${if (pay.referenceNo.isNotBlank()) " • Ref: ${pay.referenceNo}" else ""}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
+              Column(modifier = Modifier.weight(1f)) {
+                Text("${row.label} • ${row.voucherNo}", style = MaterialTheme.typography.titleSmall)
+                Text(
+                  if (row.dateMs == 0L) "Opening" else dateFmt.format(Date(row.dateMs)),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Column(horizontalAlignment = Alignment.End) {
+                if (row.debitPaise > 0L) {
+                  Text("+${GstCalculator.formatInr(row.debitPaise)}", style = TabularMoneyMedium, color = ledgerColors.collect)
+                } else if (row.creditPaise > 0L) {
+                  Text("-${GstCalculator.formatInr(row.creditPaise)}", style = TabularMoneyMedium, color = ledgerColors.pay)
                 }
                 Text(
-                  text = GstCalculator.formatInr(pay.amountPaise),
-                  style = TabularMoneyMedium,
-                  color = if (isIn) ledgerColors.collect else ledgerColors.pay,
+                  "Bal: ${GstCalculator.formatInr(row.runningBalancePaise)}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+              }
+            }
+          }
+        }
+      } else {
+        items(timeline) { entry ->
+          when (entry) {
+            is LedgerEntry.InvEntry -> {
+              val inv = entry.item.invoice
+              Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier =
+                  Modifier.widthIn(max = 720.dp)
+                    .fillMaxWidth()
+                    .clickable { onOpenInvoice(inv.id) },
+              ) {
+                Row(
+                  modifier = Modifier.padding(14.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column {
+                    Text("${inv.voucherType} • ${inv.invoiceNumber}", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                      dateFmt.format(Date(inv.invoiceDateMs)),
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                      GstCalculator.formatInr(inv.grandTotalPaise),
+                      style = TabularMoneyMedium,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    InvoiceStatusPill(inv.status)
+                  }
+                }
+              }
+            }
+            is LedgerEntry.PayEntry -> {
+              val pay = entry.item
+              val isIn = pay.direction == "IN"
+              Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.padding(14.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                      Text(
+                        if (isIn) "Payment In • ${pay.paymentMode}" else "Payment Out • ${pay.paymentMode}",
+                        style = MaterialTheme.typography.titleSmall,
+                      )
+                      if (pay.paymentMode == "CHEQUE") {
+                        StatusPill(
+                          text = pay.chequeStatus,
+                          containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                          contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                      }
+                    }
+                    Text(
+                      "${dateFmt.format(Date(pay.paymentDateMs))}${if (pay.referenceNo.isNotBlank()) " • Ref: ${pay.referenceNo}" else ""}",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                      text = GstCalculator.formatInr(pay.amountPaise),
+                      style = TabularMoneyMedium,
+                      color = if (isIn) ledgerColors.collect else ledgerColors.pay,
+                    )
+                    IconButton(onClick = {
+                      InvoicePdfGenerator.generateAndSharePaymentReceiptPdf(context, business, pay, party)
+                        .onFailure { onShowMessage("Receipt PDF error: ${it.message}") }
+                    }) {
+                      Icon(Icons.Filled.PictureAsPdf, contentDescription = "Share Payment Receipt PDF")
+                    }
+                  }
+                }
               }
             }
           }
@@ -391,11 +685,19 @@ fun PartyDetailScreen(
     PartyEditorBottomSheet(
       existing = party,
       defaultStateCode = business.stateCode,
+      categories = categories,
       onDismiss = { showEditSheet = false },
       onSave = { name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit ->
         onUpdateParty(party.id, name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit)
         showEditSheet = false
       },
+      onSaveFull = if (onUpdatePartyFull != null) {
+        { name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit, pan, days, catId, shipAddr, notes, dobMs, contactPerson, customJson ->
+          onUpdatePartyFull(party.id, name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit, pan, days, catId, shipAddr, notes, dobMs, contactPerson, customJson)
+          showEditSheet = false
+        }
+      } else null,
+      strings = strings,
     )
   }
 
@@ -406,11 +708,18 @@ fun PartyDetailScreen(
         invoices.filter {
           it.invoice.status != "CANCELLED" && it.invoice.paidPaise < it.invoice.grandTotalPaise
         },
+      bankAccounts = bankAccounts,
       onDismiss = { showPaymentSheet = false },
       onSave = { invoiceId, direction, mode, amountPaise, refNo, notes ->
         onRecordPayment(party, invoiceId, direction, mode, amountPaise, refNo, notes)
         showPaymentSheet = false
       },
+      onSaveExtended = if (onRecordPaymentFull != null) {
+        { invoiceId, direction, mode, amountPaise, refNo, notes, accId, chqStatus, chqDateMs, bName ->
+          onRecordPaymentFull(party, invoiceId, direction, mode, amountPaise, refNo, notes, accId, chqStatus, chqDateMs, bName)
+          showPaymentSheet = false
+        }
+      } else null,
       onSaveMulti = if (onRecordMultiPayment != null) {
         { direction, mode, totalPaise, allocs, refNo, notes ->
           onRecordMultiPayment(party, direction, mode, totalPaise, allocs, refNo, notes)
@@ -440,11 +749,74 @@ fun PartyDetailScreen(
       },
       confirmButton = {
         Button(onClick = {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !NotificationHelper.hasNotificationPermission(context)) {
+            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+          }
           onAddReminder(remTitle.trim().ifBlank { "Payment follow-up" }, System.currentTimeMillis() + daysAhead * 86_400_000L)
+          NotificationScheduler.triggerImmediateCheck(context)
           showReminderDialog = false
-        }) { Text("Save") }
+        }) { Text(strings.saveLabel) }
       },
-      dismissButton = { TextButton(onClick = { showReminderDialog = false }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { showReminderDialog = false }) { Text(strings.cancelLabel) } },
+    )
+  }
+
+  if (showCustomRateDialog && items.isNotEmpty()) {
+    var selectedItem by remember { mutableStateOf(items.first()) }
+    var rateText by remember {
+      mutableStateOf(
+        partyItemPrices.firstOrNull { it.partyId == party.id && it.itemId == items.first().id }
+          ?.let { GstCalculator.paiseToPlainRupees(it.customPricePaise) }
+          ?: GstCalculator.paiseToPlainRupees(items.first().salePricePaise)
+      )
+    }
+    AlertDialog(
+      onDismissRequest = { showCustomRateDialog = false },
+      title = { Text("${strings.customRates} • ${party.name}") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Select Item", style = MaterialTheme.typography.labelLarge)
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            items.forEach { catItem ->
+              FilterChip(
+                selected = selectedItem.id == catItem.id,
+                onClick = {
+                  selectedItem = catItem
+                  val existing = partyItemPrices.firstOrNull { it.partyId == party.id && it.itemId == catItem.id }
+                  rateText = GstCalculator.paiseToPlainRupees(existing?.customPricePaise ?: catItem.salePricePaise)
+                },
+                label = { Text(catItem.name) },
+              )
+            }
+          }
+          OutlinedTextField(
+            value = rateText,
+            onValueChange = { rateText = it },
+            label = { Text("Special Rate per ${selectedItem.unit} (₹)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("custom_rate_price_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val paise = GstCalculator.parseRupeesToPaise(rateText)
+            if (paise > 0L) {
+              onSavePartyItemPrice(party.id, selectedItem.id, paise)
+              showCustomRateDialog = false
+            }
+          },
+          modifier = Modifier.testTag("save_custom_rate_btn"),
+        ) { Text(strings.saveLabel) }
+      },
+      dismissButton = {
+        TextButton(onClick = { showCustomRateDialog = false }) { Text(strings.cancelLabel) }
+      },
     )
   }
 }
@@ -462,7 +834,7 @@ fun RecordPaymentBottomSheet(
     amountPaise: Long,
     referenceNo: String,
     notes: String,
-  ) -> Unit,
+  ) -> Unit = { _, _, _, _, _, _ -> },
   onSaveMulti: ((
     direction: String,
     paymentMode: String,
@@ -471,9 +843,25 @@ fun RecordPaymentBottomSheet(
     referenceNo: String,
     notes: String,
   ) -> Unit)? = null,
+  bankAccounts: List<BankAccountEntity> = emptyList(),
+  onSaveExtended: ((
+    invoiceId: String?,
+    direction: String,
+    paymentMode: String,
+    amountPaise: Long,
+    referenceNo: String,
+    notes: String,
+    accountId: String,
+    chequeStatus: String,
+    chequeDateMs: Long?,
+    bankName: String,
+  ) -> Unit)? = null,
 ) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var direction by remember { mutableStateOf("IN") }
   var mode by remember { mutableStateOf("UPI") }
+  var accountId by remember(bankAccounts) { mutableStateOf(bankAccounts.firstOrNull()?.id.orEmpty()) }
   var selectedInvoiceId by remember { mutableStateOf(unpaidInvoices.firstOrNull()?.invoice?.id) }
   val multiSelectedIds = remember { mutableStateListOf<String>() }
   var amountRupees by remember {
@@ -485,10 +873,14 @@ fun RecordPaymentBottomSheet(
   }
   var referenceNo by remember { mutableStateOf("") }
   var notes by remember { mutableStateOf("") }
+  var isPostDatedCheque by remember { mutableStateOf(false) }
+  var chequeDateMs by remember { mutableStateOf<Long?>(System.currentTimeMillis()) }
+  var chequeBankName by remember { mutableStateOf("") }
+  var showChequeDatePicker by remember { mutableStateOf(false) }
 
-  ModalBottomSheet(onDismissRequest = onDismiss) {
+  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+      modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text("Record Payment — ${party.name}", style = MaterialTheme.typography.headlineSmall)
@@ -506,9 +898,12 @@ fun RecordPaymentBottomSheet(
       }
 
       if (direction == "IN" && unpaidInvoices.isNotEmpty()) {
-        Text("Link Bills (Tap to toggle multi-bill settlement)", style = MaterialTheme.typography.labelMedium)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          unpaidInvoices.take(5).forEach { inv ->
+        Text("Link Bills (${unpaidInvoices.size} unpaid)", style = MaterialTheme.typography.labelMedium)
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth().heightIn(max = 170.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          items(unpaidInvoices, key = { it.invoice.id }) { inv ->
             val due = (inv.invoice.grandTotalPaise - inv.invoice.paidPaise).coerceAtLeast(0L)
             val checked = multiSelectedIds.contains(inv.invoice.id) || (multiSelectedIds.isEmpty() && selectedInvoiceId == inv.invoice.id)
             Row(
@@ -540,14 +935,67 @@ fun RecordPaymentBottomSheet(
         }
       }
 
-      SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        listOf("CASH", "UPI", "BANK").forEachIndexed { idx, m ->
-          SegmentedButton(
+      Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        listOf("CASH", "UPI", "BANK", "CHEQUE", "CARD").forEach { m ->
+          FilterChip(
             selected = mode == m,
             onClick = { mode = m },
-            shape = SegmentedButtonDefaults.itemShape(index = idx, count = 3),
-          ) {
-            Text(m)
+            label = { Text(m) },
+            modifier = Modifier.testTag("payment_mode_$m"),
+          )
+        }
+      }
+
+      if (bankAccounts.isNotEmpty()) {
+        Text("Account", style = MaterialTheme.typography.labelMedium)
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          bankAccounts.forEach { acc ->
+            FilterChip(
+              selected = accountId == acc.id,
+              onClick = { accountId = acc.id },
+              label = { Text("${acc.aliasName} (${acc.accountType})") },
+              modifier = Modifier.testTag("payment_account_${acc.aliasName}"),
+            )
+          }
+        }
+      }
+
+      if (mode == "CHEQUE") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Post-Dated / Pending Clearance", style = MaterialTheme.typography.bodyMedium)
+            Text(
+              "Pending cheques stay tracked until cleared",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = isPostDatedCheque,
+            onCheckedChange = { isPostDatedCheque = it },
+            modifier = Modifier.testTag("pdc_cheque_switch"),
+          )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          OutlinedTextField(
+            value = chequeBankName,
+            onValueChange = { chequeBankName = it },
+            label = { Text("Drawee Bank Name") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedButton(onClick = { showChequeDatePicker = true }) {
+            Text(chequeDateMs?.let { dateFmt.format(Date(it)) } ?: "Cheque Date")
           }
         }
       }
@@ -564,7 +1012,7 @@ fun RecordPaymentBottomSheet(
       OutlinedTextField(
         value = referenceNo,
         onValueChange = { referenceNo = it },
-        label = { Text("UTR / Cheque / Ref No (Optional)") },
+        label = { Text(if (mode == "CHEQUE") "Cheque No *" else "UTR / Ref No (Optional)") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
       )
@@ -580,7 +1028,8 @@ fun RecordPaymentBottomSheet(
       Button(
         onClick = {
           val paise = GstCalculator.parseRupeesToPaise(amountRupees)
-          if (onSaveMulti != null && multiSelectedIds.size > 1 && direction == "IN") {
+          val chqStatus = if (mode == "CHEQUE" && isPostDatedCheque) "PENDING" else "CLEARED"
+          if (onSaveMulti != null && multiSelectedIds.size > 1 && direction == "IN" && chqStatus == "CLEARED") {
             var remaining = paise
             val allocs = mutableListOf<PaymentAllocationInput>()
             unpaidInvoices.filter { multiSelectedIds.contains(it.invoice.id) }.forEach { inv ->
@@ -594,6 +1043,19 @@ fun RecordPaymentBottomSheet(
               }
             }
             onSaveMulti(direction, mode, paise, allocs, referenceNo, notes)
+          } else if (onSaveExtended != null) {
+            onSaveExtended(
+              if (direction == "IN") selectedInvoiceId else null,
+              direction,
+              mode,
+              paise,
+              referenceNo,
+              notes,
+              accountId,
+              chqStatus,
+              if (mode == "CHEQUE") chequeDateMs else null,
+              chequeBankName,
+            )
           } else {
             onSave(
               if (direction == "IN") selectedInvoiceId else null,
@@ -611,6 +1073,24 @@ fun RecordPaymentBottomSheet(
         Text("Save Payment")
       }
       Spacer(modifier = Modifier.height(16.dp))
+    }
+  }
+
+  if (showChequeDatePicker) {
+    val pickerState = rememberDatePickerState(initialSelectedDateMillis = chequeDateMs)
+    DatePickerDialog(
+      onDismissRequest = { showChequeDatePicker = false },
+      confirmButton = {
+        TextButton(onClick = {
+          chequeDateMs = pickerState.selectedDateMillis
+          showChequeDatePicker = false
+        }) { Text("Save") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showChequeDatePicker = false }) { Text("Cancel") }
+      },
+    ) {
+      DatePicker(state = pickerState)
     }
   }
 }

@@ -94,11 +94,17 @@ interface LekhaDao {
   @Query("UPDATE invoices SET syncStatus = :status WHERE id = :id")
   suspend fun markInvoiceSyncStatus(id: String, status: String)
 
+  @Query("SELECT * FROM invoices WHERE deleted = 0 AND status IN ('UNPAID', 'PARTIAL') AND dueDateMs IS NOT NULL AND dueDateMs < :nowMs")
+  suspend fun getOverdueInvoices(nowMs: Long): List<InvoiceEntity>
+
   @Query("SELECT * FROM payments WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY paymentDateMs DESC")
   fun observePayments(userId: String, businessId: String): Flow<List<PaymentEntity>>
 
   @Query("SELECT * FROM payments WHERE id = :paymentId LIMIT 1")
   suspend fun getPaymentById(paymentId: String): PaymentEntity?
+
+  @Query("SELECT * FROM payments WHERE invoiceId = :invoiceId")
+  suspend fun getPaymentsForInvoice(invoiceId: String): List<PaymentEntity>
 
   @Query("SELECT * FROM payments WHERE userId = :userId AND syncStatus != 'SYNCED'")
   suspend fun getDirtyPayments(userId: String): List<PaymentEntity>
@@ -141,14 +147,23 @@ interface LekhaDao {
   @Query("UPDATE godowns SET syncStatus = :status WHERE id = :id")
   suspend fun markGodownSyncStatus(id: String, status: String)
 
-  @Query("SELECT * FROM item_godown_stock WHERE userId = :userId AND businessId = :businessId")
+  @Query("SELECT * FROM item_godown_stock WHERE userId = :userId AND businessId = :businessId AND deleted = 0")
   fun observeItemGodownStocks(userId: String, businessId: String): Flow<List<ItemGodownStockEntity>>
 
-  @Query("SELECT * FROM item_godown_stock WHERE itemId = :itemId AND godownId = :godownId LIMIT 1")
+  @Query("SELECT * FROM item_godown_stock WHERE itemId = :itemId AND godownId = :godownId AND deleted = 0 LIMIT 1")
   suspend fun getItemGodownStock(itemId: String, godownId: String): ItemGodownStockEntity?
+
+  @Query("SELECT * FROM item_godown_stock WHERE id = :id LIMIT 1")
+  suspend fun getItemGodownStockById(id: String): ItemGodownStockEntity?
+
+  @Query("SELECT * FROM item_godown_stock WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyItemGodownStocks(userId: String): List<ItemGodownStockEntity>
 
   @Upsert
   suspend fun upsertItemGodownStock(stock: ItemGodownStockEntity)
+
+  @Query("UPDATE item_godown_stock SET syncStatus = :status WHERE id = :id")
+  suspend fun markItemGodownStockSyncStatus(id: String, status: String)
 
   // Stock Movements
   @Query("SELECT * FROM stock_movements WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY occurredAtMs DESC")
@@ -167,24 +182,45 @@ interface LekhaDao {
   suspend fun markStockMovementSyncStatus(id: String, status: String)
 
   // Item Serial Numbers
-  @Query("SELECT * FROM item_serials WHERE userId = :userId AND businessId = :businessId ORDER BY serialNo ASC")
+  @Query("SELECT * FROM item_serials WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY serialNo ASC")
   fun observeItemSerials(userId: String, businessId: String): Flow<List<ItemSerialEntity>>
 
-  @Query("SELECT * FROM item_serials WHERE itemId = :itemId AND serialNo = :serialNo LIMIT 1")
+  @Query("SELECT * FROM item_serials WHERE id = :id LIMIT 1")
+  suspend fun getItemSerialById(id: String): ItemSerialEntity?
+
+  @Query("SELECT * FROM item_serials WHERE itemId = :itemId AND serialNo = :serialNo AND deleted = 0 LIMIT 1")
   suspend fun getSerialByCode(itemId: String, serialNo: String): ItemSerialEntity?
+
+  @Query("SELECT * FROM item_serials WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyItemSerials(userId: String): List<ItemSerialEntity>
 
   @Upsert
   suspend fun upsertItemSerial(serial: ItemSerialEntity)
 
+  @Query("UPDATE item_serials SET syncStatus = :status WHERE id = :id")
+  suspend fun markItemSerialSyncStatus(id: String, status: String)
+
   // Party-Wise Item Prices
-  @Query("SELECT * FROM party_item_prices WHERE userId = :userId AND businessId = :businessId")
+  @Query("SELECT * FROM party_item_prices WHERE userId = :userId AND businessId = :businessId AND deleted = 0")
   fun observePartyItemPrices(userId: String, businessId: String): Flow<List<PartyItemPriceEntity>>
 
-  @Query("SELECT * FROM party_item_prices WHERE partyId = :partyId AND itemId = :itemId LIMIT 1")
+  @Query("SELECT * FROM party_item_prices WHERE id = :id LIMIT 1")
+  suspend fun getPartyItemPriceById(id: String): PartyItemPriceEntity?
+
+  @Query("SELECT * FROM party_item_prices WHERE partyId = :partyId AND itemId = :itemId AND deleted = 0 LIMIT 1")
   suspend fun getPartyItemPrice(partyId: String, itemId: String): PartyItemPriceEntity?
+
+  @Query("SELECT * FROM party_item_prices WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyPartyItemPrices(userId: String): List<PartyItemPriceEntity>
 
   @Upsert
   suspend fun upsertPartyItemPrice(price: PartyItemPriceEntity)
+
+  @Query("UPDATE party_item_prices SET syncStatus = :status WHERE id = :id")
+  suspend fun markPartyItemPriceSyncStatus(id: String, status: String)
+
+  @Query("UPDATE party_item_prices SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE id = :id")
+  suspend fun deletePartyItemPrice(id: String, nowMs: Long = System.currentTimeMillis())
 
   // Cash & Bank Accounts
   @Query("SELECT * FROM bank_accounts WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY isDefault DESC, aliasName ASC")
@@ -234,30 +270,229 @@ interface LekhaDao {
   suspend fun markExpenseSyncStatus(id: String, status: String)
 
   // Party Reminders
-  @Query("SELECT * FROM party_reminders WHERE userId = :userId AND businessId = :businessId ORDER BY remindAtMs ASC")
+  @Query("SELECT * FROM party_reminders WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY remindAtMs ASC")
   fun observePartyReminders(userId: String, businessId: String): Flow<List<PartyReminderEntity>>
+
+  @Query("SELECT * FROM party_reminders WHERE id = :id LIMIT 1")
+  suspend fun getPartyReminderById(id: String): PartyReminderEntity?
+
+  @Query("SELECT * FROM party_reminders WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyPartyReminders(userId: String): List<PartyReminderEntity>
 
   @Upsert
   suspend fun upsertPartyReminder(reminder: PartyReminderEntity)
 
-  @Query("DELETE FROM party_reminders WHERE id = :id")
-  suspend fun deletePartyReminder(id: String)
+  @Query("UPDATE party_reminders SET syncStatus = :status WHERE id = :id")
+  suspend fun markPartyReminderSyncStatus(id: String, status: String)
+
+  @Query("UPDATE party_reminders SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE id = :id")
+  suspend fun deletePartyReminder(id: String, nowMs: Long = System.currentTimeMillis())
+
+  @Query("SELECT * FROM party_reminders WHERE deleted = 0 AND completed = 0 AND remindAtMs <= :nowMs ORDER BY remindAtMs ASC")
+  suspend fun getDueReminders(nowMs: Long): List<PartyReminderEntity>
+
+  @Query("SELECT * FROM items WHERE deleted = 0 AND itemType = 'PRODUCT' AND stockQtyMilli <= lowStockAlertMilli")
+  suspend fun getLowStockItems(): List<ItemEntity>
+
+  @Query("SELECT * FROM items WHERE deleted = 0 AND itemType = 'PRODUCT' AND expiryMs IS NOT NULL AND expiryMs <= :thresholdMs")
+  suspend fun getExpiringItems(thresholdMs: Long): List<ItemEntity>
 
   // Voucher Sequences
-  @Query("SELECT * FROM voucher_sequences WHERE userId = :userId AND businessId = :businessId")
+  @Query("SELECT * FROM voucher_sequences WHERE userId = :userId AND businessId = :businessId AND deleted = 0")
   fun observeVoucherSequences(userId: String, businessId: String): Flow<List<VoucherSequenceEntity>>
 
   @Query("SELECT * FROM voucher_sequences WHERE id = :id LIMIT 1")
   suspend fun getVoucherSequence(id: String): VoucherSequenceEntity?
 
+  @Query("SELECT * FROM voucher_sequences WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyVoucherSequences(userId: String): List<VoucherSequenceEntity>
+
   @Upsert
   suspend fun upsertVoucherSequence(seq: VoucherSequenceEntity)
+
+  @Query("UPDATE voucher_sequences SET syncStatus = :status WHERE id = :id")
+  suspend fun markVoucherSequenceSyncStatus(id: String, status: String)
+
+  // Recurring Templates
+  @Query("SELECT * FROM recurring_templates WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY nextRunMs ASC")
+  fun observeRecurringTemplates(userId: String, businessId: String): Flow<List<RecurringTemplateEntity>>
+
+  @Query("SELECT * FROM recurring_templates WHERE id = :id LIMIT 1")
+  suspend fun getRecurringTemplateById(id: String): RecurringTemplateEntity?
+
+  @Query("SELECT * FROM recurring_templates WHERE deleted = 0 AND active = 1 AND nextRunMs <= :nowMs")
+  suspend fun getDueRecurringTemplates(nowMs: Long): List<RecurringTemplateEntity>
+
+  @Query("SELECT * FROM recurring_templates WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyRecurringTemplates(userId: String): List<RecurringTemplateEntity>
+
+  @Upsert
+  suspend fun upsertRecurringTemplate(template: RecurringTemplateEntity)
+
+  @Query("UPDATE recurring_templates SET syncStatus = :status WHERE id = :id")
+  suspend fun markRecurringTemplateSyncStatus(id: String, status: String)
+
+  // Staff Members
+  @Query("SELECT * FROM staff_members WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY name ASC")
+  fun observeStaffMembers(userId: String, businessId: String): Flow<List<StaffMemberEntity>>
+
+  @Query("SELECT * FROM staff_members WHERE id = :id LIMIT 1")
+  suspend fun getStaffMemberById(id: String): StaffMemberEntity?
+
+  @Query("SELECT * FROM staff_members WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyStaffMembers(userId: String): List<StaffMemberEntity>
+
+  @Upsert
+  suspend fun upsertStaffMember(staff: StaffMemberEntity)
+
+  @Query("UPDATE staff_members SET syncStatus = :status WHERE id = :id")
+  suspend fun markStaffMemberSyncStatus(id: String, status: String)
+
+  // Audit Logs
+  @Query("SELECT * FROM audit_logs WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY occurredAtMs DESC LIMIT 200")
+  fun observeAuditLogs(userId: String, businessId: String): Flow<List<AuditLogEntity>>
+
+  @Query("SELECT * FROM audit_logs WHERE id = :id LIMIT 1")
+  suspend fun getAuditLogById(id: String): AuditLogEntity?
+
+  @Query("SELECT * FROM audit_logs WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyAuditLogs(userId: String): List<AuditLogEntity>
+
+  @Upsert
+  suspend fun upsertAuditLog(log: AuditLogEntity)
+
+  @Query("UPDATE audit_logs SET syncStatus = :status WHERE id = :id")
+  suspend fun markAuditLogSyncStatus(id: String, status: String)
+
+  private suspend fun applyStockDeltaForLines(
+    invoice: InvoiceEntity,
+    lines: List<InvoiceLineEntity>,
+    signMultiplier: Int, // +1 normal apply, -1 reverse
+    movementTypeOnOut: String,
+    movementTypeOnIn: String,
+    remarksPrefix: String,
+    allowNegativeStock: Boolean,
+    now: Long,
+  ) {
+    val vType = VoucherType.fromCode(invoice.voucherType)
+    if (vType.stockImpact == 0) return
+    val netDirection = vType.stockImpact * signMultiplier
+    val targetGodownId = invoice.godownId
+    for (line in lines) {
+      if (line.itemId.isBlank()) continue
+      val item = getItemById(line.itemId)
+      if (item != null && item.itemType == "PRODUCT") {
+        val totalLineQty = line.qtyMilli + line.freeQtyMilli
+        val delta = netDirection.toLong() * totalLineQty
+        val rawQty = item.stockQtyMilli + delta
+        val newQty = if (allowNegativeStock) rawQty else rawQty.coerceAtLeast(0L)
+        upsertItem(
+          item.copy(
+            stockQtyMilli = newQty,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = now,
+          )
+        )
+        val lineGodown = line.godownId.ifBlank { targetGodownId }
+        if (lineGodown.isNotBlank()) {
+          val gStock = getItemGodownStock(item.id, lineGodown)
+          val rawGQty = (gStock?.qtyMilli ?: 0L) + delta
+          val nextGQty = if (allowNegativeStock) rawGQty else rawGQty.coerceAtLeast(0L)
+          upsertItemGodownStock(
+            ItemGodownStockEntity(
+              id = gStock?.id ?: newId(),
+              userId = invoice.userId,
+              businessId = invoice.businessId,
+              itemId = item.id,
+              godownId = lineGodown,
+              qtyMilli = nextGQty,
+              syncStatus = SyncStatus.PENDING_UPSERT,
+              clientUpdatedAtMs = now,
+            )
+          )
+        }
+        upsertStockMovement(
+          StockMovementEntity(
+            id = newId(),
+            userId = invoice.userId,
+            businessId = invoice.businessId,
+            itemId = item.id,
+            godownId = lineGodown,
+            voucherId = invoice.id,
+            movementType = if (netDirection < 0) movementTypeOnOut else movementTypeOnIn,
+            qtyDeltaMilli = delta,
+            unitCostPaise = line.ratePaise,
+            remarks = "$remarksPrefix ${invoice.invoiceNumber}",
+            occurredAtMs = now,
+          )
+        )
+        if (line.serialNumbersJson.isNotBlank()) {
+          val serialList =
+            line.serialNumbersJson
+              .split(",")
+              .map { it.trim() }
+              .filter { it.isNotEmpty() }
+          for (sn in serialList) {
+            val existingSn = getSerialByCode(item.id, sn)
+            if (netDirection < 0) {
+              // Stock leaving business -> mark SOLD (create row if manually entered)
+              upsertItemSerial(
+                (existingSn
+                  ?: ItemSerialEntity(
+                    id = newId(),
+                    userId = invoice.userId,
+                    businessId = invoice.businessId,
+                    itemId = item.id,
+                    godownId = lineGodown,
+                    serialNo = sn,
+                  ))
+                  .copy(
+                    status = "SOLD",
+                    saleVoucherId = invoice.id,
+                    syncStatus = SyncStatus.PENDING_UPSERT,
+                    clientUpdatedAtMs = now,
+                  )
+              )
+            } else {
+              // Stock entering / restored
+              if (existingSn != null && existingSn.saleVoucherId == invoice.id) {
+                upsertItemSerial(
+                  existingSn.copy(
+                    status = "IN_STOCK",
+                    saleVoucherId = "",
+                    syncStatus = SyncStatus.PENDING_UPSERT,
+                    clientUpdatedAtMs = now,
+                  )
+                )
+              } else {
+                upsertItemSerial(
+                  ItemSerialEntity(
+                    id = existingSn?.id ?: newId(),
+                    userId = invoice.userId,
+                    businessId = invoice.businessId,
+                    itemId = item.id,
+                    godownId = lineGodown,
+                    serialNo = sn,
+                    status = "IN_STOCK",
+                    purchaseVoucherId = invoice.id,
+                    syncStatus = SyncStatus.PENDING_UPSERT,
+                    clientUpdatedAtMs = now,
+                  )
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 
   @Transaction
   suspend fun createInvoiceAtomically(
     invoice: InvoiceEntity,
     lines: List<InvoiceLineEntity>,
     upfrontPayment: PaymentEntity?,
+    redeemedLoyaltyPoints: Long = 0L,
   ) {
     val now = System.currentTimeMillis()
     val vType = VoucherType.fromCode(invoice.voucherType)
@@ -277,93 +512,30 @@ interface LekhaDao {
       )
     }
 
-    if (vType.stockImpact != 0) {
-      val targetGodownId = invoice.godownId
-      for (line in lines) {
-        if (line.itemId.isNotBlank()) {
-          val item = getItemById(line.itemId)
-          if (item != null && item.itemType == "PRODUCT") {
-            val totalLineQty = line.qtyMilli + line.freeQtyMilli
-            val delta = vType.stockImpact.toLong() * totalLineQty
-            val newQty = (item.stockQtyMilli + delta).coerceAtLeast(0L)
-            upsertItem(
-              item.copy(
-                stockQtyMilli = newQty,
-                syncStatus = SyncStatus.PENDING_UPSERT,
-                clientUpdatedAtMs = now,
-              )
-            )
-            val lineGodown = line.godownId.ifBlank { targetGodownId }
-            if (lineGodown.isNotBlank()) {
-              val gStock = getItemGodownStock(item.id, lineGodown)
-              val nextGQty = ((gStock?.qtyMilli ?: 0L) + delta).coerceAtLeast(0L)
-              upsertItemGodownStock(
-                ItemGodownStockEntity(
-                  id = gStock?.id ?: newId(),
-                  userId = invoice.userId,
-                  businessId = invoice.businessId,
-                  itemId = item.id,
-                  godownId = lineGodown,
-                  qtyMilli = nextGQty,
-                )
-              )
-            }
-            upsertStockMovement(
-              StockMovementEntity(
-                id = newId(),
-                userId = invoice.userId,
-                businessId = invoice.businessId,
-                itemId = item.id,
-                godownId = lineGodown,
-                voucherId = invoice.id,
-                movementType = if (vType.stockImpact < 0) "SALE" else "PURCHASE",
-                qtyDeltaMilli = delta,
-                unitCostPaise = line.ratePaise,
-                remarks = "${vType.shortLabel} ${invoice.invoiceNumber}",
-                occurredAtMs = invoice.invoiceDateMs,
-              )
-            )
-            if (line.serialNumbersJson.isNotBlank()) {
-              val serialList =
-                line.serialNumbersJson
-                  .split(",")
-                  .map { it.trim() }
-                  .filter { it.isNotEmpty() }
-              for (sn in serialList) {
-                val existingSn = getSerialByCode(item.id, sn)
-                if (vType.stockImpact < 0 && existingSn != null) {
-                  upsertItemSerial(
-                    existingSn.copy(status = "SOLD", saleVoucherId = invoice.id)
-                  )
-                } else if (vType.stockImpact > 0) {
-                  upsertItemSerial(
-                    ItemSerialEntity(
-                      id = existingSn?.id ?: newId(),
-                      userId = invoice.userId,
-                      businessId = invoice.businessId,
-                      itemId = item.id,
-                      godownId = lineGodown,
-                      serialNo = sn,
-                      status = "IN_STOCK",
-                      purchaseVoucherId = invoice.id,
-                    )
-                  )
-                }
-              }
-            }
-          }
-        }
-      }
-    }
+    applyStockDeltaForLines(
+      invoice = invoice,
+      lines = lines,
+      signMultiplier = +1,
+      movementTypeOnOut = "SALE",
+      movementTypeOnIn = "PURCHASE",
+      remarksPrefix = vType.shortLabel,
+      allowNegativeStock = business?.allowNegativeStock == true,
+      now = now,
+    )
 
-    if (business != null && business.loyaltyEnabled && vType == VoucherType.SALES_INVOICE && business.loyaltyPointsPer100Rs > 0) {
+    if (business != null && business.loyaltyEnabled && vType == VoucherType.SALES_INVOICE) {
       val party = getPartyById(invoice.partyId)
       if (party != null) {
-        val earned = (invoice.grandTotalPaise / 10_000L) * business.loyaltyPointsPer100Rs
-        if (earned > 0L) {
+        val redeemed = redeemedLoyaltyPoints.coerceIn(0L, party.loyaltyPoints)
+        val earned =
+          if (business.loyaltyPointsPer100Rs > 0) {
+            (invoice.grandTotalPaise / 10_000L) * business.loyaltyPointsPer100Rs
+          } else 0L
+        val updatedPoints = (party.loyaltyPoints - redeemed + earned).coerceAtLeast(0L)
+        if (updatedPoints != party.loyaltyPoints) {
           upsertParty(
             party.copy(
-              loyaltyPoints = party.loyaltyPoints + earned,
+              loyaltyPoints = updatedPoints,
               syncStatus = SyncStatus.PENDING_UPSERT,
               clientUpdatedAtMs = now,
             )
@@ -378,7 +550,65 @@ interface LekhaDao {
     }
   }
 
+  @Transaction
+  suspend fun updateInvoiceAtomically(
+    oldInvoiceId: String,
+    newInvoice: InvoiceEntity,
+    newLines: List<InvoiceLineEntity>,
+  ) {
+    val existing = getInvoiceWithLines(oldInvoiceId) ?: return
+    val oldInv = existing.invoice
+    if (oldInv.status == "CANCELLED") return
+    val now = System.currentTimeMillis()
+    val business = getBusinessById(oldInv.businessId)
+    val allowNeg = business?.allowNegativeStock == true
+
+    // Reverse old stock impact
+    applyStockDeltaForLines(
+      invoice = oldInv,
+      lines = existing.lines,
+      signMultiplier = -1,
+      movementTypeOnOut = "ADJUST_OUT",
+      movementTypeOnIn = "ADJUST_IN",
+      remarksPrefix = "Edit reverse",
+      allowNegativeStock = allowNeg,
+      now = now,
+    )
+
+    val preservedPaid = oldInv.paidPaise.coerceIn(0L, newInvoice.grandTotalPaise)
+    val updatedStatus =
+      when {
+        newInvoice.grandTotalPaise == 0L || preservedPaid >= newInvoice.grandTotalPaise -> "PAID"
+        preservedPaid > 0L -> "PARTIAL"
+        else -> "UNPAID"
+      }
+    val finalInvoice =
+      newInvoice.copy(
+        id = oldInvoiceId,
+        paidPaise = preservedPaid,
+        status = updatedStatus,
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
+      )
+    upsertInvoice(finalInvoice)
+    deleteLinesForInvoice(oldInvoiceId)
+    insertInvoiceLines(newLines.map { it.copy(invoiceId = oldInvoiceId) })
+
+    // Apply new stock impact
+    applyStockDeltaForLines(
+      invoice = finalInvoice,
+      lines = newLines,
+      signMultiplier = +1,
+      movementTypeOnOut = "SALE",
+      movementTypeOnIn = "PURCHASE",
+      remarksPrefix = "Edited",
+      allowNegativeStock = allowNeg,
+      now = now,
+    )
+  }
+
   private suspend fun applyPaymentToAccount(payment: PaymentEntity) {
+    if (payment.chequeStatus != "CLEARED") return
     if (payment.accountId.isBlank()) return
     val acc = getBankAccountById(payment.accountId) ?: return
     val delta = if (payment.direction == "IN") payment.amountPaise else -payment.amountPaise
@@ -405,34 +635,93 @@ interface LekhaDao {
     )
   }
 
+  private suspend fun reversePaymentFromAccount(payment: PaymentEntity, reason: String) {
+    if (payment.chequeStatus != "CLEARED") return
+    if (payment.accountId.isBlank()) return
+    val acc = getBankAccountById(payment.accountId) ?: return
+    val reverseDelta = if (payment.direction == "IN") -payment.amountPaise else payment.amountPaise
+    val now = System.currentTimeMillis()
+    upsertBankAccount(
+      acc.copy(
+        currentBalancePaise = acc.currentBalancePaise + reverseDelta,
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
+      )
+    )
+    upsertCashBankTxn(
+      CashBankTxnEntity(
+        id = newId(),
+        userId = payment.userId,
+        businessId = payment.businessId,
+        accountId = acc.id,
+        txnType = if (reverseDelta >= 0L) "ADD" else "REDUCE",
+        amountPaise = payment.amountPaise,
+        voucherId = payment.invoiceId ?: payment.id,
+        notes = reason.take(200),
+        txnDateMs = now,
+      )
+    )
+  }
+
   @Transaction
   suspend fun recordPaymentAtomically(payment: PaymentEntity) {
     upsertPayment(payment)
+    if (payment.chequeStatus != "CLEARED") return
     applyPaymentToAccount(payment)
     val invId = payment.invoiceId
     if (!invId.isNullOrBlank()) {
-      val existingInv = getInvoiceWithLines(invId)?.invoice
-      if (existingInv != null && existingInv.status != "CANCELLED") {
-        val matchesDirection =
-          (payment.direction == "IN" && existingInv.voucherType in listOf("SALES_INVOICE", "DEBIT_NOTE")) ||
-            (payment.direction == "OUT" && existingInv.voucherType in listOf("PURCHASE", "CREDIT_NOTE"))
-        if (matchesDirection) {
-          val newPaid = (existingInv.paidPaise + payment.amountPaise).coerceAtMost(existingInv.grandTotalPaise)
-          val newStatus =
-            when {
-              newPaid >= existingInv.grandTotalPaise -> "PAID"
-              newPaid > 0L -> "PARTIAL"
-              else -> "UNPAID"
-            }
-          upsertInvoice(
-            existingInv.copy(
-              paidPaise = newPaid,
-              status = newStatus,
-              syncStatus = SyncStatus.PENDING_UPSERT,
-              clientUpdatedAtMs = System.currentTimeMillis(),
-            )
-          )
+      applyPaymentAmountToInvoice(invId, payment.direction, payment.amountPaise)
+    }
+  }
+
+  private suspend fun applyPaymentAmountToInvoice(invoiceId: String, direction: String, amountPaise: Long) {
+    val existingInv = getInvoiceWithLines(invoiceId)?.invoice ?: return
+    if (existingInv.status == "CANCELLED") return
+    val matchesDirection =
+      (direction == "IN" && existingInv.voucherType in listOf("SALES_INVOICE", "DEBIT_NOTE")) ||
+        (direction == "OUT" && existingInv.voucherType in listOf("PURCHASE", "CREDIT_NOTE"))
+    if (matchesDirection) {
+      val newPaid = (existingInv.paidPaise + amountPaise).coerceIn(0L, existingInv.grandTotalPaise)
+      val newStatus =
+        when {
+          newPaid >= existingInv.grandTotalPaise -> "PAID"
+          newPaid > 0L -> "PARTIAL"
+          else -> "UNPAID"
         }
+      upsertInvoice(
+        existingInv.copy(
+          paidPaise = newPaid,
+          status = newStatus,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+    }
+  }
+
+  @Transaction
+  suspend fun updateChequeStatusAtomically(paymentId: String, newStatus: String) {
+    val existing = getPaymentById(paymentId) ?: return
+    if (existing.chequeStatus == newStatus) return
+    val now = System.currentTimeMillis()
+    val updated =
+      existing.copy(
+        chequeStatus = newStatus,
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
+      )
+    upsertPayment(updated)
+    if (existing.chequeStatus == "PENDING" && newStatus == "CLEARED") {
+      applyPaymentToAccount(updated)
+      val invId = existing.invoiceId
+      if (!invId.isNullOrBlank()) {
+        applyPaymentAmountToInvoice(invId, existing.direction, existing.amountPaise)
+      }
+    } else if (existing.chequeStatus == "CLEARED" && newStatus == "BOUNCED") {
+      reversePaymentFromAccount(existing, "Cheque bounced: ${existing.referenceNo.ifBlank { existing.partyName }}")
+      val invId = existing.invoiceId
+      if (!invId.isNullOrBlank()) {
+        applyPaymentAmountToInvoice(invId, existing.direction, -existing.amountPaise)
       }
     }
   }
@@ -443,6 +732,7 @@ interface LekhaDao {
     allocations: List<PaymentAllocationInput>,
   ) {
     upsertPayment(payment)
+    if (payment.chequeStatus != "CLEARED") return
     applyPaymentToAccount(payment)
     val now = System.currentTimeMillis()
     for (alloc in allocations) {
@@ -473,7 +763,7 @@ interface LekhaDao {
     val inv = withLines.invoice
     if (inv.status == "CANCELLED") return
     val now = System.currentTimeMillis()
-    val vType = VoucherType.fromCode(inv.voucherType)
+    val business = getBusinessById(inv.businessId)
     upsertInvoice(
       inv.copy(
         status = "CANCELLED",
@@ -481,37 +771,27 @@ interface LekhaDao {
         clientUpdatedAtMs = now,
       )
     )
-    if (vType.stockImpact != 0) {
-      for (line in withLines.lines) {
-        if (line.itemId.isNotBlank()) {
-          val item = getItemById(line.itemId)
-          if (item != null && item.itemType == "PRODUCT") {
-            val restoreDelta = -vType.stockImpact.toLong() * (line.qtyMilli + line.freeQtyMilli)
-            upsertItem(
-              item.copy(
-                stockQtyMilli = (item.stockQtyMilli + restoreDelta).coerceAtLeast(0L),
-                syncStatus = SyncStatus.PENDING_UPSERT,
-                clientUpdatedAtMs = now,
-              )
-            )
-            upsertStockMovement(
-              StockMovementEntity(
-                id = newId(),
-                userId = inv.userId,
-                businessId = inv.businessId,
-                itemId = item.id,
-                godownId = line.godownId.ifBlank { inv.godownId },
-                voucherId = inv.id,
-                movementType = "CANCEL_RESTORE",
-                qtyDeltaMilli = restoreDelta,
-                unitCostPaise = line.ratePaise,
-                remarks = "Cancelled ${inv.invoiceNumber}",
-                occurredAtMs = now,
-              )
-            )
-          }
-        }
-      }
+    applyStockDeltaForLines(
+      invoice = inv,
+      lines = withLines.lines,
+      signMultiplier = -1,
+      movementTypeOnOut = "CANCEL_RESTORE",
+      movementTypeOnIn = "CANCEL_RESTORE",
+      remarksPrefix = "Cancelled",
+      allowNegativeStock = business?.allowNegativeStock == true,
+      now = now,
+    )
+    // Reverse directly linked non-deleted payments & bank balances
+    val linkedPayments = getPaymentsForInvoice(invoiceId).filter { !it.deleted }
+    for (pay in linkedPayments) {
+      reversePaymentFromAccount(pay, "Cancelled ${inv.invoiceNumber}")
+      upsertPayment(
+        pay.copy(
+          deleted = true,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      )
     }
   }
 
@@ -541,6 +821,7 @@ interface LekhaDao {
     val inv = withLines.invoice
     if (!inv.deleted) return
     val now = System.currentTimeMillis()
+    val business = getBusinessById(inv.businessId)
     val restoredStatus =
       when {
         inv.grandTotalPaise == 0L || inv.paidPaise >= inv.grandTotalPaise -> "PAID"
@@ -556,38 +837,27 @@ interface LekhaDao {
         clientUpdatedAtMs = now,
       )
     )
-    val vType = VoucherType.fromCode(inv.voucherType)
-    if (vType.stockImpact != 0) {
-      for (line in withLines.lines) {
-        if (line.itemId.isNotBlank()) {
-          val item = getItemById(line.itemId)
-          if (item != null && item.itemType == "PRODUCT") {
-            val delta = vType.stockImpact.toLong() * (line.qtyMilli + line.freeQtyMilli)
-            upsertItem(
-              item.copy(
-                stockQtyMilli = (item.stockQtyMilli + delta).coerceAtLeast(0L),
-                syncStatus = SyncStatus.PENDING_UPSERT,
-                clientUpdatedAtMs = now,
-              )
-            )
-            upsertStockMovement(
-              StockMovementEntity(
-                id = newId(),
-                userId = inv.userId,
-                businessId = inv.businessId,
-                itemId = item.id,
-                godownId = line.godownId.ifBlank { inv.godownId },
-                voucherId = inv.id,
-                movementType = "RECOVER",
-                qtyDeltaMilli = delta,
-                unitCostPaise = line.ratePaise,
-                remarks = "Recovered ${inv.invoiceNumber}",
-                occurredAtMs = now,
-              )
-            )
-          }
-        }
-      }
+    applyStockDeltaForLines(
+      invoice = inv,
+      lines = withLines.lines,
+      signMultiplier = +1,
+      movementTypeOnOut = "RECOVER",
+      movementTypeOnIn = "RECOVER",
+      remarksPrefix = "Recovered",
+      allowNegativeStock = business?.allowNegativeStock == true,
+      now = now,
+    )
+    // Restore linked payments that were soft-deleted during cancellation
+    val linkedPayments = getPaymentsForInvoice(invoiceId).filter { it.deleted }
+    for (pay in linkedPayments) {
+      val restoredPay =
+        pay.copy(
+          deleted = false,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      upsertPayment(restoredPay)
+      applyPaymentToAccount(restoredPay)
     }
   }
 
@@ -613,6 +883,8 @@ interface LekhaDao {
         itemId = itemId,
         godownId = fromGodownId,
         qtyMilli = ((fromStock?.qtyMilli ?: 0L) - qtyMilli).coerceAtLeast(0L),
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
       )
     )
     upsertItemGodownStock(
@@ -623,6 +895,8 @@ interface LekhaDao {
         itemId = itemId,
         godownId = toGodownId,
         qtyMilli = (toStock?.qtyMilli ?: 0L) + qtyMilli,
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
       )
     )
     upsertStockMovement(
@@ -705,6 +979,121 @@ interface LekhaDao {
           )
         )
       }
+    }
+  }
+
+  @Transaction
+  suspend fun deleteExpenseAtomically(expenseId: String) {
+    val existing = getExpenseById(expenseId) ?: return
+    if (existing.deleted) return
+    val now = System.currentTimeMillis()
+    upsertExpense(
+      existing.copy(
+        deleted = true,
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
+      )
+    )
+    if (existing.accountId.isNotBlank()) {
+      val acc = getBankAccountById(existing.accountId)
+      if (acc != null) {
+        upsertBankAccount(
+          acc.copy(
+            currentBalancePaise = acc.currentBalancePaise + existing.amountPaise,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = now,
+          )
+        )
+        upsertCashBankTxn(
+          CashBankTxnEntity(
+            id = newId(),
+            userId = existing.userId,
+            businessId = existing.businessId,
+            accountId = acc.id,
+            txnType = "ADD",
+            amountPaise = existing.amountPaise,
+            voucherId = existing.id,
+            notes = "Expense reversed: ${existing.expenseNumber}".take(200),
+            txnDateMs = now,
+          )
+        )
+      }
+    }
+  }
+
+  @Query("UPDATE invoices SET deleted = 1, deletedAtMs = :nowMs, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllInvoicesForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE payments SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllPaymentsForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE expenses SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllExpensesForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE cash_bank_txns SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllCashBankTxnsForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE stock_movements SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllStockMovementsForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE parties SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllPartiesForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE items SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllItemsForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE categories SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllCategoriesForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE godowns SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllGodownsForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE bank_accounts SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllBankAccountsForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE recurring_templates SET deleted = 1, active = 0, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllRecurringForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE item_serials SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllSerialsForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE party_item_prices SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllPartyItemPricesForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE item_godown_stock SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllGodownStockForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE party_reminders SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllRemindersForBusiness(businessId: String, nowMs: Long)
+
+  @Transaction
+  suspend fun resetBusinessOperationalDataAtomically(businessId: String) {
+    val now = System.currentTimeMillis()
+    softDeleteAllInvoicesForBusiness(businessId, now)
+    softDeleteAllPaymentsForBusiness(businessId, now)
+    softDeleteAllExpensesForBusiness(businessId, now)
+    softDeleteAllCashBankTxnsForBusiness(businessId, now)
+    softDeleteAllStockMovementsForBusiness(businessId, now)
+    softDeleteAllPartiesForBusiness(businessId, now)
+    softDeleteAllItemsForBusiness(businessId, now)
+    softDeleteAllCategoriesForBusiness(businessId, now)
+    softDeleteAllGodownsForBusiness(businessId, now)
+    softDeleteAllBankAccountsForBusiness(businessId, now)
+    softDeleteAllRecurringForBusiness(businessId, now)
+    softDeleteAllSerialsForBusiness(businessId, now)
+    softDeleteAllPartyItemPricesForBusiness(businessId, now)
+    softDeleteAllGodownStockForBusiness(businessId, now)
+    softDeleteAllRemindersForBusiness(businessId, now)
+    val biz = getBusinessById(businessId)
+    if (biz != null) {
+      upsertBusiness(
+        biz.copy(
+          nextInvoiceNumber = 1L,
+          lastResetAtMs = now,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      )
     }
   }
 

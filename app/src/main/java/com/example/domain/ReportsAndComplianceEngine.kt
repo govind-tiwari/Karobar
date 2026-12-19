@@ -2,6 +2,7 @@ package com.example.domain
 
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
+import com.example.data.local.CashBankTxnEntity
 import com.example.data.local.ExpenseEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
@@ -56,6 +57,77 @@ data class GstrSummary(
   val b2bCount: Int,
   val b2cCount: Int,
   val cdnCount: Int,
+)
+
+data class Gstr3bSummary(
+  val outwardTaxablePaise: Long,
+  val outwardTaxPaise: Long,
+  val inwardItcEligibleTaxPaise: Long,
+  val netGstPayablePaise: Long,
+  val compositionTurnoverPaise: Long,
+  val compositionTaxPaise: Long,
+)
+
+data class HsnSummaryRow(
+  val hsnSac: String,
+  val uqc: String,
+  val taxRateBps: Int,
+  val totalQtyMilli: Long,
+  val taxablePaise: Long,
+  val taxPaise: Long,
+  val totalValuePaise: Long,
+)
+
+data class PartyLedgerRow(
+  val id: String,
+  val dateMs: Long,
+  val voucherNo: String,
+  val label: String,
+  val debitPaise: Long,
+  val creditPaise: Long,
+  val runningBalancePaise: Long,
+)
+
+data class PartyAgeingRow(
+  val partyId: String,
+  val partyName: String,
+  val partyType: String,
+  val totalOutstandingPaise: Long,
+  val bucket0To30Paise: Long,
+  val bucket31To60Paise: Long,
+  val bucket61To90Paise: Long,
+  val bucketOver90Paise: Long,
+)
+
+data class ItemProfitabilityRow(
+  val itemId: String,
+  val name: String,
+  val qtySoldMilli: Long,
+  val revenuePaise: Long,
+  val costPaise: Long,
+  val marginPaise: Long,
+  val marginPct: Double,
+)
+
+data class TdsTcsSummary(
+  val totalTdsDeductedPaise: Long,
+  val totalTcsCollectedPaise: Long,
+  val breakdownBySection: Map<String, Long>,
+)
+
+data class TrialBalanceRow(
+  val ledgerName: String,
+  val groupName: String,
+  val debitPaise: Long,
+  val creditPaise: Long,
+)
+
+data class BankStatementRow(
+  val dateText: String,
+  val description: String,
+  val amountPaise: Long,
+  val isCredit: Boolean,
+  val matchedLocally: Boolean,
 )
 
 object ReportsAndComplianceEngine {
@@ -156,9 +228,10 @@ object ReportsAndComplianceEngine {
     partyBalances: List<Long>,
     items: List<ItemEntity>,
   ): BalanceSheetSnapshot {
-    val cb = accounts.filter { !it.deleted }.sumOf { it.currentBalancePaise }
+    val cb = accounts.filter { !it.deleted && it.accountType != "LOAN" }.sumOf { it.currentBalancePaise }
+    val loanPayable = accounts.filter { !it.deleted && it.accountType == "LOAN" }.sumOf { (-it.currentBalancePaise).coerceAtLeast(0L) }
     val recv = partyBalances.filter { it > 0L }.sum()
-    val pay = partyBalances.filter { it < 0L }.sumOf { -it }
+    val pay = partyBalances.filter { it < 0L }.sumOf { -it } + loanPayable
     val stockVal =
       items
         .filter { !it.deleted && it.itemType == "PRODUCT" }
@@ -179,6 +252,409 @@ object ReportsAndComplianceEngine {
       payablesPaise = pay,
       netWorthEstimatePaise = assets - pay,
     )
+  }
+
+  fun computePartyLedger(
+    party: PartyEntity,
+    vouchers: List<InvoiceWithLines>,
+    payments: List<PaymentEntity>,
+  ): List<PartyLedgerRow> {
+    data class RawEntry(
+      val id: String,
+      val dateMs: Long,
+      val voucherNo: String,
+      val label: String,
+      val deltaPaise: Long,
+    )
+    val raw = mutableListOf<RawEntry>()
+    for (iw in vouchers) {
+      val inv = iw.invoice
+      if (inv.partyId != party.id || inv.deleted || inv.status == "CANCELLED") continue
+      val vType = VoucherType.fromCode(inv.voucherType)
+      if (vType.partyBalanceSign == 0) continue
+      raw +=
+        RawEntry(
+          id = inv.id,
+          dateMs = inv.invoiceDateMs,
+          voucherNo = inv.invoiceNumber,
+          label = vType.label,
+          deltaPaise = vType.partyBalanceSign.toLong() * inv.grandTotalPaise,
+        )
+    }
+    for (pay in payments) {
+      if (pay.partyId != party.id || pay.deleted || pay.chequeStatus != "CLEARED") continue
+      val delta = if (pay.direction == "IN") -pay.amountPaise else +pay.amountPaise
+      raw +=
+        RawEntry(
+          id = pay.id,
+          dateMs = pay.paymentDateMs,
+          voucherNo = pay.referenceNo.ifBlank { pay.paymentMode },
+          label = if (pay.direction == "IN") "Payment Received" else "Payment Paid",
+          deltaPaise = delta,
+        )
+    }
+
+    var running = party.openingBalancePaise
+    val out = mutableListOf<PartyLedgerRow>()
+    if (party.openingBalancePaise != 0L) {
+      out +=
+        PartyLedgerRow(
+          id = "opening_${party.id}",
+          dateMs = 0L,
+          voucherNo = "OPENING",
+          label = "Opening Balance",
+          debitPaise = if (party.openingBalancePaise > 0L) party.openingBalancePaise else 0L,
+          creditPaise = if (party.openingBalancePaise < 0L) -party.openingBalancePaise else 0L,
+          runningBalancePaise = running,
+        )
+    }
+    for (entry in raw.sortedBy { it.dateMs }) {
+      running += entry.deltaPaise
+      out +=
+        PartyLedgerRow(
+          id = entry.id,
+          dateMs = entry.dateMs,
+          voucherNo = entry.voucherNo,
+          label = entry.label,
+          debitPaise = if (entry.deltaPaise > 0L) entry.deltaPaise else 0L,
+          creditPaise = if (entry.deltaPaise < 0L) -entry.deltaPaise else 0L,
+          runningBalancePaise = running,
+        )
+    }
+    return out
+  }
+
+  fun computePartyAgeing(
+    parties: List<PartyEntity>,
+    vouchers: List<InvoiceWithLines>,
+    nowMs: Long = System.currentTimeMillis(),
+  ): List<PartyAgeingRow> {
+    val activeInvoices = vouchers.map { it.invoice }.filter { !it.deleted && it.status != "CANCELLED" }
+    val dayMs = 86_400_000L
+    return parties
+      .filter { !it.deleted }
+      .mapNotNull { party ->
+        val partyDocs =
+          activeInvoices.filter {
+            it.partyId == party.id &&
+              it.voucherType in listOf(VoucherType.SALES_INVOICE.code, VoucherType.PURCHASE.code) &&
+              it.grandTotalPaise > it.paidPaise
+          }
+        var b0 = 0L
+        var b31 = 0L
+        var b61 = 0L
+        var b90 = 0L
+        for (doc in partyDocs) {
+          val pending = (doc.grandTotalPaise - doc.paidPaise).coerceAtLeast(0L)
+          val sign = if (doc.voucherType == VoucherType.PURCHASE.code) -1L else 1L
+          val refMs = doc.dueDateMs ?: doc.invoiceDateMs
+          val ageDays = ((nowMs - refMs) / dayMs).coerceAtLeast(0L)
+          when {
+            ageDays <= 30L -> b0 += sign * pending
+            ageDays <= 60L -> b31 += sign * pending
+            ageDays <= 90L -> b61 += sign * pending
+            else -> b90 += sign * pending
+          }
+        }
+        val total = b0 + b31 + b61 + b90
+        if (total == 0L) null
+        else PartyAgeingRow(party.id, party.name, party.partyType, total, b0, b31, b61, b90)
+      }
+      .sortedByDescending { kotlin.math.abs(it.totalOutstandingPaise) }
+  }
+
+  fun computeItemProfitability(
+    vouchers: List<InvoiceWithLines>,
+    itemsById: Map<String, ItemEntity>,
+  ): List<ItemProfitabilityRow> {
+    data class Acc(var qtyMilli: Long = 0L, var rev: Long = 0L, var cost: Long = 0L)
+    val map = mutableMapOf<String, Pair<String, Acc>>()
+    val activeSales =
+      vouchers.filter {
+        !it.invoice.deleted &&
+          it.invoice.status != "CANCELLED" &&
+          it.invoice.voucherType == VoucherType.SALES_INVOICE.code
+      }
+    for (iw in activeSales) {
+      for (line in iw.lines) {
+        val key = line.itemId.ifBlank { line.name }
+        val pair = map.getOrPut(key) { line.name to Acc() }
+        val acc = pair.second
+        acc.qtyMilli += line.qtyMilli
+        acc.rev += line.taxablePaise
+        val purchaseRate = itemsById[line.itemId]?.purchasePricePaise ?: 0L
+        acc.cost +=
+          BigDecimal(line.qtyMilli)
+            .divide(BigDecimal(1000))
+            .multiply(BigDecimal(purchaseRate))
+            .setScale(0, RoundingMode.HALF_UP)
+            .toLong()
+      }
+    }
+    return map.entries.map { (id, pair) ->
+      val acc = pair.second
+      val margin = acc.rev - acc.cost
+      val pct = if (acc.rev > 0L) (margin * 100.0) / acc.rev.toDouble() else 0.0
+      ItemProfitabilityRow(id, pair.first, acc.qtyMilli, acc.rev, acc.cost, margin, round2(pct))
+    }.sortedByDescending { it.marginPaise }
+  }
+
+  fun computeTdsTcsSummary(
+    vouchers: List<InvoiceWithLines>,
+    payments: List<PaymentEntity>,
+  ): TdsTcsSummary {
+    val active = vouchers.map { it.invoice }.filter { !it.deleted && it.status != "CANCELLED" }
+    val invTds = active.sumOf { it.tdsPaise }
+    val invTcs = active.sumOf { it.tcsPaise }
+    val payTds = payments.filter { !it.deleted }.sumOf { it.tdsPaise }
+    val map = mutableMapOf<String, Long>()
+    for (inv in active) {
+      if (inv.tdsPaise > 0L) {
+        val sec = inv.taxSourceName.ifBlank { "TDS" }
+        map[sec] = (map[sec] ?: 0L) + inv.tdsPaise
+      }
+      if (inv.tcsPaise > 0L) {
+        val sec = inv.taxSourceName.ifBlank { "TCS" }
+        map[sec] = (map[sec] ?: 0L) + inv.tcsPaise
+      }
+    }
+    if (payTds > 0L) {
+      map["TDS on Payments"] = (map["TDS on Payments"] ?: 0L) + payTds
+    }
+    return TdsTcsSummary(invTds + payTds, invTcs, map)
+  }
+
+  fun computeTrialBalance(
+    accounts: List<BankAccountEntity>,
+    partyBalances: List<Long>,
+    items: List<ItemEntity>,
+    vouchers: List<InvoiceWithLines>,
+    expenses: List<ExpenseEntity>,
+  ): List<TrialBalanceRow> {
+    val pnl = computeProfitAndLoss(vouchers, expenses, items.associateBy { it.id })
+    val gstr = computeGstr3bSummary(BusinessEntity("", "", ""), vouchers, expenses)
+    val cashBank = accounts.filter { !it.deleted && it.accountType != "LOAN" }.sumOf { it.currentBalancePaise }
+    val loans = accounts.filter { !it.deleted && it.accountType == "LOAN" }.sumOf { (-it.currentBalancePaise).coerceAtLeast(0L) }
+    val receivables = partyBalances.filter { it > 0L }.sum()
+    val payables = partyBalances.filter { it < 0L }.sumOf { -it }
+    val out = mutableListOf<TrialBalanceRow>()
+    if (cashBank >= 0L) out += TrialBalanceRow("Cash & Bank Accounts", "Current Assets", cashBank, 0L)
+    else out += TrialBalanceRow("Bank Overdraft / Cash Credit", "Current Liabilities", 0L, -cashBank)
+    if (loans > 0L) out += TrialBalanceRow("Loans & OD Liabilities", "Loans", 0L, loans)
+    if (receivables > 0L) out += TrialBalanceRow("Sundry Debtors (Receivables)", "Current Assets", receivables, 0L)
+    if (payables > 0L) out += TrialBalanceRow("Sundry Creditors (Payables)", "Current Liabilities", 0L, payables)
+    if (pnl.netSalesPaise > 0L) out += TrialBalanceRow("Sales Account", "Direct Income", 0L, pnl.netSalesPaise)
+    if (pnl.netPurchasesPaise > 0L) out += TrialBalanceRow("Purchase Account", "Direct Expenses", pnl.netPurchasesPaise, 0L)
+    if (pnl.totalExpensesPaise > 0L) out += TrialBalanceRow("Indirect Expenses", "Indirect Expenses", pnl.totalExpensesPaise, 0L)
+    if (gstr.outwardTaxPaise > 0L) out += TrialBalanceRow("Output GST Liability", "Duties & Taxes", 0L, gstr.outwardTaxPaise)
+    if (gstr.inwardItcEligibleTaxPaise > 0L) out += TrialBalanceRow("Input GST Credit (ITC)", "Duties & Taxes", gstr.inwardItcEligibleTaxPaise, 0L)
+    return out
+  }
+
+  fun computeHsnSummary(vouchers: List<InvoiceWithLines>): List<HsnSummaryRow> {
+    val activeSales =
+      vouchers.filter {
+        !it.invoice.deleted &&
+          it.invoice.status != "CANCELLED" &&
+          it.invoice.voucherType == VoucherType.SALES_INVOICE.code
+      }
+    val map = mutableMapOf<Pair<String, Int>, HsnSummaryRow>()
+    for (iw in activeSales) {
+      for (l in iw.lines) {
+        val hsn = l.hsnSac.ifBlank { "9997" }
+        val key = hsn to l.taxRateBps
+        val prev = map[key]
+        val tax = l.cgstPaise + l.sgstPaise + l.igstPaise + l.cessPaise
+        map[key] =
+          if (prev == null) {
+            HsnSummaryRow(hsn, l.unit.ifBlank { "PCS" }, l.taxRateBps, l.qtyMilli, l.taxablePaise, tax, l.totalPaise)
+          } else {
+            prev.copy(
+              totalQtyMilli = prev.totalQtyMilli + l.qtyMilli,
+              taxablePaise = prev.taxablePaise + l.taxablePaise,
+              taxPaise = prev.taxPaise + tax,
+              totalValuePaise = prev.totalValuePaise + l.totalPaise,
+            )
+          }
+      }
+    }
+    return map.values.sortedByDescending { it.taxablePaise }
+  }
+
+  fun computeGstr3bSummary(
+    business: BusinessEntity,
+    vouchers: List<InvoiceWithLines>,
+    expenses: List<ExpenseEntity>,
+  ): Gstr3bSummary {
+    val outward = computeGstrSummary(vouchers, forSales = true)
+    val inward = computeGstrSummary(vouchers, forSales = false)
+    val expItc = expenses.filter { !it.deleted }.sumOf { it.gstPaise }
+    val outTax = outward.cgstPaise + outward.sgstPaise + outward.igstPaise + outward.cessPaise
+    val inItc = inward.cgstPaise + inward.sgstPaise + inward.igstPaise + inward.cessPaise + expItc
+    val compositionTurnover =
+      if (business.gstRegType == "COMPOSITION") {
+        vouchers
+          .filter {
+            !it.invoice.deleted &&
+              it.invoice.status != "CANCELLED" &&
+              it.invoice.voucherType == VoucherType.SALES_INVOICE.code
+          }
+          .sumOf { it.invoice.grandTotalPaise }
+      } else 0L
+    val compTax =
+      if (business.gstRegType == "COMPOSITION") (compositionTurnover / 100L) // 1% standard composition estimate
+      else 0L
+    return Gstr3bSummary(
+      outwardTaxablePaise = outward.totalTaxablePaise,
+      outwardTaxPaise = outTax,
+      inwardItcEligibleTaxPaise = inItc,
+      netGstPayablePaise = (outTax - inItc).coerceAtLeast(0L),
+      compositionTurnoverPaise = compositionTurnover,
+      compositionTaxPaise = compTax,
+    )
+  }
+
+  fun buildGstr3bJson(
+    business: BusinessEntity,
+    vouchers: List<InvoiceWithLines>,
+    expenses: List<ExpenseEntity>,
+    fpMonthYear: String,
+  ): String {
+    val g3b = computeGstr3bSummary(business, vouchers, expenses)
+    val out = computeGstrSummary(vouchers, forSales = true)
+    val inw = computeGstrSummary(vouchers, forSales = false)
+    return JSONObject()
+      .apply {
+        put("gstin", business.gstin)
+        put("ret_period", fpMonthYear)
+        put("gst_reg_type", business.gstRegType)
+        put(
+          "sup_details",
+          JSONObject().apply {
+            put("osup_det", JSONObject().apply {
+              put("txval", round2(out.totalTaxablePaise / 100.0))
+              put("iamt", round2(out.igstPaise / 100.0))
+              put("camt", round2(out.cgstPaise / 100.0))
+              put("samt", round2(out.sgstPaise / 100.0))
+              put("csamt", round2(out.cessPaise / 100.0))
+            })
+          },
+        )
+        put(
+          "itc_elg",
+          JSONObject().apply {
+            put("itc_avl", JSONObject().apply {
+              put("iamt", round2(inw.igstPaise / 100.0))
+              put("camt", round2(inw.cgstPaise / 100.0))
+              put("samt", round2(inw.sgstPaise / 100.0))
+              put("tot_with_expense_itc", round2(g3b.inwardItcEligibleTaxPaise / 100.0))
+            })
+          },
+        )
+        put("net_gst_payable_rs", round2(g3b.netGstPayablePaise / 100.0))
+        if (business.gstRegType == "COMPOSITION") {
+          put("cmp08_turnover_rs", round2(g3b.compositionTurnoverPaise / 100.0))
+          put("cmp08_estimated_tax_rs", round2(g3b.compositionTaxPaise / 100.0))
+        }
+      }
+      .toString(2)
+  }
+
+  /**
+   * Builds offline NIC E-Way Bill JSON schema v1.0.0422 ready for portal bulk upload.
+   */
+  fun buildEwayBillJson(
+    business: BusinessEntity,
+    party: PartyEntity?,
+    iw: InvoiceWithLines,
+  ): String {
+    val inv = iw.invoice
+    val df = SimpleDateFormat("dd/MM/yyyy", Locale.ENGLISH)
+    val itemList =
+      JSONArray(
+        iw.lines.mapIndexed { idx, l ->
+          JSONObject().apply {
+            put("itemNo", idx + 1)
+            put("productName", l.name.take(100))
+            put("hsnCode", l.hsnSac.filter { it.isDigit() }.toIntOrNull() ?: 9997)
+            put("quantity", l.qtyMilli / 1000.0)
+            put("qtyUnit", l.unit.take(4))
+            put("taxableAmount", round2(l.taxablePaise / 100.0))
+            put("sgstRate", if (inv.supplyType == SupplyType.INTRA_STATE.name) (l.taxRateBps / 200.0) else 0.0)
+            put("cgstRate", if (inv.supplyType == SupplyType.INTRA_STATE.name) (l.taxRateBps / 200.0) else 0.0)
+            put("igstRate", if (inv.supplyType == SupplyType.INTER_STATE.name) (l.taxRateBps / 100.0) else 0.0)
+          }
+        }
+      )
+    val bill =
+      JSONObject().apply {
+        put("supplyType", if (inv.voucherType == VoucherType.PURCHASE.code) "I" else "O")
+        put("subSupplyType", "1")
+        put("docType", "INV")
+        put("docNo", inv.invoiceNumber)
+        put("docDate", df.format(Date(inv.invoiceDateMs)))
+        put("fromGstin", business.gstin.ifBlank { "URP" })
+        put("fromTrdName", business.legalName)
+        put("fromAddr1", business.address)
+        put("fromStateCode", business.stateCode.toIntOrNull() ?: 27)
+        put("toGstin", inv.partyGstin.ifBlank { "URP" })
+        put("toTrdName", inv.partyName)
+        put("toAddr1", inv.shippingAddress.ifBlank { party?.billingAddress.orEmpty() })
+        put("toStateCode", inv.partyStateCode.toIntOrNull() ?: 27)
+        put("totalValue", round2(inv.subtotalPaise / 100.0))
+        put("cgstValue", round2(inv.cgstPaise / 100.0))
+        put("sgstValue", round2(inv.sgstPaise / 100.0))
+        put("igstValue", round2(inv.igstPaise / 100.0))
+        put("totInvValue", round2(inv.grandTotalPaise / 100.0))
+        put("transMode", "1")
+        put("transDistance", inv.transportDistanceKm.coerceAtLeast(0))
+        put("transporterName", inv.transporterName)
+        put("vehicleNo", inv.vehicleNo)
+        put("itemList", itemList)
+      }
+    return JSONObject()
+      .apply {
+        put("version", "1.0.0422")
+        put("billLists", JSONArray().apply { put(bill) })
+      }
+      .toString(2)
+  }
+
+  /**
+   * Parses bank statement CSV rows (`Date,Description,Amount,Type(CR/DR)` or `Date,Description,Debit,Credit`)
+   * and matches against existing local cash/bank transactions.
+   */
+  fun parseBankStatementCsv(
+    csvText: String,
+    localTxns: List<CashBankTxnEntity>,
+  ): List<BankStatementRow> {
+    val lines = csvText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    if (lines.isEmpty()) return emptyList()
+    val startIdx = if (lines.first().contains("Date", ignoreCase = true)) 1 else 0
+    val rows = mutableListOf<BankStatementRow>()
+    for (idx in startIdx until lines.size) {
+      val cols = lines[idx].split(",").map { it.trim().trim('"') }
+      val dt = cols.getOrNull(0).orEmpty()
+      val desc = cols.getOrNull(1).orEmpty()
+      val col2 = cols.getOrNull(2).orEmpty()
+      val col3 = cols.getOrNull(3).orEmpty()
+      val (amt, isCredit) =
+        when {
+          col3.equals("CR", ignoreCase = true) || col3.equals("CREDIT", ignoreCase = true) ->
+            GstCalculator.parseRupeesToPaise(col2) to true
+          col3.equals("DR", ignoreCase = true) || col3.equals("DEBIT", ignoreCase = true) ->
+            GstCalculator.parseRupeesToPaise(col2) to false
+          else -> {
+            val dr = GstCalculator.parseRupeesToPaise(col2)
+            val cr = GstCalculator.parseRupeesToPaise(col3)
+            if (cr > 0L) cr to true else dr to false
+          }
+        }
+      if (amt <= 0L) continue
+      val matched = localTxns.any { !it.deleted && it.amountPaise == amt }
+      rows += BankStatementRow(dt, desc, amt, isCredit, matched)
+    }
+    return rows
   }
 
   fun computeGstrSummary(

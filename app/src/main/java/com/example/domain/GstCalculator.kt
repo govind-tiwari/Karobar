@@ -242,18 +242,52 @@ object GstCalculator {
   }
 
   fun formatInr(paise: Long, includeSign: Boolean = false): String {
-    val negative = paise < 0L
-    val absPaise = abs(paise)
-    val rupees = absPaise / 100L
-    val remPaise = absPaise % 100L
-    val formattedRupees = formatIndianGrouping(rupees)
+    return formatCurrency(paise, "₹", includeSign)
+  }
+
+  fun formatCurrency(minorUnits: Long, symbol: String, includeSign: Boolean = false): String {
+    val negative = minorUnits < 0L
+    val absVal = abs(minorUnits)
+    val major = absVal / 100L
+    val remMinor = absVal % 100L
+    val formattedMajor = if (symbol == "₹") formatIndianGrouping(major) else formatStandardGrouping(major)
     val prefix =
       when {
-        negative -> "-₹"
-        includeSign && paise > 0L -> "+₹"
-        else -> "₹"
+        negative -> "-$symbol"
+        includeSign && minorUnits > 0L -> "+$symbol"
+        else -> symbol
       }
-    return "$prefix$formattedRupees.${remPaise.toString().padStart(2, '0')}"
+    return "$prefix$formattedMajor.${remMinor.toString().padStart(2, '0')}"
+  }
+
+  fun foreignMinorToInrPaise(foreignMinor: Long, exchangeRateMicros: Long): Long {
+    if (exchangeRateMicros <= 0L || exchangeRateMicros == 1_000_000L) return foreignMinor
+    return BigDecimal(foreignMinor)
+      .multiply(BigDecimal(exchangeRateMicros))
+      .divide(BigDecimal(1_000_000L), 0, RoundingMode.HALF_UP)
+      .toLong()
+  }
+
+  fun inrPaiseToForeignMinor(inrPaise: Long, exchangeRateMicros: Long): Long {
+    if (exchangeRateMicros <= 0L || exchangeRateMicros == 1_000_000L) return inrPaise
+    return BigDecimal(inrPaise)
+      .multiply(BigDecimal(1_000_000L))
+      .divide(BigDecimal(exchangeRateMicros), 0, RoundingMode.HALF_UP)
+      .toLong()
+  }
+
+  private fun formatStandardGrouping(value: Long): String {
+    val str = value.toString()
+    if (str.length <= 3) return str
+    val sb = StringBuilder()
+    var i = str.length
+    while (i > 0) {
+      val start = (i - 3).coerceAtLeast(0)
+      if (sb.isNotEmpty()) sb.insert(0, ',')
+      sb.insert(0, str.substring(start, i))
+      i -= 3
+    }
+    return sb.toString()
   }
 
   fun formatQty(qtyMilli: Long): String {
