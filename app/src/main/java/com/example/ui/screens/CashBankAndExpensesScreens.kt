@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -25,11 +27,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.UploadFile
@@ -133,6 +135,7 @@ fun CashBankScreen(
   onParseBankCsv: (String) -> List<BankStatementRow> = { emptyList() },
   onAdjustBalance: ((BankAccountEntity, Long, String) -> Unit)? = null,
   onLinkPaymentsToAccount: ((List<String>, String) -> Unit)? = null,
+  onDeleteCashBankTxn: ((String) -> Unit)? = null,
   onShowMessage: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -141,6 +144,7 @@ fun CashBankScreen(
   var showAddAccount by remember { mutableStateOf(false) }
   var editingAccount by remember { mutableStateOf<BankAccountEntity?>(null) }
   var adjustingAccount by remember { mutableStateOf<BankAccountEntity?>(null) }
+  var detailTxn by remember { mutableStateOf<CashBankTxnEntity?>(null) }
   var showUnlinkedSheet by remember { mutableStateOf(false) }
   var showTxnSheet by remember { mutableStateOf(false) }
   var reconRows by remember { mutableStateOf<List<BankStatementRow>?>(null) }
@@ -368,7 +372,7 @@ fun CashBankScreen(
                         .onFailure { onShowMessage("PDF failed: ${it.message}") }
                     },
                   ) {
-                    Icon(Icons.Filled.ReceiptLong, contentDescription = "Share Receipt PDF")
+                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = "Share Receipt PDF")
                     Spacer(modifier = Modifier.padding(2.dp))
                     Text("Receipt")
                   }
@@ -390,7 +394,7 @@ fun CashBankScreen(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
           shape = RoundedCornerShape(12.dp),
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { detailTxn = t },
         ) {
           Row(
             modifier = Modifier.padding(12.dp),
@@ -414,6 +418,40 @@ fun CashBankScreen(
         }
       }
     }
+  }
+
+  detailTxn?.let { txn ->
+    val accName = accounts.firstOrNull { it.id == txn.accountId }?.aliasName ?: "Account"
+    val destName = accounts.firstOrNull { it.id == txn.counterAccountId }?.aliasName.orEmpty()
+    val canReverse = txn.voucherId.isBlank() && onDeleteCashBankTxn != null
+    AlertDialog(
+      onDismissRequest = { detailTxn = null },
+      title = { Text("${txn.txnType} • $accName") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text("Amount: ${GstCalculator.formatInr(txn.amountPaise)}", style = TabularMoneyMedium)
+          Text("Date: ${dateFmt.format(Date(txn.txnDateMs))}", style = MaterialTheme.typography.bodySmall)
+          if (destName.isNotBlank()) Text("To Account: $destName", style = MaterialTheme.typography.bodySmall)
+          if (txn.notes.isNotBlank()) Text("Notes: ${txn.notes}", style = MaterialTheme.typography.bodySmall)
+          if (!canReverse && txn.voucherId.isNotBlank()) {
+            Text("Linked to a voucher/expense — edit or delete the source voucher instead.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+      },
+      confirmButton = {
+        if (canReverse) {
+          Button(onClick = {
+            onDeleteCashBankTxn?.invoke(txn.id)
+            detailTxn = null
+          }) { Text("Reverse Entry", color = MaterialTheme.colorScheme.error) }
+        } else {
+          TextButton(onClick = { detailTxn = null }) { Text("Close") }
+        }
+      },
+      dismissButton = {
+        if (canReverse) TextButton(onClick = { detailTxn = null }) { Text("Close") }
+      },
+    )
   }
 
   adjustingAccount?.let { acc ->
@@ -450,7 +488,7 @@ fun CashBankScreen(
     val pickedPayIds = remember { mutableStateListOf<String>().apply { addAll(unlinkedPayments.map { it.id }) } }
     var targetAccId by remember { mutableStateOf(accounts.first().id) }
     ModalBottomSheet(onDismissRequest = { showUnlinkedSheet = false }) {
-      Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Link Unlinked Payments (${unlinkedPayments.size})", style = MaterialTheme.typography.titleLarge)
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           accounts.forEach { a -> FilterChip(selected = targetAccId == a.id, onClick = { targetAccId = a.id }, label = { Text(a.aliasName) }) }
@@ -744,12 +782,24 @@ fun ExpensesScreen(
     notes: String,
     lines: List<Triple<String, Long, Long>>,
   ) -> Unit)? = null,
+  onUpdateExpenseWithLines: ((
+    existingExpense: ExpenseEntity,
+    categoryName: String,
+    partyName: String,
+    paymentMode: String,
+    accountId: String,
+    flatAmountPaise: Long,
+    gstRateBps: Int,
+    notes: String,
+    lines: List<Triple<String, Long, Long>>,
+  ) -> Unit)? = null,
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var showAdd by remember { mutableStateOf(false) }
+  var editingExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
   var detailExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
   var pendingDeleteExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
   var selectedCatFilter by remember { mutableStateOf("ALL") }
@@ -831,6 +881,11 @@ fun ExpensesScreen(
               Text(GstCalculator.formatInr(exp.amountPaise), style = TabularMoneyMedium, color = ledgerColors.pay)
               if (exp.gstPaise > 0) Text("Incl. GST ${GstCalculator.formatInr(exp.gstPaise)}", style = MaterialTheme.typography.labelSmall)
             }
+            if (onUpdateExpenseWithLines != null) {
+              IconButton(onClick = { editingExpense = exp }) {
+                Icon(Icons.Filled.Edit, contentDescription = "Edit Expense")
+              }
+            }
             IconButton(onClick = { pendingDeleteExpense = exp }) {
               Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Expense")
             }
@@ -840,22 +895,33 @@ fun ExpensesScreen(
     }
   }
 
-  if (showAdd) {
+  if (showAdd || editingExpense != null) {
+    val editExp = editingExpense
+    val initialLines = remember(editExp?.id, expenseLines) {
+      if (editExp == null) emptyList()
+      else expenseLines.filter { it.expenseId == editExp.id && !it.deleted }
+        .map { Triple(it.itemName, GstCalculator.formatQty(it.qtyMilli), GstCalculator.paiseToPlainRupees(it.ratePaise)) }
+    }
     val presetCats =
       (listOf("Rent", "Electricity & Utilities", "Salary & Wages", "Transport & Freight", "Office Supplies", "Marketing", "Tea & Refreshments", "Repair & Maintenance") + savedExpCats).distinct()
-    var categoryName by remember { mutableStateOf(presetCats.first()) }
-    var partyName by remember { mutableStateOf("") }
-    var amountStr by remember { mutableStateOf("") }
-    var gstBps by remember { mutableIntStateOf(0) }
-    var mode by remember { mutableStateOf("CASH") }
-    var accountId by remember { mutableStateOf(accounts.firstOrNull()?.id ?: "") }
-    var notes by remember { mutableStateOf("") }
+    var categoryName by remember(editExp) { mutableStateOf(editExp?.categoryName ?: presetCats.first()) }
+    var partyName by remember(editExp) { mutableStateOf(editExp?.partyName ?: "") }
+    var amountStr by remember(editExp) { mutableStateOf(editExp?.let { GstCalculator.paiseToPlainRupees(it.amountPaise) } ?: "") }
+    var gstBps by remember(editExp) { mutableIntStateOf(editExp?.gstRateBps ?: 0) }
+    var mode by remember(editExp) { mutableStateOf(editExp?.paymentMode ?: "CASH") }
+    var accountId by remember(editExp) { mutableStateOf(editExp?.accountId ?: accounts.firstOrNull()?.id ?: "") }
+    var notes by remember(editExp) { mutableStateOf(editExp?.notes ?: "") }
     var showCreateExpCat by remember { mutableStateOf(false) }
-    val draftLines = remember { mutableStateListOf<Triple<String, String, String>>() } // name, qty, rate
+    val draftLines = remember(editExp?.id) {
+      mutableStateListOf<Triple<String, String, String>>().apply { addAll(initialLines) }
+    }
 
-    ModalBottomSheet(onDismissRequest = { showAdd = false }) {
-      Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(strings.recordExpense, style = MaterialTheme.typography.titleLarge)
+    ModalBottomSheet(onDismissRequest = { showAdd = false; editingExpense = null }) {
+      Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(if (editExp == null) strings.recordExpense else "Edit Expense • ${editExp.expenseNumber}", style = MaterialTheme.typography.titleLarge)
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           presetCats.forEach { c -> FilterChip(selected = categoryName == c, onClick = { categoryName = c }, label = { Text(c) }) }
           if (onCreateCategory != null) {
@@ -904,16 +970,19 @@ fun ExpensesScreen(
         OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Button(
           onClick = {
-            if (onSaveExpenseWithLines != null && draftLines.isNotEmpty()) {
-              val parsedLines = draftLines.mapNotNull { (nm, q, r) ->
-                if (nm.isBlank()) null
-                else Triple(nm, GstCalculator.parseQtyToMilli(q).coerceAtLeast(1000L), GstCalculator.parseRupeesToPaise(r))
-              }
+            val parsedLines = draftLines.mapNotNull { (nm, q, r) ->
+              if (nm.isBlank()) null
+              else Triple(nm, GstCalculator.parseQtyToMilli(q).coerceAtLeast(1000L), GstCalculator.parseRupeesToPaise(r))
+            }
+            if (editExp != null && onUpdateExpenseWithLines != null) {
+              onUpdateExpenseWithLines(editExp, categoryName, partyName, mode, accountId, GstCalculator.parseRupeesToPaise(amountStr), gstBps, notes, parsedLines)
+            } else if (onSaveExpenseWithLines != null && draftLines.isNotEmpty()) {
               onSaveExpenseWithLines(categoryName, partyName, mode, accountId, GstCalculator.parseRupeesToPaise(amountStr), gstBps, notes, parsedLines)
             } else {
               onSaveExpense(categoryName, partyName, mode, accountId, GstCalculator.parseRupeesToPaise(amountStr), gstBps, notes)
             }
             showAdd = false
+            editingExpense = null
           },
           modifier = Modifier.fillMaxWidth(),
         ) { Text(strings.saveLabel) }

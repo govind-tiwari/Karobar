@@ -49,6 +49,8 @@ import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.domain.ReportsAndComplianceEngine
 import com.example.pdf.InvoicePdfGenerator
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
 import com.example.ui.components.ActionTileRow
 import com.example.ui.components.FlobizFilterChip
@@ -69,6 +71,7 @@ fun CaExportScreen(
   bankAccounts: List<BankAccountEntity>,
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   var caName by remember { mutableStateOf("") }
@@ -98,7 +101,7 @@ fun CaExportScreen(
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("CA / Accountant Export") },
+        title = { Text(strings.caExportTitle) },
         navigationIcon = {
           IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         },
@@ -162,7 +165,7 @@ fun CaExportScreen(
           ) {
             Icon(Icons.Filled.Archive, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Generate & Share CA Pack (.zip)")
+            Text(strings.generateZipLabel)
           }
         }
       }

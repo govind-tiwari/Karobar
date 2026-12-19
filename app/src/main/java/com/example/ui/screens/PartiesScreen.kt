@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -91,8 +93,8 @@ import com.example.ui.components.FlobizSectionCard
 import com.example.ui.components.IndianStatePicker
 import com.example.ui.components.PartyAvatarBadge
 import com.example.ui.components.StatusPill
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Sort
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
 import java.text.SimpleDateFormat
@@ -167,6 +169,8 @@ fun PartiesScreen(
   initialFilter: String = "ALL",
   onSendQuickReminder: ((PartyWithBalance) -> Unit)? = null,
   strings: AppStrings = AppLocalization.forLang("en"),
+  defaultCreditPeriodDays: Int = 15,
+  templateCustomFieldLabels: List<String> = emptyList(),
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -295,7 +299,7 @@ fun PartiesScreen(
             selected = sortOrder != "NAME_ASC" || categoryFilter != "ALL",
             onClick = { showSortSheet = true },
             label = "Filter & Sort",
-            leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = null, modifier = Modifier.size(15.dp)) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(15.dp)) },
           )
         }
       }
@@ -523,6 +527,8 @@ fun PartiesScreen(
       } else null,
       onCreateCategory = onCreateCategory,
       strings = strings,
+      defaultCreditPeriodDays = defaultCreditPeriodDays,
+      templateCustomFieldLabels = templateCustomFieldLabels,
     )
   }
 
@@ -635,6 +641,8 @@ fun PartyEditorBottomSheet(
   ) -> Unit)? = null,
   onCreateCategory: ((String) -> Unit)? = null,
   strings: AppStrings = AppLocalization.forLang("en"),
+  defaultCreditPeriodDays: Int = 15,
+  templateCustomFieldLabels: List<String> = emptyList(),
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showCreateCatDialog by remember { mutableStateOf(false) }
@@ -658,8 +666,12 @@ fun PartyEditorBottomSheet(
   var address by remember(existing) { mutableStateOf(existing?.billingAddress ?: "") }
   var shippingAddress by remember(existing) { mutableStateOf(existing?.shippingAddress ?: "") }
   var pan by remember(existing) { mutableStateOf(existing?.pan ?: "") }
-  var creditPeriodText by remember(existing) {
-    mutableStateOf(existing?.creditPeriodDays?.takeIf { it > 0 }?.toString() ?: "")
+  var creditPeriodText by remember(existing, defaultCreditPeriodDays) {
+    mutableStateOf(
+      existing?.creditPeriodDays?.takeIf { it > 0 }?.toString()
+        ?: defaultCreditPeriodDays.takeIf { existing == null && it > 0 }?.toString()
+        ?: ""
+    )
   }
   var categoryId by remember(existing) { mutableStateOf(existing?.categoryId ?: "") }
   var notes by remember(existing) { mutableStateOf(existing?.notes ?: "") }
@@ -717,6 +729,8 @@ fun PartyEditorBottomSheet(
       modifier =
         Modifier.fillMaxWidth()
           .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .imePadding()
           .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -965,6 +979,17 @@ fun PartyEditorBottomSheet(
 
       // Custom key-value fields (M-C01)
       Text("Custom Fields (${customFields.size})", style = MaterialTheme.typography.labelLarge)
+      if (templateCustomFieldLabels.isNotEmpty()) {
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          templateCustomFieldLabels.forEach { presetLabel ->
+            FilterChip(
+              selected = newFieldKey == presetLabel,
+              onClick = { newFieldKey = presetLabel },
+              label = { Text("+ $presetLabel") },
+            )
+          }
+        }
+      }
       customFields.forEachIndexed { idx, (k, v) ->
         Row(
           modifier = Modifier.fillMaxWidth(),

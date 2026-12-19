@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -386,7 +387,7 @@ fun DualFloatingActionBar(
   primaryTestTag: String = "",
 ) {
   Row(
-    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp),
     horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Button(
@@ -399,6 +400,7 @@ fun DualFloatingActionBar(
       contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
       modifier = Modifier
         .weight(1f)
+        .defaultMinSize(minHeight = 48.dp)
         .then(if (secondaryTestTag.isNotBlank()) Modifier.testTag(secondaryTestTag) else Modifier),
     ) {
       Icon(secondaryIcon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -415,6 +417,7 @@ fun DualFloatingActionBar(
       contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
       modifier = Modifier
         .weight(1.25f)
+        .defaultMinSize(minHeight = 48.dp)
         .then(if (primaryTestTag.isNotBlank()) Modifier.testTag(primaryTestTag) else Modifier),
     ) {
       Icon(primaryIcon, contentDescription = null, modifier = Modifier.size(18.dp))

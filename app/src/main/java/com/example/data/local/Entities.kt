@@ -47,6 +47,8 @@ data class BusinessEntity(
   val referralCode: String = "",
   val referredByCode: String = "",
   val lastResetAtMs: Long? = null,
+  val customFieldsConfigJson: String = "",
+  val invoiceSettingsJson: String = "",
 )
 
 @Entity(
@@ -116,6 +118,7 @@ data class ItemEntity(
   val serialTracking: Boolean = false,
   val imageUri: String = "",
   val purchaseTaxInclusive: Boolean = false,
+  val customFieldsJson: String = "",
 )
 
 @Entity(
@@ -168,6 +171,8 @@ data class InvoiceEntity(
   val transportDistanceKm: Int = 0,
   val createdByStaffId: String = "",
   val createdByStaffName: String = "",
+  val extraChargesJson: String = "",
+  val customColumnsJson: String = "",
 )
 
 @Entity(
@@ -203,6 +208,8 @@ data class InvoiceLineEntity(
   val batchNo: String = "",
   val serialNumbersJson: String = "",
   val godownId: String = "",
+  val variantId: String = "",
+  val customColumnsJson: String = "",
 )
 
 data class InvoiceWithLines(
@@ -238,6 +245,7 @@ data class PaymentEntity(
   val chequeDateMs: Long? = null,
   val bankName: String = "",
   val discountPaise: Long = 0L,
+  val receiptNumber: String = "",
 )
 
 @Entity(

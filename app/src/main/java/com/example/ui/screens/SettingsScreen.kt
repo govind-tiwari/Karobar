@@ -50,7 +50,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -87,13 +89,24 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons.AutoMirrored
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.example.domain.BusinessConfigCodec
+import com.example.domain.BusinessCustomConfig
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
   activeBusiness: BusinessEntity,
@@ -152,6 +165,9 @@ fun SettingsScreen(
   onToggleDailySummary: (Boolean) -> Unit = {},
   staffReminderEnabled: Boolean = false,
   onToggleStaffReminder: (Boolean) -> Unit = {},
+  onSaveCustomFieldsConfig: (String) -> Unit = {},
+  canResetData: Boolean = true,
+  openHelpTrigger: Int = 0,
 ) {
   val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -161,6 +177,11 @@ fun SettingsScreen(
   var showPrinterPicker by remember { mutableStateOf(false) }
   var showPinDialog by remember { mutableStateOf(false) }
   var showResetDialog by remember { mutableStateOf(false) }
+  var showTemplateSettings by remember { mutableStateOf(false) }
+  var showHelpDialog by remember(openHelpTrigger) { mutableStateOf(openHelpTrigger > 0) }
+  val currentCustomCfg = remember(activeBusiness.customFieldsConfigJson) {
+    BusinessConfigCodec.parseCustomConfig(activeBusiness.customFieldsConfigJson)
+  }
   var pinDraft by remember { mutableStateOf("") }
   var pinConfirm by remember { mutableStateOf("") }
   var pinError by remember { mutableStateOf<String?>(null) }
@@ -293,6 +314,20 @@ fun SettingsScreen(
           title = "Recover Deleted Invoices",
           subtitle = "Restore vouchers from Recycle Bin",
           onClick = onOpenRecycleBin,
+          showDivider = true,
+        )
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Filled.Tune,
+          title = "Party & Item Template Settings",
+          subtitle = "Default credit days, low-stock threshold & custom fields",
+          onClick = { showTemplateSettings = true },
+          showDivider = true,
+        )
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.AutoMirrored.Filled.HelpOutline,
+          title = strings.helpAndFaqLabel,
+          subtitle = "GST filing checklist, thermal print help & offline guide",
+          onClick = { showHelpDialog = true },
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
@@ -805,30 +840,32 @@ fun SettingsScreen(
       }
     }
 
-    item {
-      Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.errorContainer),
-        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-      ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(strings.resetBusinessLabel, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-          Text(
-            "Permanently clears vouchers, payments, expenses & resets stock for ${activeBusiness.legalName}. Business profile stays intact.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          OutlinedButton(
-            onClick = {
-              resetConfirmText = ""
-              showResetDialog = true
-            },
-            modifier = Modifier.fillMaxWidth().testTag("reset_business_btn"),
-          ) {
-            Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-            Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-            Text("Reset All Transactions", color = MaterialTheme.colorScheme.error)
+    if (canResetData) {
+      item {
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(18.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.errorContainer),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        ) {
+          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(strings.resetBusinessLabel, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+            Text(
+              "Permanently clears vouchers, payments, expenses & resets stock for ${activeBusiness.legalName}. Business profile stays intact.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+              onClick = {
+                resetConfirmText = ""
+                showResetDialog = true
+              },
+              modifier = Modifier.fillMaxWidth().testTag("reset_business_btn"),
+            ) {
+              Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+              Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+              Text("Reset All Transactions", color = MaterialTheme.colorScheme.error)
+            }
           }
         }
       }
@@ -1045,6 +1082,113 @@ fun SettingsScreen(
         ) { Text("Reset Data") }
       },
       dismissButton = { TextButton(onClick = { showResetDialog = false }) { Text(strings.cancelLabel) } },
+    )
+  }
+
+  if (showTemplateSettings) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var creditDaysStr by remember(currentCustomCfg) { mutableStateOf(currentCustomCfg.defaultCreditDays.toString()) }
+    var lowStockStr by remember(currentCustomCfg) { mutableStateOf((currentCustomCfg.defaultLowStockQty / 1000L).toString()) }
+    var partyLabelsStr by remember(currentCustomCfg) { mutableStateOf(currentCustomCfg.partyFieldNames.joinToString(", ")) }
+    var itemLabelsStr by remember(currentCustomCfg) { mutableStateOf(currentCustomCfg.itemFieldNames.joinToString(", ")) }
+    var showPurchPrice by remember(currentCustomCfg) { mutableStateOf(currentCustomCfg.showPurchasePriceInItems) }
+    var showGstChip by remember(currentCustomCfg) { mutableStateOf(currentCustomCfg.showGstInItems) }
+
+    ModalBottomSheet(onDismissRequest = { showTemplateSettings = false }, sheetState = sheetState) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .imePadding()
+          .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text("Party & Item Template Settings", style = MaterialTheme.typography.headlineSmall)
+        OutlinedTextField(
+          value = creditDaysStr,
+          onValueChange = { s -> creditDaysStr = s.filter { it.isDigit() }.take(3) },
+          label = { Text("Default Party Credit Days") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("template_credit_days_input"),
+        )
+        OutlinedTextField(
+          value = lowStockStr,
+          onValueChange = { s -> lowStockStr = s.filter { it.isDigit() }.take(5) },
+          label = { Text("Default Low-Stock Alert Qty") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("template_low_stock_input"),
+        )
+        OutlinedTextField(
+          value = partyLabelsStr,
+          onValueChange = { partyLabelsStr = it },
+          label = { Text("Party Custom Field Presets (comma separated)") },
+          placeholder = { Text("e.g. DL No, Transport Route, Zone") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+          value = itemLabelsStr,
+          onValueChange = { itemLabelsStr = it },
+          label = { Text("Item Extra Attribute Labels (comma separated)") },
+          placeholder = { Text("e.g. Brand, Color, Warranty") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text("Show Purchase Price on Item Cards", style = MaterialTheme.typography.bodyMedium)
+          Switch(checked = showPurchPrice, onCheckedChange = { showPurchPrice = it })
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text("Show GST Badge on Item Cards", style = MaterialTheme.typography.bodyMedium)
+          Switch(checked = showGstChip, onCheckedChange = { showGstChip = it })
+        }
+        Button(
+          onClick = {
+            val updated = BusinessCustomConfig(
+              partyFieldNames = partyLabelsStr.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+              itemFieldNames = itemLabelsStr.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+              defaultCreditDays = creditDaysStr.toIntOrNull()?.coerceIn(0, 365) ?: 15,
+              showPurchasePriceInItems = showPurchPrice,
+              showGstInItems = showGstChip,
+              defaultLowStockQty = (lowStockStr.toLongOrNull()?.coerceIn(0L, 10000L) ?: 5L) * 1000L,
+            )
+            onSaveCustomFieldsConfig(BusinessConfigCodec.encodeCustomConfig(updated))
+            showTemplateSettings = false
+          },
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth().testTag("save_template_settings_btn"),
+        ) { Text(strings.saveLabel) }
+      }
+    }
+  }
+
+  if (showHelpDialog) {
+    AlertDialog(
+      onDismissRequest = { showHelpDialog = false },
+      title = { Text(strings.helpAndFaqLabel) },
+      text = {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Monthly GST Compliance Checklist", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+          Text(
+            "1. GSTR-1 (by 11th): Verify party GSTINs & HSN/SAC codes in Reports -> HSN & 3B, then export GSTR-1 JSON or CA Zip.\n" +
+              "2. GSTR-2B Match (by 14th): Paste or import your portal GSTR-2B CSV in Reports -> ${strings.gstr2bMatchLabel} to verify supplier ITC invoices offline.\n" +
+              "3. GSTR-3B (by 20th): Review Output Tax minus Purchase/Expense ITC in Reports -> HSN & 3B.",
+            style = MaterialTheme.typography.bodySmall,
+          )
+          HorizontalDivider()
+          Text("Thermal Printers & Offline Backups", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+          Text(
+            "- Pair any 58mm/80mm ESC/POS Bluetooth printer in Android Settings, then pick it under Thermal Printer settings.\n" +
+              "- Use Preview Text in Invoice Detail to check thermal formatting even without hardware.\n" +
+              "- Export a JSON Backup ZIP regularly — zero paid cloud lock-in, works 100% offline.",
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+      },
+      confirmButton = { TextButton(onClick = { showHelpDialog = false }) { Text("Got It") } },
     )
   }
 }

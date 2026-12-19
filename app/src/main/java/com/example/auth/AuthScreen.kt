@@ -2,6 +2,7 @@ package com.example.auth
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -18,14 +20,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.OfflineBolt
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -54,6 +57,8 @@ import com.example.R
 @Composable
 fun AuthScreen(
   onAuthSuccess: () -> Unit,
+  appLanguage: String = "en",
+  onSetLanguage: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -90,11 +95,27 @@ fun AuthScreen(
     Column(
       modifier =
         Modifier.widthIn(max = 520.dp)
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .padding(24.dp),
+        .fillMaxWidth()
+        .imePadding()
+        .verticalScroll(rememberScrollState())
+        .padding(24.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+      ) {
+        listOf("en" to "English", "hi" to "हिन्दी", "gu" to "ગુજરાતી", "hig" to "Hinglish").forEach { (code, label) ->
+          FilterChip(
+            selected = appLanguage == code,
+            onClick = { onSetLanguage(code) },
+            label = { Text(label) },
+            modifier = Modifier.testTag("auth_lang_$code"),
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(12.dp))
       Surface(
         shape = RoundedCornerShape(22.dp),
         tonalElevation = 2.dp,
@@ -135,7 +156,7 @@ fun AuthScreen(
           verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
           FeatureBullet(
-            icon = Icons.Filled.ReceiptLong,
+            icon = Icons.AutoMirrored.Filled.ReceiptLong,
             title = "Instant GST & Non-GST Invoices",
             subtitle = "Auto CGST/SGST vs. IGST split, HSN/SAC, round-off, and A4 PDF sharing.",
           )

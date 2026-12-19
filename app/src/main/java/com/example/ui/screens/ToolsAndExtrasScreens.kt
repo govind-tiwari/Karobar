@@ -86,12 +86,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PointOfSale
+import com.example.domain.StaffRole
 
 @Composable
 fun ToolsHubScreen(
@@ -119,30 +121,45 @@ fun ToolsHubScreen(
   onOpenGstFinder: () -> Unit = {},
   onOpenInvoiceSettings: () -> Unit = onOpenSettings,
   onOpenCaExport: () -> Unit = {},
+  staffRole: StaffRole = StaffRole.ADMIN,
+  onOpenHelp: () -> Unit = onOpenSettings,
 ) {
   val cards =
-    listOf(
-      ToolEntry(strings.posCounterLabel, "Fast retail counter checkout with quick items & UPI", Icons.Filled.PointOfSale, onOpenPosCounter),
-      ToolEntry(strings.reports, "P&L, Balance Sheet, GSTR-1/2/3B, HSN, Ageing, Excel & Tally", Icons.Filled.Assessment, onOpenReports),
-      ToolEntry("CA & Auditor Export Pack", "One-click GSTR-1, GSTR-3B, Daybook & Ledger ZIP for CA", Icons.Filled.Assessment, onOpenCaExport),
-      ToolEntry(strings.cashAndBank, "Accounts, Loans, IFSC lookup, CSV Recon & Cheques", Icons.Filled.AccountBalance, onOpenCashBank),
-      ToolEntry(strings.expenses, "Categorized expenses with GST ITC & account link", Icons.Filled.Receipt, onOpenExpenses),
-      ToolEntry(strings.godowns, "Multi-warehouse stock & movement timeline", Icons.Filled.Warehouse, onOpenGodowns),
-      ToolEntry(strings.recurringBillsLabel, "Automated Daily, Weekly & Monthly bill schedules", Icons.Filled.EventRepeat, onOpenRecurring),
-      ToolEntry(strings.voiceBill, "Speak party, items & rates hands-free", Icons.Filled.Mic, onOpenVoiceBill),
-      ToolEntry(strings.scanBill, "Extract GSTIN, bill # & items from photo", Icons.Filled.DocumentScanner, onOpenOcrScan),
-      ToolEntry("Bulk Payment Reminders", "Send WhatsApp & UPI collection reminders fast", Icons.Filled.Campaign, onOpenBulkReminders),
-      ToolEntry(strings.businessCardLabel, "Digital visiting card & festival greetings with UPI QR", Icons.Filled.Badge, onOpenBusinessCard),
-      ToolEntry(strings.productCatalogueLabel, "Generate & share item price catalogue PDF", Icons.Filled.MenuBook, onShareCataloguePdf),
-      ToolEntry("${strings.staffAndRolesLabel} ($staffRoleLabel)", "Multi-user PIN roles & tamper-evident audit log", Icons.Filled.Groups, onOpenStaffAndAudit),
-      ToolEntry("Staff Attendance & Payroll", "Daily attendance register, overtime, advances & payslip PDF", Icons.Filled.Badge, onOpenStaffAttendance),
-      ToolEntry("Loyalty & Rewards", "Customer reward points pool & top customer leaderboard", Icons.Filled.CardGiftcard, onOpenLoyalty),
-      ToolEntry("GST Rate & HSN Finder", "Searchable HSN/SAC codes & GST slab directory", Icons.Filled.Percent, onOpenGstFinder),
-      ToolEntry("Invoice Settings & Preview", "Live invoice theme preview, prefixes, columns & T&C", Icons.Filled.Tune, onOpenInvoiceSettings),
-      ToolEntry(strings.calculator, "Quick billing & +GST / -GST calculator", Icons.Filled.Calculate, onOpenCalculator),
-      ToolEntry("${strings.recycleBin} ($deletedCount)", "Recover or purge deleted bills & vouchers", Icons.Filled.RestoreFromTrash, onOpenRecycleBin),
-      ToolEntry(strings.settingsTitle, "Themes, Signature, PIN Lock, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings),
-    )
+    buildList {
+      add(ToolEntry(strings.posCounterLabel, "Fast retail counter checkout with quick items & UPI", Icons.Filled.PointOfSale, onOpenPosCounter))
+      add(ToolEntry(strings.reports, "P&L, Balance Sheet, GSTR-1/2/3B, HSN, Ageing, Excel & Tally", Icons.Filled.Assessment, onOpenReports))
+      if (staffRole.canViewFinancialReports) {
+        add(ToolEntry("CA & Auditor Export Pack", "One-click GSTR-1, GSTR-3B, Daybook & Ledger ZIP for CA", Icons.Filled.Assessment, onOpenCaExport))
+        add(ToolEntry(strings.cashAndBank, "Accounts, Loans, IFSC lookup, CSV Recon & Cheques", Icons.Filled.AccountBalance, onOpenCashBank))
+      }
+      if (staffRole.canRecordPaymentsAndExpenses) {
+        add(ToolEntry(strings.expenses, "Categorized expenses with GST ITC & account link", Icons.Filled.Receipt, onOpenExpenses))
+      }
+      add(ToolEntry(strings.godowns, "Multi-warehouse stock & movement timeline", Icons.Filled.Warehouse, onOpenGodowns))
+      if (staffRole.canCreateOrEditVouchers) {
+        add(ToolEntry(strings.recurringBillsLabel, "Automated Daily, Weekly & Monthly bill schedules", Icons.Filled.EventRepeat, onOpenRecurring))
+        add(ToolEntry(strings.voiceBill, "Speak party, items & rates hands-free", Icons.Filled.Mic, onOpenVoiceBill))
+        add(ToolEntry(strings.scanBill, "Extract GSTIN, bill # & items from photo", Icons.Filled.DocumentScanner, onOpenOcrScan))
+      }
+      add(ToolEntry("Bulk Payment Reminders", "Send WhatsApp & UPI collection reminders fast", Icons.Filled.Campaign, onOpenBulkReminders))
+      add(ToolEntry(strings.businessCardLabel, "Digital visiting card & festival greetings with UPI QR", Icons.Filled.Badge, onOpenBusinessCard))
+      add(ToolEntry(strings.productCatalogueLabel, "Generate & share item price catalogue PDF", Icons.AutoMirrored.Filled.MenuBook, onShareCataloguePdf))
+      if (staffRole.canManageStaff) {
+        add(ToolEntry("${strings.staffAndRolesLabel} ($staffRoleLabel)", "Multi-user PIN roles & tamper-evident audit log", Icons.Filled.Groups, onOpenStaffAndAudit))
+        add(ToolEntry("Staff Attendance & Payroll", "Daily attendance register, overtime, advances & payslip PDF", Icons.Filled.Badge, onOpenStaffAttendance))
+      }
+      add(ToolEntry("Loyalty & Rewards", "Customer reward points pool & top customer leaderboard", Icons.Filled.CardGiftcard, onOpenLoyalty))
+      add(ToolEntry("GST Rate & HSN Finder", "Searchable HSN/SAC codes & GST slab directory", Icons.Filled.Percent, onOpenGstFinder))
+      if (staffRole.canManageBusinessSettings) {
+        add(ToolEntry("Invoice Settings & Preview", "Live invoice theme preview, prefixes, columns & T&C", Icons.Filled.Tune, onOpenInvoiceSettings))
+      }
+      add(ToolEntry(strings.calculator, "Quick billing & +GST / -GST calculator", Icons.Filled.Calculate, onOpenCalculator))
+      if (staffRole.canDeleteOrReset) {
+        add(ToolEntry("${strings.recycleBin} ($deletedCount)", "Recover or purge deleted bills & vouchers", Icons.Filled.RestoreFromTrash, onOpenRecycleBin))
+      }
+      add(ToolEntry(strings.helpAndFaqLabel, "GST filing checklist, offline CSV guide & thermal print help", Icons.AutoMirrored.Filled.HelpOutline, onOpenHelp))
+      add(ToolEntry(strings.settingsTitle, "Themes, Signature, PIN Lock, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings))
+    }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),

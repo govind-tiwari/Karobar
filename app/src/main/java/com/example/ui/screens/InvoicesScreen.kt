@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -32,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +72,7 @@ fun InvoicesScreen(
   expenses: List<ExpenseEntity> = emptyList(),
   staffMembers: List<StaffMemberEntity> = emptyList(),
   onOpenExpenses: (() -> Unit)? = null,
+  onOpenPartyDetail: ((String) -> Unit)? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
@@ -77,6 +81,7 @@ fun InvoicesScreen(
   var typeFilter by remember { mutableStateOf("ALL") }
   var ledgerMode by remember { mutableStateOf("VOUCHERS") }
   var selectedStaffId by remember { mutableStateOf("ALL") }
+  var selectedUnifiedPay by remember { mutableStateOf<PaymentEntity?>(null) }
 
   val filtered =
     remember(invoices, query, statusFilter, typeFilter, selectedStaffId) {
@@ -111,7 +116,7 @@ fun InvoicesScreen(
                 p.referenceNo.contains(query, true) ||
                 p.paymentMode.contains(query, true)
             }.forEach { p ->
-              add(Triple(p.paymentDateMs, "PAY|${p.id}", {}))
+              add(Triple(p.paymentDateMs, "PAY|${p.id}", { selectedUnifiedPay = p }))
             }
             expenses.filter { e ->
               query.isBlank() ||
@@ -298,7 +303,7 @@ fun InvoicesScreen(
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                   shape = RoundedCornerShape(14.dp),
                   border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                  modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+                  modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { clickAction() }.testTag("unified_pay_${p.id}"),
                 ) {
                   Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -448,5 +453,37 @@ fun InvoicesScreen(
         }
       }
     }
+  }
+
+  selectedUnifiedPay?.let { pay ->
+    AlertDialog(
+      onDismissRequest = { selectedUnifiedPay = null },
+      title = { Text(if (pay.direction == "IN") "Payment Receipt" else "Payment Out") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (pay.receiptNumber.isNotBlank()) Text("Receipt #: ${pay.receiptNumber}", style = MaterialTheme.typography.labelLarge)
+          Text("Party: ${pay.partyName}", style = MaterialTheme.typography.bodyMedium)
+          Text("Amount: ${GstCalculator.formatInr(pay.amountPaise)}", style = TabularMoneyMedium)
+          Text("Mode: ${pay.paymentMode}${if (pay.paymentMode == "CHEQUE") " (${pay.chequeStatus})" else ""}", style = MaterialTheme.typography.bodySmall)
+          Text("Date: ${dateFmt.format(Date(pay.paymentDateMs))}", style = MaterialTheme.typography.bodySmall)
+          if (pay.referenceNo.isNotBlank()) Text("Ref #: ${pay.referenceNo}", style = MaterialTheme.typography.bodySmall)
+        }
+      },
+      confirmButton = {
+        if (onOpenPartyDetail != null) {
+          Button(onClick = {
+            selectedUnifiedPay = null
+            onOpenPartyDetail(pay.partyId)
+          }) { Text("Open Party Ledger") }
+        } else {
+          TextButton(onClick = { selectedUnifiedPay = null }) { Text("Close") }
+        }
+      },
+      dismissButton = {
+        if (onOpenPartyDetail != null) {
+          TextButton(onClick = { selectedUnifiedPay = null }) { Text("Close") }
+        }
+      },
+    )
   }
 }

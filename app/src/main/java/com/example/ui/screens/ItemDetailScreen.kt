@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -58,9 +60,11 @@ import com.example.data.local.ItemVariantEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyItemPriceEntity
 import com.example.data.local.StockMovementEntity
+import com.example.domain.BusinessConfigCodec
 import com.example.domain.GstCalculator
 import com.example.ui.AppStrings
 import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSectionCard
 import com.example.ui.components.PartyAvatarBadge
 import com.example.ui.components.StatusPill
@@ -96,6 +100,8 @@ fun ItemDetailScreen(
   variants: List<ItemVariantEntity> = emptyList(),
   onSaveVariant: ((itemId: String, variantName: String, sku: String, barcode: String, salePaise: Long, purchPaise: Long, stockMilli: Long) -> Unit)? = null,
   onDeleteVariant: ((ItemVariantEntity) -> Unit)? = null,
+  onEditVariant: ((existingId: String, itemId: String, variantName: String, sku: String, barcode: String, salePaise: Long, purchPaise: Long, stockMilli: Long) -> Unit)? = null,
+  onAdjustStockWithGodown: ((ItemEntity, Long, String) -> Unit)? = null,
   onSaveItemFull: ((
     existingId: String?,
     name: String,
@@ -125,6 +131,36 @@ fun ItemDetailScreen(
   ) -> Unit)? = null,
   onCreateCategory: ((String) -> Unit)? = null,
   strings: AppStrings,
+  canViewPurchasePrice: Boolean = true,
+  templateItemFieldLabels: List<String> = emptyList(),
+  onSaveItemWithCustomFields: ((
+    existingId: String?,
+    name: String,
+    itemType: String,
+    sku: String,
+    hsnSac: String,
+    unit: String,
+    salePricePaise: Long,
+    purchasePricePaise: Long,
+    taxRateBps: Int,
+    taxInclusive: Boolean,
+    stockQtyMilli: Long,
+    lowStockAlertMilli: Long,
+    categoryId: String,
+    mrpPaise: Long,
+    wholesalePricePaise: Long,
+    wholesaleMinQtyMilli: Long,
+    cessRateBps: Int,
+    barcodeValue: String,
+    altUnit: String,
+    altUnitConversionMilli: Long,
+    batchNo: String,
+    serialTracking: Boolean,
+    expiryMs: Long?,
+    imageUri: String,
+    purchaseTaxInclusive: Boolean,
+    customFieldsJson: String,
+  ) -> Unit)? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -132,6 +168,7 @@ fun ItemDetailScreen(
   var showAdjustDialog by remember { mutableStateOf(false) }
   var showAddSerialDialog by remember { mutableStateOf(false) }
   var showAddVariantDialog by remember { mutableStateOf(false) }
+  var editingVariant by remember { mutableStateOf<ItemVariantEntity?>(null) }
   var showEditSheet by remember { mutableStateOf(false) }
   var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -250,12 +287,14 @@ fun ItemDetailScreen(
                 Text("Sales Price", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("${GstCalculator.formatInr(item.salePricePaise)} / ${item.unit}", style = TabularMoneyLarge)
               }
-              Column(horizontalAlignment = Alignment.End) {
-                Text("Purchase Price", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                  if (item.purchasePricePaise > 0L) GstCalculator.formatInr(item.purchasePricePaise) else "Not set",
-                  style = TabularMoneyMedium,
-                )
+              if (canViewPurchasePrice) {
+                Column(horizontalAlignment = Alignment.End) {
+                  Text("Purchase Price", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Text(
+                    if (item.purchasePricePaise > 0L) GstCalculator.formatInr(item.purchasePricePaise) else "Not set",
+                    style = TabularMoneyMedium,
+                  )
+                }
               }
             }
 
@@ -370,9 +409,16 @@ fun ItemDetailScreen(
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
-                  if (onDeleteVariant != null) {
-                    IconButton(onClick = { onDeleteVariant(v) }) {
-                      Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Variant")
+                  Row {
+                    if (onEditVariant != null) {
+                      IconButton(onClick = { editingVariant = v }) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit Variant")
+                      }
+                    }
+                    if (onDeleteVariant != null) {
+                      IconButton(onClick = { onDeleteVariant(v) }) {
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Variant")
+                      }
                     }
                   }
                 }
@@ -466,6 +512,8 @@ fun ItemDetailScreen(
                 InfoPair("Alt Unit", if (item.altUnit.isNotBlank()) "1 ${item.unit} = ${GstCalculator.formatQty(item.altUnitConversionMilli)} ${item.altUnit}" else "None")
                 InfoPair("Batch / Expiry", listOfNotNull(item.batchNo.takeIf { it.isNotBlank() }, item.expiryMs?.let { dateFmt.format(Date(it)) }).joinToString(" • ").ifBlank { "-" })
                 InfoPair("Total Sold Qty", "${GstCalculator.formatQty(totalSoldQtyMilli)} ${item.unit}")
+                val attrs = remember(item.customFieldsJson) { BusinessConfigCodec.parseLineColumnValues(item.customFieldsJson) }
+                attrs.forEach { (k, v) -> InfoPair(k, v) }
               }
             }
           }
@@ -491,12 +539,20 @@ fun ItemDetailScreen(
       },
       onCreateCategory = onCreateCategory,
       strings = strings,
+      templateItemFieldLabels = templateItemFieldLabels,
+      onSaveWithCustomFields = if (onSaveItemWithCustomFields != null) {
+        { name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive, customJson ->
+          onSaveItemWithCustomFields(item.id, name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive, customJson)
+          showEditSheet = false
+        }
+      } else null,
     )
   }
 
   if (showAdjustDialog) {
     var qtyText by remember { mutableStateOf("1") }
     var isAddMode by remember { mutableStateOf(true) }
+    var selectedAdjGodownId by remember(godowns) { mutableStateOf(godowns.firstOrNull()?.id ?: "") }
     AlertDialog(
       onDismissRequest = { showAdjustDialog = false },
       title = { Text("Adjust Stock • ${item.name}") },
@@ -520,6 +576,18 @@ fun ItemDetailScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("adjust_stock_qty_input"),
           )
+          if (godowns.isNotEmpty() && onAdjustStockWithGodown != null) {
+            Text("Godown / Warehouse", style = MaterialTheme.typography.labelMedium)
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              godowns.forEach { g ->
+                FlobizFilterChip(
+                  selected = selectedAdjGodownId == g.id,
+                  onClick = { selectedAdjGodownId = g.id },
+                  label = g.name,
+                )
+              }
+            }
+          }
         }
       },
       confirmButton = {
@@ -527,7 +595,12 @@ fun ItemDetailScreen(
           onClick = {
             val qtyMilli = GstCalculator.parseQtyToMilli(qtyText)
             if (qtyMilli > 0L) {
-              onAdjustStock(item, if (isAddMode) qtyMilli else -qtyMilli)
+              val delta = if (isAddMode) qtyMilli else -qtyMilli
+              if (onAdjustStockWithGodown != null) {
+                onAdjustStockWithGodown(item, delta, selectedAdjGodownId)
+              } else {
+                onAdjustStock(item, delta)
+              }
               showAdjustDialog = false
             }
           },
@@ -538,41 +611,42 @@ fun ItemDetailScreen(
     )
   }
 
-  if (showAddVariantDialog && onSaveVariant != null) {
-    var vName by remember { mutableStateOf("") }
-    var vSku by remember { mutableStateOf("") }
-    var vSale by remember { mutableStateOf(GstCalculator.paiseToPlainRupees(item.salePricePaise)) }
-    var vPurch by remember { mutableStateOf(GstCalculator.paiseToPlainRupees(item.purchasePricePaise)) }
-    var vStock by remember { mutableStateOf("0") }
+  if ((showAddVariantDialog || editingVariant != null) && (onSaveVariant != null || onEditVariant != null)) {
+    val targetVar = editingVariant
+    var vName by remember(targetVar) { mutableStateOf(targetVar?.variantName ?: "") }
+    var vSku by remember(targetVar) { mutableStateOf(targetVar?.sku ?: "") }
+    var vSale by remember(targetVar) { mutableStateOf(GstCalculator.paiseToPlainRupees(targetVar?.salePricePaise ?: item.salePricePaise)) }
+    var vPurch by remember(targetVar) { mutableStateOf(GstCalculator.paiseToPlainRupees(targetVar?.purchasePricePaise ?: item.purchasePricePaise)) }
+    var vStock by remember(targetVar) { mutableStateOf(GstCalculator.formatQty(targetVar?.stockQtyMilli ?: 0L)) }
     AlertDialog(
-      onDismissRequest = { showAddVariantDialog = false },
-      title = { Text("Add Variant for ${item.name}") },
+      onDismissRequest = { showAddVariantDialog = false; editingVariant = null },
+      title = { Text(if (targetVar == null) "Add Variant for ${item.name}" else "Edit Variant • ${targetVar.variantName}") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedTextField(value = vName, onValueChange = { vName = it }, label = { Text("Variant Name (e.g. Red / XL / 500ml) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
           OutlinedTextField(value = vSku, onValueChange = { vSku = it }, label = { Text("Variant SKU (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
           OutlinedTextField(value = vSale, onValueChange = { vSale = it }, label = { Text("Sale Price (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
           OutlinedTextField(value = vPurch, onValueChange = { vPurch = it }, label = { Text("Purchase Price (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-          OutlinedTextField(value = vStock, onValueChange = { vStock = it }, label = { Text("Opening Stock (${item.unit})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = vStock, onValueChange = { vStock = it }, label = { Text("Variant Stock (${item.unit})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
         }
       },
       confirmButton = {
         Button(onClick = {
           if (vName.isNotBlank()) {
-            onSaveVariant(
-              item.id,
-              vName,
-              vSku,
-              "",
-              GstCalculator.parseRupeesToPaise(vSale),
-              GstCalculator.parseRupeesToPaise(vPurch),
-              GstCalculator.parseQtyToMilli(vStock),
-            )
+            val sP = GstCalculator.parseRupeesToPaise(vSale)
+            val pP = GstCalculator.parseRupeesToPaise(vPurch)
+            val stk = GstCalculator.parseQtyToMilli(vStock)
+            if (targetVar != null && onEditVariant != null) {
+              onEditVariant(targetVar.id, item.id, vName, vSku, targetVar.barcodeValue, sP, pP, stk)
+            } else {
+              onSaveVariant?.invoke(item.id, vName, vSku, "", sP, pP, stk)
+            }
             showAddVariantDialog = false
+            editingVariant = null
           }
         }) { Text(strings.saveLabel) }
       },
-      dismissButton = { TextButton(onClick = { showAddVariantDialog = false }) { Text(strings.cancelLabel) } },
+      dismissButton = { TextButton(onClick = { showAddVariantDialog = false; editingVariant = null }) { Text(strings.cancelLabel) } },
     )
   }
 

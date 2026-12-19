@@ -249,8 +249,9 @@ object InvoicePdfGenerator {
       c.drawText(if (payment.direction == "IN") "Received From:" else "Paid To:", 30f, y, mutedP); y += 13f
       c.drawText(payment.partyName, 30f, y, headP); y += 13f
       if (!party?.phone.isNullOrBlank()) { c.drawText("Phone: ${party!!.phone}", 30f, y, mutedP); y += 12f }
-      y += 10f
+      y += 8f
 
+      if (payment.receiptNumber.isNotBlank()) { c.drawText("Receipt No: ${payment.receiptNumber}", 30f, y, headP); y += 15f }
       c.drawText("Date: ${df.format(Date(payment.paymentDateMs))}", 30f, y, bodyP); y += 15f
       c.drawText("Mode: ${payment.paymentMode} (${payment.chequeStatus})", 30f, y, bodyP); y += 15f
       if (payment.referenceNo.isNotBlank()) { c.drawText("Ref / Cheque No: ${payment.referenceNo}", 30f, y, bodyP); y += 15f }
@@ -554,8 +555,14 @@ object InvoicePdfGenerator {
     } else {
       canvas.drawText(docTitle, margin, y, titlePaint)
       if (!theme.isThermal) {
+        val invCfg = com.example.domain.BusinessConfigCodec.parseInvoiceConfig(business.invoiceSettingsJson)
         headerPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText("# ${inv.invoiceNumber}", rightX, y, headerPaint)
+        if (invCfg.invoiceCopyLabel.isNotBlank()) {
+          mutedPaint.textAlign = Paint.Align.RIGHT
+          canvas.drawText(invCfg.invoiceCopyLabel, rightX, y + 10f * scale, mutedPaint)
+          mutedPaint.textAlign = Paint.Align.LEFT
+        }
         headerPaint.textAlign = Paint.Align.LEFT
       }
       y += 14f * scale
@@ -696,6 +703,12 @@ object InvoicePdfGenerator {
         canvas.drawText("  SN/IMEI: ${line.serialNumbersJson.take(if (theme.isThermal) 20 else 56)}", colItem, y - 3f, mutedPaint)
         y += 9f * scale
       }
+      val customCols = com.example.domain.BusinessConfigCodec.parseLineColumnValues(line.customColumnsJson)
+      if (customCols.isNotEmpty() && !theme.isThermal) {
+        val colText = customCols.entries.joinToString(" • ") { "${it.key}: ${it.value}" }
+        canvas.drawText("  ${colText.take(64)}", colItem, y - 3f, mutedPaint)
+        y += 9f * scale
+      }
     }
 
     if (isLastPage) {
@@ -719,7 +732,14 @@ object InvoicePdfGenerator {
       if (inv.igstPaise > 0) drawSummaryRow("IGST", GstCalculator.formatInr(inv.igstPaise))
       if (inv.cessPaise > 0) drawSummaryRow("Cess", GstCalculator.formatInr(inv.cessPaise))
       if (inv.discountPaise > 0) drawSummaryRow("Discount", "-${GstCalculator.formatInr(inv.discountPaise)}")
-      if (inv.additionalChargesPaise > 0) drawSummaryRow("Additional Charges", GstCalculator.formatInr(inv.additionalChargesPaise))
+      val namedCharges = com.example.domain.BusinessConfigCodec.parseExtraCharges(inv.extraChargesJson)
+      if (namedCharges.isNotEmpty()) {
+        namedCharges.forEach { ch ->
+          drawSummaryRow(ch.name, GstCalculator.formatInr(ch.amountPaise))
+        }
+      } else if (inv.additionalChargesPaise > 0) {
+        drawSummaryRow("Additional Charges", GstCalculator.formatInr(inv.additionalChargesPaise))
+      }
       if (inv.tcsPaise > 0) drawSummaryRow("TCS (${inv.taxSourceName})", "+${GstCalculator.formatInr(inv.tcsPaise)}")
       if (inv.tdsPaise > 0) drawSummaryRow("TDS (${inv.taxSourceName})", "-${GstCalculator.formatInr(inv.tdsPaise)}")
       if (inv.roundOffPaise != 0L) drawSummaryRow("Round Off", GstCalculator.paiseToPlainRupees(inv.roundOffPaise))

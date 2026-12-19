@@ -65,7 +65,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import com.example.domain.BusinessConfigCodec
+import com.example.domain.NamedChargeItem
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -243,8 +247,72 @@ fun CreateInvoiceScreen(
     transporterName: String,
     transportDistanceKm: Int,
   ) -> Unit)? = null,
+  onSaveVoucherWithExtras: ((
+    voucherType: String,
+    party: PartyEntity,
+    lines: List<InvoiceLineInput>,
+    gstInvoice: Boolean,
+    invoiceDiscountPaise: Long,
+    additionalChargesPaise: Long,
+    autoRoundOff: Boolean,
+    paidAtCreationPaise: Long,
+    paymentMode: String,
+    notes: String,
+    tdsRateBps: Int,
+    tcsRateBps: Int,
+    taxSourceName: String,
+    currencyCode: String,
+    exchangeRate: Double,
+    godownId: String,
+    accountId: String,
+    sourceVoucherId: String,
+    redeemedLoyaltyPoints: Long,
+    invoiceDateMs: Long?,
+    dueDateMs: Long?,
+    shippingAddress: String,
+    poNumber: String,
+    ewayBillNo: String,
+    vehicleNo: String,
+    transporterName: String,
+    transportDistanceKm: Int,
+    chequeStatus: String,
+    chequeDateMs: Long?,
+    bankName: String,
+    extraChargesJson: String,
+    customColumnsJson: String,
+    printThermalAfterSave: Boolean,
+  ) -> Unit)? = null,
+  onUpdateVoucherWithExtras: ((
+    invoiceId: String,
+    party: PartyEntity,
+    lines: List<InvoiceLineInput>,
+    gstInvoice: Boolean,
+    invoiceDiscountPaise: Long,
+    additionalChargesPaise: Long,
+    autoRoundOff: Boolean,
+    notes: String,
+    tdsRateBps: Int,
+    tcsRateBps: Int,
+    taxSourceName: String,
+    currencyCode: String,
+    exchangeRate: Double,
+    godownId: String,
+    invoiceDateMs: Long?,
+    dueDateMs: Long?,
+    shippingAddress: String,
+    poNumber: String,
+    ewayBillNo: String,
+    vehicleNo: String,
+    transporterName: String,
+    transportDistanceKm: Int,
+    extraChargesJson: String,
+    customColumnsJson: String,
+  ) -> Unit)? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
+  val invExtConfig = remember(business.invoiceSettingsJson) {
+    BusinessConfigCodec.parseInvoiceConfig(business.invoiceSettingsJson)
+  }
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var isPosMode by remember(initialPosMode) { mutableStateOf(initialPosMode) }
   var voucherType by remember(initialVoucherType, editingInvoice) {
@@ -271,6 +339,8 @@ fun CreateInvoiceScreen(
 
   var discountRupees by remember { mutableStateOf("") }
   var extraChargesRupees by remember { mutableStateOf("") }
+  val namedCharges = remember { mutableStateListOf<NamedChargeItem>() }
+  var showAddChargeDialog by remember { mutableStateOf(false) }
   var autoRoundOff by remember { mutableStateOf(true) }
   var paidRupees by remember { mutableStateOf("") }
   var paymentMode by remember { mutableStateOf("CASH") }
@@ -337,12 +407,16 @@ fun CreateInvoiceScreen(
           batchNo = l.batchNo,
           serialNumbersJson = l.serialNumbersJson,
           godownId = l.godownId,
+          variantId = l.variantId,
+          customColumnsJson = l.customColumnsJson,
         )
       }
     )
     val lineDisc = src.lines.sumOf { it.discountPaise }
     val invDiscOnly = (inv.discountPaise - lineDisc).coerceAtLeast(0L)
     discountRupees = if (invDiscOnly > 0L) GstCalculator.paiseToPlainRupees(invDiscOnly) else ""
+    namedCharges.clear()
+    namedCharges.addAll(BusinessConfigCodec.parseExtraCharges(inv.extraChargesJson))
     extraChargesRupees = if (inv.additionalChargesPaise > 0L) GstCalculator.paiseToPlainRupees(inv.additionalChargesPaise) else ""
     notes = inv.notes
     currencyCode = inv.currencyCode.ifBlank { "INR" }
@@ -536,7 +610,7 @@ fun CreateInvoiceScreen(
     }
   val curSymFooter = SupportedCurrencies.find(currencyCode).symbol
 
-  fun performSaveVoucher() {
+  fun performSaveVoucher(printThermalAfterSave: Boolean = false) {
     val party = selectedParty ?: return
     // Normalize foreign currency inputs to INR paise for consistent accounting (B-09)
     val normalizedLines =
@@ -554,7 +628,40 @@ fun CreateInvoiceScreen(
       if (currencyCode == "INR") GstCalculator.parseRupeesToPaise(extraChargesRupees)
       else GstCalculator.foreignMinorToInrPaise(GstCalculator.parseRupeesToPaise(extraChargesRupees), fxMicros)
     val distKm = transportDistanceKmText.toIntOrNull() ?: 0
+    val encodedExtraJson = BusinessConfigCodec.encodeExtraCharges(namedCharges)
+    val encodedColsJson =
+      if (invExtConfig.customColumnHeaders.isEmpty()) ""
+      else BusinessConfigCodec.encodeInvoiceConfig(invExtConfig)
 
+    if (editingInvoice != null && onUpdateVoucherWithExtras != null) {
+      onUpdateVoucherWithExtras(
+        editingInvoice.invoice.id,
+        party,
+        normalizedLines,
+        effectiveGstFlag,
+        invDiscInr,
+        extraInr,
+        autoRoundOff,
+        notes,
+        tdsRateBps,
+        tcsRateBps,
+        selectedTaxRule?.name.orEmpty(),
+        currencyCode,
+        fxRate,
+        selectedGodownId,
+        invoiceDateMs,
+        dueDateMs,
+        shippingAddress,
+        poNumber,
+        ewayBillNo,
+        vehicleNo,
+        transporterName,
+        distKm,
+        encodedExtraJson,
+        encodedColsJson,
+      )
+      return
+    }
     if (editingInvoice != null && onUpdateVoucherFull != null) {
       onUpdateVoucherFull(
         editingInvoice.invoice.id,
@@ -584,10 +691,47 @@ fun CreateInvoiceScreen(
     }
 
     val paidInr = if (voucherType.partyBalanceSign == 0) 0L else GstCalculator.parseRupeesToPaise(paidRupees)
+    val extHandler = onSaveVoucherWithExtras
     val fullHandler = onSaveVoucherFull
     val loyaltyHandler = onSaveVoucherWithLoyalty
     val handler = onSaveVoucher
-    if (fullHandler != null) {
+    if (extHandler != null) {
+      extHandler(
+        voucherType.code,
+        party,
+        normalizedLines,
+        effectiveGstFlag,
+        invDiscInr,
+        extraInr,
+        autoRoundOff,
+        paidInr,
+        paymentMode,
+        notes,
+        tdsRateBps,
+        tcsRateBps,
+        selectedTaxRule?.name.orEmpty(),
+        currencyCode,
+        fxRate,
+        selectedGodownId,
+        selectedAccountId,
+        sourceVoucherId,
+        redeemedLoyaltyPts,
+        invoiceDateMs,
+        dueDateMs,
+        shippingAddress,
+        poNumber,
+        ewayBillNo,
+        vehicleNo,
+        transporterName,
+        distKm,
+        if (paymentMode == "CHEQUE" && chequePending) "PENDING" else "CLEARED",
+        if (paymentMode == "CHEQUE") chequeDateMs else null,
+        if (paymentMode == "CHEQUE") chequeBankName else "",
+        encodedExtraJson,
+        encodedColsJson,
+        printThermalAfterSave,
+      )
+    } else if (fullHandler != null) {
       fullHandler(
         voucherType.code,
         party,
@@ -748,8 +892,20 @@ fun CreateInvoiceScreen(
                 color = MaterialTheme.colorScheme.primary,
               )
             }
+            if (isPosMode && editingInvoice == null && onSaveVoucherWithExtras != null) {
+              OutlinedButton(
+                onClick = { performSaveVoucher(printThermalAfterSave = true) },
+                enabled = canSaveVoucher,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.height(50.dp).testTag("save_print_pos_button"),
+              ) {
+                Icon(Icons.Filled.Print, contentDescription = null)
+                Spacer(Modifier.widthIn(min = 4.dp))
+                Text("Save & Print")
+              }
+            }
             Button(
-              onClick = { performSaveVoucher() },
+              onClick = { performSaveVoucher(printThermalAfterSave = false) },
               enabled = canSaveVoucher,
               shape = RoundedCornerShape(12.dp),
               modifier = Modifier.height(50.dp).testTag("save_invoice_button"),
@@ -1166,6 +1322,28 @@ fun CreateInvoiceScreen(
                 singleLine = true,
                 modifier = Modifier.weight(1f),
               )
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              namedCharges.forEachIndexed { idx, ch ->
+                FilterChip(
+                  selected = true,
+                  onClick = {
+                    namedCharges.removeAt(idx)
+                    extraChargesRupees =
+                      if (namedCharges.isEmpty()) ""
+                      else GstCalculator.paiseToPlainRupees(namedCharges.sumOf { it.amountPaise })
+                  },
+                  label = { Text("${ch.name}: ${GstCalculator.formatInr(ch.amountPaise)} ✕") },
+                )
+              }
+              OutlinedButton(onClick = { showAddChargeDialog = true }) {
+                Text("+ Named Charge")
+              }
             }
 
             if (canRedeemLoyalty) {
@@ -1614,7 +1792,7 @@ fun CreateInvoiceScreen(
         else parties.filter { it.name.contains(q, true) || it.phone.contains(q) || it.gstin.contains(q, true) }
       }
     ModalBottomSheet(onDismissRequest = { showPartyPicker = false }) {
-      Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+      Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp)) {
         Text("Select Party", style = MaterialTheme.typography.headlineSmall)
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(
@@ -1695,6 +1873,7 @@ fun CreateInvoiceScreen(
       itemSerials = itemSerials,
       itemVariants = itemVariants,
       godownId = selectedGodownId,
+      customColumnHeaders = invExtConfig.customColumnHeaders,
       strings = strings,
       editingLine = editTarget,
       onDismiss = {
@@ -1821,6 +2000,59 @@ fun CreateInvoiceScreen(
       },
     )
   }
+
+  if (showAddChargeDialog) {
+    var chargeName by remember { mutableStateOf("Packaging") }
+    var chargeRupees by remember { mutableStateOf("") }
+    AlertDialog(
+      onDismissRequest = { showAddChargeDialog = false },
+      title = { Text("Add Named Charge") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            listOf("Packaging", "Freight", "Installation", "Loading", "Handling").forEach { preset ->
+              FilterChip(
+                selected = chargeName == preset,
+                onClick = { chargeName = preset },
+                label = { Text(preset) },
+              )
+            }
+          }
+          OutlinedTextField(
+            value = chargeName,
+            onValueChange = { chargeName = it },
+            label = { Text("Charge Name *") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            value = chargeRupees,
+            onValueChange = { chargeRupees = it },
+            label = { Text("Amount (₹) *") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {
+        Button(onClick = {
+          val paise = GstCalculator.parseRupeesToPaise(chargeRupees)
+          if (chargeName.isNotBlank() && paise > 0L) {
+            namedCharges.add(NamedChargeItem(chargeName.trim(), paise))
+            extraChargesRupees = GstCalculator.paiseToPlainRupees(namedCharges.sumOf { it.amountPaise })
+            showAddChargeDialog = false
+          }
+        }) { Text("Add Charge") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showAddChargeDialog = false }) { Text(strings.cancelLabel) }
+      },
+    )
+  }
 }
 
 @Composable
@@ -1852,6 +2084,7 @@ private fun AddInvoiceLineBottomSheet(
   itemSerials: List<ItemSerialEntity> = emptyList(),
   itemVariants: List<ItemVariantEntity> = emptyList(),
   godownId: String = "",
+  customColumnHeaders: List<String> = emptyList(),
   strings: AppStrings = AppLocalization.forLang("en"),
   editingLine: InvoiceLineInput? = null,
   onDismiss: () -> Unit,
@@ -1860,6 +2093,7 @@ private fun AddInvoiceLineBottomSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var catSearch by remember { mutableStateOf("") }
   var selectedItemId by remember(editingLine) { mutableStateOf(editingLine?.itemId ?: "") }
+  var selectedVariantId by remember(editingLine) { mutableStateOf(editingLine?.variantId ?: "") }
   var selectedCatItem by remember(editingLine, catalogueItems) {
     mutableStateOf(editingLine?.let { e -> catalogueItems.firstOrNull { it.id == e.itemId } })
   }
@@ -1887,6 +2121,11 @@ private fun AddInvoiceLineBottomSheet(
   var taxBps by remember(editingLine) { mutableIntStateOf(editingLine?.taxRateBps ?: 1800) }
   var taxInclusive by remember(editingLine) { mutableStateOf(editingLine?.taxInclusive ?: false) }
   var serialNumbersText by remember(editingLine) { mutableStateOf(editingLine?.serialNumbersJson ?: "") }
+  val customColumnValues = remember(editingLine) {
+    mutableStateMapOf<String, String>().apply {
+      putAll(BusinessConfigCodec.parseLineColumnValues(editingLine?.customColumnsJson.orEmpty()))
+    }
+  }
 
   fun resolveAutoRatePaise(cat: ItemEntity?, enteredQtyMilli: Long, altMode: Boolean): Pair<Long, Boolean> {
     if (cat == null) return 0L to false
@@ -1936,6 +2175,8 @@ private fun AddInvoiceLineBottomSheet(
       modifier =
         Modifier.fillMaxWidth()
           .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .imePadding()
           .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1962,6 +2203,7 @@ private fun AddInvoiceLineBottomSheet(
               ),
               modifier = Modifier.fillMaxWidth().clickable {
                 selectedItemId = cat.id
+                selectedVariantId = ""
                 selectedCatItem = cat
                 useAltUnit = false
                 rateManuallyEdited = false
@@ -2006,7 +2248,6 @@ private fun AddInvoiceLineBottomSheet(
           if (selectedItemId.isBlank()) emptyList() else itemVariants.filter { it.itemId == selectedItemId }
         }
       if (variantsForSelected.isNotEmpty()) {
-        var selectedVariantId by remember(selectedItemId) { mutableStateOf("") }
         Text(
           "Item Variants (${variantsForSelected.size})",
           style = MaterialTheme.typography.labelMedium,
@@ -2031,7 +2272,7 @@ private fun AddInvoiceLineBottomSheet(
                   rateManuallyEdited = true
                 }
               },
-              label = { Text("${v.variantName} • ${GstCalculator.formatInr(vRate)}") },
+              label = { Text("${v.variantName} • ${GstCalculator.formatInr(vRate)} (${GstCalculator.formatQty(v.stockQtyMilli)})") },
             )
           }
         }
@@ -2233,6 +2474,19 @@ private fun AddInvoiceLineBottomSheet(
         Switch(checked = taxInclusive, onCheckedChange = { taxInclusive = it })
       }
 
+      if (customColumnHeaders.isNotEmpty()) {
+        Text("Custom Invoice Columns", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        customColumnHeaders.forEach { colHeader ->
+          OutlinedTextField(
+            value = customColumnValues[colHeader].orEmpty(),
+            onValueChange = { customColumnValues[colHeader] = it },
+            label = { Text(colHeader) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      }
+
       Button(
         onClick = {
           val rawQtyMilli = GstCalculator.parseQtyToMilli(qtyText).coerceAtLeast(1L)
@@ -2265,6 +2519,8 @@ private fun AddInvoiceLineBottomSheet(
                 batchNo = batchNo.trim(),
                 serialNumbersJson = serialNumbersText.trim(),
                 godownId = godownId,
+                variantId = selectedVariantId,
+                customColumnsJson = BusinessConfigCodec.encodeLineColumnValues(customColumnValues),
               )
             )
           }

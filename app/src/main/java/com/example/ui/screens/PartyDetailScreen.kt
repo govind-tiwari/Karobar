@@ -216,6 +216,9 @@ fun PartyDetailScreen(
   partyAddresses: List<com.example.data.local.PartyAddressEntity> = emptyList(),
   onSavePartyAddress: ((partyId: String, label: String, addressLine: String, city: String, stateCode: String, pincode: String, isDefault: Boolean) -> Unit)? = null,
   onDeletePartyAddress: ((com.example.data.local.PartyAddressEntity) -> Unit)? = null,
+  onDeletePayment: ((PaymentEntity) -> Unit)? = null,
+  onUpdatePayment: ((old: PaymentEntity, amountPaise: Long, mode: String, refNo: String, notes: String, discPaise: Long) -> Unit)? = null,
+  onUpdatePartyAddress: ((existingId: String, partyId: String, label: String, addressLine: String, city: String, stateCode: String, pincode: String, isDefault: Boolean) -> Unit)? = null,
   onShowMessage: (String) -> Unit = {},
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
@@ -232,6 +235,7 @@ fun PartyDetailScreen(
   var selectedDetailTab by remember { mutableIntStateOf(0) }
   var ledgerDatePreset by remember { mutableStateOf(ReportDateRangePreset.ALL) }
   var showAddAddressDialog by remember { mutableStateOf(false) }
+  var editingAddress by remember { mutableStateOf<com.example.data.local.PartyAddressEntity?>(null) }
   var selectedPaymentDetail by remember { mutableStateOf<PaymentEntity?>(null) }
 
   val notificationPermLauncher =
@@ -525,9 +529,16 @@ fun PartyDetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                       )
                     }
-                    if (onDeletePartyAddress != null) {
-                      IconButton(onClick = { onDeletePartyAddress(addr) }) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove Address")
+                    Row {
+                      if (onUpdatePartyAddress != null) {
+                        IconButton(onClick = { editingAddress = addr }) {
+                          Icon(Icons.Filled.Edit, contentDescription = "Edit Address")
+                        }
+                      }
+                      if (onDeletePartyAddress != null) {
+                        IconButton(onClick = { onDeletePartyAddress(addr) }) {
+                          Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove Address")
+                        }
                       }
                     }
                   }
@@ -803,16 +814,20 @@ fun PartyDetailScreen(
     }
   }
 
-  if (showAddAddressDialog && onSavePartyAddress != null) {
-    var aLabel by remember { mutableStateOf("Warehouse / Branch") }
-    var aLine by remember { mutableStateOf("") }
-    var aCity by remember { mutableStateOf("") }
-    var aPin by remember { mutableStateOf("") }
-    var aState by remember { mutableStateOf(party.stateCode) }
-    var aDef by remember { mutableStateOf(myAddresses.isEmpty()) }
+  if ((showAddAddressDialog || editingAddress != null) && onSavePartyAddress != null) {
+    val editTarget = editingAddress
+    var aLabel by remember(editTarget) { mutableStateOf(editTarget?.label ?: "Warehouse / Branch") }
+    var aLine by remember(editTarget) { mutableStateOf(editTarget?.addressLine ?: "") }
+    var aCity by remember(editTarget) { mutableStateOf(editTarget?.city ?: "") }
+    var aPin by remember(editTarget) { mutableStateOf(editTarget?.pincode ?: "") }
+    var aState by remember(editTarget) { mutableStateOf(editTarget?.stateCode ?: party.stateCode) }
+    var aDef by remember(editTarget) { mutableStateOf(editTarget?.isDefault ?: myAddresses.isEmpty()) }
     AlertDialog(
-      onDismissRequest = { showAddAddressDialog = false },
-      title = { Text("Add Delivery Address") },
+      onDismissRequest = {
+        showAddAddressDialog = false
+        editingAddress = null
+      },
+      title = { Text(if (editTarget == null) "Add Delivery Address" else "Edit Delivery Address") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedTextField(value = aLabel, onValueChange = { aLabel = it }, label = { Text("Label (e.g. Branch 2)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -830,12 +845,22 @@ fun PartyDetailScreen(
       confirmButton = {
         Button(onClick = {
           if (aLine.isNotBlank()) {
-            onSavePartyAddress(party.id, aLabel, aLine, aCity, aState, aPin, aDef)
+            if (editTarget != null && onUpdatePartyAddress != null) {
+              onUpdatePartyAddress(editTarget.id, party.id, aLabel, aLine, aCity, aState, aPin, aDef)
+            } else {
+              onSavePartyAddress(party.id, aLabel, aLine, aCity, aState, aPin, aDef)
+            }
             showAddAddressDialog = false
+            editingAddress = null
           }
         }) { Text(strings.saveLabel) }
       },
-      dismissButton = { TextButton(onClick = { showAddAddressDialog = false }) { Text(strings.cancelLabel) } },
+      dismissButton = {
+        TextButton(onClick = {
+          showAddAddressDialog = false
+          editingAddress = null
+        }) { Text(strings.cancelLabel) }
+      },
     )
   }
 
@@ -894,6 +919,8 @@ fun PartyDetailScreen(
   }
 
   selectedPaymentDetail?.let { pay ->
+    var showEditPayDialog by remember(pay.id) { mutableStateOf(false) }
+    var showDeletePayDialog by remember(pay.id) { mutableStateOf(false) }
     ModalBottomSheet(
       onDismissRequest = { selectedPaymentDetail = null },
       shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -903,7 +930,15 @@ fun PartyDetailScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(if (pay.direction == "IN") "Payment Receipt Detail" else "Payment Out Detail", style = MaterialTheme.typography.titleLarge)
-        Text("${pay.partyName} • ${dateFmt.format(Date(pay.paymentDateMs))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+          listOfNotNull(
+            pay.receiptNumber.takeIf { it.isNotBlank() },
+            pay.partyName,
+            dateFmt.format(Date(pay.paymentDateMs)),
+          ).joinToString(" • "),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
           Text("Cash / Bank Amount", style = MaterialTheme.typography.bodyMedium)
           Text(GstCalculator.formatInr(pay.amountPaise), style = TabularMoneyMedium)
@@ -933,8 +968,75 @@ fun PartyDetailScreen(
           Spacer(modifier = Modifier.padding(horizontal = 4.dp))
           Text("Share Payment Receipt PDF")
         }
+        if (onUpdatePayment != null || onDeletePayment != null) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onUpdatePayment != null) {
+              OutlinedButton(
+                onClick = { showEditPayDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f).testTag("edit_payment_detail_btn"),
+              ) { Text("Edit") }
+            }
+            if (onDeletePayment != null) {
+              OutlinedButton(
+                onClick = { showDeletePayDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f).testTag("delete_payment_detail_btn"),
+              ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            }
+          }
+        }
         Spacer(modifier = Modifier.height(14.dp))
       }
+    }
+
+    if (showEditPayDialog && onUpdatePayment != null) {
+      var amtStr by remember { mutableStateOf(GstCalculator.paiseToPlainRupees(pay.amountPaise)) }
+      var discStr by remember { mutableStateOf(if (pay.discountPaise > 0L) GstCalculator.paiseToPlainRupees(pay.discountPaise) else "") }
+      var refStr by remember { mutableStateOf(pay.referenceNo) }
+      var noteStr by remember { mutableStateOf(pay.notes) }
+      var editMode by remember { mutableStateOf(pay.paymentMode) }
+      AlertDialog(
+        onDismissRequest = { showEditPayDialog = false },
+        title = { Text("Edit Payment ${pay.receiptNumber}") },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = amtStr, onValueChange = { amtStr = it }, label = { Text("Amount (₹) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = discStr, onValueChange = { discStr = it }, label = { Text("Discount (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              listOf("CASH", "UPI", "BANK", "CHEQUE", "CARD").forEach { m ->
+                FilterChip(selected = editMode == m, onClick = { editMode = m }, label = { Text(m) })
+              }
+            }
+            OutlinedTextField(value = refStr, onValueChange = { refStr = it }, label = { Text("Ref / UTR") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = noteStr, onValueChange = { noteStr = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          }
+        },
+        confirmButton = {
+          Button(onClick = {
+            onUpdatePayment(pay, GstCalculator.parseRupeesToPaise(amtStr), editMode, refStr, noteStr, GstCalculator.parseRupeesToPaise(discStr))
+            showEditPayDialog = false
+            selectedPaymentDetail = null
+          }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = { showEditPayDialog = false }) { Text("Cancel") } },
+      )
+    }
+
+    if (showDeletePayDialog && onDeletePayment != null) {
+      AlertDialog(
+        onDismissRequest = { showDeletePayDialog = false },
+        title = { Text("Delete Payment?") },
+        text = { Text("Reverse ${GstCalculator.formatInr(pay.amountPaise)} from cash/bank account and restore invoice due balance?") },
+        confirmButton = {
+          Button(onClick = {
+            onDeletePayment(pay)
+            showDeletePayDialog = false
+            selectedPaymentDetail = null
+          }) { Text("Delete") }
+        },
+        dismissButton = { TextButton(onClick = { showDeletePayDialog = false }) { Text("Cancel") } },
+      )
     }
   }
 

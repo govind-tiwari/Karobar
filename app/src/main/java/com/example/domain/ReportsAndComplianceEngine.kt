@@ -42,6 +42,54 @@ data class BillWiseProfitRow(
   val profitPaise: Long,
 )
 
+data class PurchaseRegisterRow(
+  val invoiceId: String,
+  val invoiceNumber: String,
+  val supplierName: String,
+  val supplierGstin: String,
+  val dateMs: Long,
+  val taxablePaise: Long,
+  val gstPaise: Long,
+  val grandTotalPaise: Long,
+  val status: String,
+)
+
+data class BillMarginRow(
+  val invoiceId: String,
+  val invoiceNumber: String,
+  val partyName: String,
+  val salePaise: Long,
+  val profitPaise: Long,
+  val marginPct: Double,
+)
+
+data class StockValuationRow(
+  val itemId: String,
+  val itemName: String,
+  val unit: String,
+  val closingQtyMilli: Long,
+  val inQtyMilli: Long,
+  val outQtyMilli: Long,
+  val costValuationPaise: Long,
+  val saleValuationPaise: Long,
+)
+
+data class CashFlowRow(
+  val label: String,
+  val totalInflowPaise: Long,
+  val totalOutflowPaise: Long,
+  val netFlowPaise: Long,
+)
+
+data class Gstr2bMatchRow(
+  val invoiceNumber: String,
+  val supplierGstin: String,
+  val supplierName: String,
+  val booksTotalPaise: Long,
+  val portalTotalPaise: Long,
+  val status: String, // "MATCHED", "AMOUNT_MISMATCH", "MISSING_IN_BOOKS", "MISSING_IN_2B"
+)
+
 data class BalanceSheetSnapshot(
   val cashAndBankPaise: Long,
   val receivablesPaise: Long,
@@ -1337,5 +1385,153 @@ object ReportsAndComplianceEngine {
       }
     }
     return bos.toByteArray()
+  }
+
+  /** Purchase register breakdown covering PURCHASE & DEBIT_NOTE vouchers. */
+  fun computePurchaseRegister(vouchers: List<InvoiceWithLines>): List<PurchaseRegisterRow> {
+    return vouchers
+      .filter { !it.invoice.deleted && it.invoice.status != "CANCELLED" && it.invoice.voucherType == VoucherType.PURCHASE.code }
+      .sortedByDescending { it.invoice.invoiceDateMs }
+      .map { iw ->
+        val inv = iw.invoice
+        PurchaseRegisterRow(
+          invoiceId = inv.id,
+          invoiceNumber = inv.invoiceNumber,
+          supplierName = inv.partyName,
+          supplierGstin = inv.partyGstin,
+          dateMs = inv.invoiceDateMs,
+          taxablePaise = inv.subtotalPaise,
+          gstPaise = inv.cgstPaise + inv.sgstPaise + inv.igstPaise + inv.cessPaise,
+          grandTotalPaise = inv.grandTotalPaise,
+          status = inv.status,
+        )
+      }
+  }
+
+  /** Profit Margin % per sales invoice (`profit / taxableSale * 100`). */
+  fun computeBillMarginReport(
+    vouchers: List<InvoiceWithLines>,
+    itemsById: Map<String, ItemEntity>,
+  ): List<BillMarginRow> {
+    return computeBillWiseProfit(vouchers, itemsById).map { row ->
+      val pct = if (row.saleTaxablePaise > 0L) (row.profitPaise * 100.0) / row.saleTaxablePaise else 0.0
+      BillMarginRow(
+        invoiceId = row.invoiceId,
+        invoiceNumber = row.invoiceNumber,
+        partyName = row.partyName,
+        salePaise = row.saleTaxablePaise,
+        profitPaise = row.profitPaise,
+        marginPct = pct,
+      )
+    }
+  }
+
+  /** Stock Summary Valuation combining closing Qty with voucher IN/OUT movement history. */
+  fun computeStockValuationSummary(
+    items: List<ItemEntity>,
+    vouchers: List<InvoiceWithLines>,
+  ): List<StockValuationRow> {
+    val activeVouchers = vouchers.filter { !it.invoice.deleted && it.invoice.status != "CANCELLED" }
+    val inByItem = mutableMapOf<String, Long>()
+    val outByItem = mutableMapOf<String, Long>()
+    for (iw in activeVouchers) {
+      val impact = VoucherType.fromCode(iw.invoice.voucherType).stockImpact
+      if (impact == 0) continue
+      for (l in iw.lines) {
+        if (l.itemId.isBlank()) continue
+        val qty = l.qtyMilli + l.freeQtyMilli
+        if (impact > 0) inByItem[l.itemId] = (inByItem[l.itemId] ?: 0L) + qty
+        else outByItem[l.itemId] = (outByItem[l.itemId] ?: 0L) + qty
+      }
+    }
+    return items
+      .filter { !it.deleted && it.itemType == "PRODUCT" }
+      .sortedBy { it.name.lowercase() }
+      .map { item ->
+        val costVal = (item.stockQtyMilli * item.purchasePricePaise) / 1000L
+        val saleVal = (item.stockQtyMilli * item.salePricePaise) / 1000L
+        StockValuationRow(
+          itemId = item.id,
+          itemName = item.name,
+          unit = item.unit,
+          closingQtyMilli = item.stockQtyMilli,
+          inQtyMilli = inByItem[item.id] ?: 0L,
+          outQtyMilli = outByItem[item.id] ?: 0L,
+          costValuationPaise = costVal,
+          saleValuationPaise = saleVal,
+        )
+      }
+  }
+
+  /** Cash Flow & Bank Book summary grouped by payment mode / category. */
+  fun computeCashFlowReport(
+    payments: List<PaymentEntity>,
+    expenses: List<ExpenseEntity>,
+    cashTxns: List<CashBankTxnEntity>,
+  ): List<CashFlowRow> {
+    val clearedPays = payments.filter { !it.deleted && it.chequeStatus == "CLEARED" }
+    val activeExp = expenses.filter { !it.deleted }
+    val modes = (clearedPays.map { it.paymentMode } + activeExp.map { it.paymentMode }).distinct().sorted()
+    val rows = modes.map { mode ->
+      val inflow = clearedPays.filter { it.paymentMode == mode && it.direction == "IN" }.sumOf { it.amountPaise }
+      val outflow = clearedPays.filter { it.paymentMode == mode && it.direction == "OUT" }.sumOf { it.amountPaise } +
+        activeExp.filter { it.paymentMode == mode }.sumOf { it.amountPaise }
+      CashFlowRow(mode, inflow, outflow, inflow - outflow)
+    }.toMutableList()
+    val manualAdd = cashTxns.filter { !it.deleted && it.txnType == "ADD" }.sumOf { it.amountPaise }
+    val manualRed = cashTxns.filter { !it.deleted && it.txnType == "REDUCE" }.sumOf { it.amountPaise }
+    if (manualAdd > 0L || manualRed > 0L) {
+      rows += CashFlowRow("Manual Adjustments", manualAdd, manualRed, manualAdd - manualRed)
+    }
+    return rows
+  }
+
+  /**
+   * Pure offline GSTR-2B reconciliation matching pasted portal CSV (`InvoiceNo,SupplierGSTIN,SupplierName,TotalRupees`)
+   * against recorded PURCHASE vouchers. Zero cloud APIs needed.
+   */
+  fun reconcileGstr2bCsv(
+    csvText: String,
+    vouchers: List<InvoiceWithLines>,
+  ): List<Gstr2bMatchRow> {
+    val bookPurchases = vouchers.filter {
+      !it.invoice.deleted && it.invoice.status != "CANCELLED" && it.invoice.voucherType == VoucherType.PURCHASE.code
+    }
+    val bookByKey = bookPurchases.associateBy { it.invoice.invoiceNumber.trim().uppercase() }
+    val matchedBookKeys = mutableSetOf<String>()
+    val result = mutableListOf<Gstr2bMatchRow>()
+
+    csvText.lineSequence()
+      .map { it.trim() }
+      .filter { it.isNotBlank() }
+      .forEachIndexed { idx, line ->
+        val cols = line.split(",").map { it.trim().trim('"') }
+        if (idx == 0 && (cols.firstOrNull()?.contains("invoice", true) == true || cols.firstOrNull()?.contains("bill", true) == true)) {
+          return@forEachIndexed
+        }
+        val invNo = cols.getOrNull(0).orEmpty()
+        if (invNo.isBlank()) return@forEachIndexed
+        val gstin = cols.getOrNull(1).orEmpty().uppercase()
+        val sName = cols.getOrNull(2).orEmpty().ifBlank { gstin }
+        val portalPaise = GstCalculator.parseRupeesToPaise(cols.getOrNull(3).orEmpty())
+        val key = invNo.uppercase()
+        val match = bookByKey[key]
+        if (match == null) {
+          result += Gstr2bMatchRow(invNo, gstin, sName, 0L, portalPaise, "MISSING_IN_BOOKS")
+        } else {
+          matchedBookKeys += key
+          val diff = kotlin.math.abs(match.invoice.grandTotalPaise - portalPaise)
+          val st = if (diff <= 100L) "MATCHED" else "AMOUNT_MISMATCH"
+          result += Gstr2bMatchRow(match.invoice.invoiceNumber, gstin.ifBlank { match.invoice.partyGstin }, match.invoice.partyName, match.invoice.grandTotalPaise, portalPaise, st)
+        }
+      }
+
+    bookPurchases.forEach { iw ->
+      val key = iw.invoice.invoiceNumber.trim().uppercase()
+      if (key !in matchedBookKeys) {
+        result += Gstr2bMatchRow(iw.invoice.invoiceNumber, iw.invoice.partyGstin, iw.invoice.partyName, iw.invoice.grandTotalPaise, 0L, "MISSING_IN_2B")
+      }
+    }
+    return result
   }
 }

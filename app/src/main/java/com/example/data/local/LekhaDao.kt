@@ -490,6 +490,20 @@ interface LekhaDao {
             clientUpdatedAtMs = now,
           )
         )
+        if (line.variantId.isNotBlank()) {
+          val variant = getItemVariantById(line.variantId)
+          if (variant != null && !variant.deleted) {
+            val rawVQty = variant.stockQtyMilli + delta
+            val nextVQty = if (allowNegativeStock) rawVQty else rawVQty.coerceAtLeast(0L)
+            upsertItemVariant(
+              variant.copy(
+                stockQtyMilli = nextVQty,
+                syncStatus = SyncStatus.PENDING_UPSERT,
+                clientUpdatedAtMs = now,
+              )
+            )
+          }
+        }
         val lineGodown = line.godownId.ifBlank { targetGodownId }
         if (lineGodown.isNotBlank()) {
           val gStock = getItemGodownStock(item.id, lineGodown)
@@ -824,6 +838,48 @@ interface LekhaDao {
   }
 
   @Transaction
+  suspend fun deletePaymentAtomically(paymentId: String) {
+    val existing = getPaymentById(paymentId) ?: return
+    if (existing.deleted) return
+    val now = System.currentTimeMillis()
+    upsertPayment(
+      existing.copy(
+        deleted = true,
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
+      )
+    )
+    if (existing.chequeStatus == "CLEARED") {
+      reversePaymentFromAccount(existing, "Payment deleted: ${existing.receiptNumber.ifBlank { existing.partyName }}")
+      val invId = existing.invoiceId
+      if (!invId.isNullOrBlank()) {
+        applyPaymentAmountToInvoice(invId, existing.direction, -(existing.amountPaise + existing.discountPaise))
+      }
+    }
+  }
+
+  @Transaction
+  suspend fun updatePaymentAtomically(oldPayment: PaymentEntity, updatedPayment: PaymentEntity) {
+    val now = System.currentTimeMillis()
+    if (oldPayment.chequeStatus == "CLEARED") {
+      reversePaymentFromAccount(oldPayment, "Payment edited: ${oldPayment.receiptNumber.ifBlank { oldPayment.partyName }}")
+      val oldInvId = oldPayment.invoiceId
+      if (!oldInvId.isNullOrBlank()) {
+        applyPaymentAmountToInvoice(oldInvId, oldPayment.direction, -(oldPayment.amountPaise + oldPayment.discountPaise))
+      }
+    }
+    val next = updatedPayment.copy(syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now)
+    upsertPayment(next)
+    if (next.chequeStatus == "CLEARED") {
+      applyPaymentToAccount(next)
+      val newInvId = next.invoiceId
+      if (!newInvId.isNullOrBlank()) {
+        applyPaymentAmountToInvoice(newInvId, next.direction, next.amountPaise + next.discountPaise)
+      }
+    }
+  }
+
+  @Transaction
   suspend fun recordMultiInvoicePaymentAtomically(
     payment: PaymentEntity,
     allocations: List<PaymentAllocationInput>,
@@ -1049,6 +1105,48 @@ interface LekhaDao {
   }
 
   @Transaction
+  suspend fun deleteCashBankTxnAtomically(txnId: String) {
+    val existing = getCashBankTxnById(txnId) ?: return
+    if (existing.deleted) return
+    val now = System.currentTimeMillis()
+    upsertCashBankTxn(
+      existing.copy(
+        deleted = true,
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
+      )
+    )
+    val acc = getBankAccountById(existing.accountId)
+    if (acc != null) {
+      val reverseDelta =
+        when (existing.txnType) {
+          "ADD", "PAYMENT_IN" -> -existing.amountPaise
+          "REDUCE", "PAYMENT_OUT", "EXPENSE", "TRANSFER" -> existing.amountPaise
+          else -> 0L
+        }
+      upsertBankAccount(
+        acc.copy(
+          currentBalancePaise = acc.currentBalancePaise + reverseDelta,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      )
+    }
+    if (existing.txnType == "TRANSFER" && existing.counterAccountId.isNotBlank()) {
+      val dest = getBankAccountById(existing.counterAccountId)
+      if (dest != null) {
+        upsertBankAccount(
+          dest.copy(
+            currentBalancePaise = dest.currentBalancePaise - existing.amountPaise,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = now,
+          )
+        )
+      }
+    }
+  }
+
+  @Transaction
   suspend fun recordExpenseAtomically(expense: ExpenseEntity) {
     upsertExpense(expense)
     if (expense.accountId.isNotBlank()) {
@@ -1112,6 +1210,35 @@ interface LekhaDao {
             voucherId = existing.id,
             notes = "Expense reversed: ${existing.expenseNumber}".take(200),
             txnDateMs = now,
+          )
+        )
+      }
+    }
+  }
+
+  @Transaction
+  suspend fun updateExpenseAtomically(oldExpense: ExpenseEntity, updatedExpense: ExpenseEntity) {
+    val now = System.currentTimeMillis()
+    if (oldExpense.accountId.isNotBlank()) {
+      getBankAccountById(oldExpense.accountId)?.let { oldAcc ->
+        upsertBankAccount(
+          oldAcc.copy(
+            currentBalancePaise = oldAcc.currentBalancePaise + oldExpense.amountPaise,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = now,
+          )
+        )
+      }
+    }
+    val next = updatedExpense.copy(syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now)
+    upsertExpense(next)
+    if (next.accountId.isNotBlank()) {
+      getBankAccountById(next.accountId)?.let { newAcc ->
+        upsertBankAccount(
+          newAcc.copy(
+            currentBalancePaise = newAcc.currentBalancePaise - next.amountPaise,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = now,
           )
         )
       }

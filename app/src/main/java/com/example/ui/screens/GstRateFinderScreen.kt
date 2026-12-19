@@ -33,6 +33,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.GstCalculator
 import com.example.domain.OfflineHsnCatalog
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSearchBar
@@ -47,6 +49,7 @@ import com.example.ui.theme.LocalLedgerColors
 @Composable
 fun GstRateFinderScreen(
   onBack: () -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val ledgerColors = LocalLedgerColors.current
   var query by remember { mutableStateOf("") }
@@ -69,7 +72,7 @@ fun GstRateFinderScreen(
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("GST Rate & HSN Finder") },
+        title = { Text(strings.gstFinderTitle) },
         navigationIcon = {
           IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         },

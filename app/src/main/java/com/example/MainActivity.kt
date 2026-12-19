@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,6 +58,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -258,7 +262,12 @@ fun LekhaRoot(
 
     val user = currentUser
     if (user == null) {
-      AuthScreen(onAuthSuccess = {})
+      val uiScope = rememberCoroutineScope()
+      AuthScreen(
+        onAuthSuccess = {},
+        appLanguage = appLanguage,
+        onSetLanguage = { lang -> uiScope.launch { prefs.setAppLanguage(lang) } },
+      )
     } else {
       key(user.uid) {
         val viewModel: LekhaViewModel =
@@ -415,6 +424,9 @@ private fun LekhaAuthenticatedShell(
   }
 
   if (appPinLockEnabled && activeBiz.pinHash.isNotBlank() && !pinUnlocked) {
+    var showForgotPinDialog by remember { mutableStateOf(false) }
+    var recoveryEmailInput by remember { mutableStateOf("") }
+    var recoveryError by remember { mutableStateOf<String?>(null) }
     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
       Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
         Column(
@@ -446,11 +458,72 @@ private fun LekhaAuthenticatedShell(
             },
             modifier = Modifier.testTag("app_pin_unlock_btn"),
           ) { Text("Unlock") }
+          TextButton(
+            onClick = {
+              recoveryEmailInput = ""
+              recoveryError = null
+              showForgotPinDialog = true
+            },
+            modifier = Modifier.testTag("forgot_pin_btn"),
+          ) { Text("Forgot PIN?") }
         }
       }
     }
+    if (showForgotPinDialog) {
+      val acctEmail = userEmail.orEmpty()
+      AlertDialog(
+        onDismissRequest = { showForgotPinDialog = false },
+        title = { Text("Recover App PIN") },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (acctEmail.isNotBlank()) {
+              Text("To reset your local App PIN, confirm your signed-in account email ($acctEmail) or sign out.")
+              OutlinedTextField(
+                value = recoveryEmailInput,
+                onValueChange = { recoveryEmailInput = it; recoveryError = null },
+                label = { Text("Confirm Email") },
+                isError = recoveryError != null,
+                supportingText = recoveryError?.let { err -> { Text(err) } },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("pin_recovery_email_input"),
+              )
+            } else {
+              Text("Confirm signing out to clear local App PIN lock.")
+            }
+          }
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              if (acctEmail.isNotBlank()) {
+                if (recoveryEmailInput.trim().equals(acctEmail, ignoreCase = true)) {
+                  viewModel.resetPinAfterRecovery()
+                  pinUnlocked = true
+                  showForgotPinDialog = false
+                } else {
+                  recoveryError = "Email does not match $acctEmail"
+                }
+              } else {
+                viewModel.resetPinAfterRecovery()
+                signOut(credentialManager = credentialManager, scope = scope)
+              }
+            },
+            modifier = Modifier.testTag("confirm_pin_reset_btn"),
+          ) { Text("Reset PIN") }
+        },
+        dismissButton = {
+          TextButton(onClick = { showForgotPinDialog = false }) { Text("Cancel") }
+        },
+      )
+    }
     return
   }
+
+  val bizCustomConfig = remember(activeBiz.customFieldsConfigJson) {
+    com.example.domain.BusinessConfigCodec.parseCustomConfig(activeBiz.customFieldsConfigJson)
+  }
+  var pendingThermalPrintInvoiceId by remember { mutableStateOf<String?>(null) }
+  var settingsHelpTrigger by remember { mutableStateOf(0) }
 
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
@@ -648,6 +721,7 @@ private fun LekhaAuthenticatedShell(
               onOpenInvoices = { navigateTab(ROUTE_INVOICES) },
               strings = strings,
               onOpenCaExport = { navController.navigate(ROUTE_CA_EXPORT) },
+              canViewFinancials = activeStaffRole.canViewFinancialReports,
             )
           }
 
@@ -727,6 +801,8 @@ private fun LekhaAuthenticatedShell(
               onShowMessage = { msg -> viewModel.postMessage(msg) },
               onCreateCategory = { name -> viewModel.saveCategory(name, "PARTY") },
               strings = strings,
+              defaultCreditPeriodDays = bizCustomConfig.defaultCreditDays,
+              templateCustomFieldLabels = bizCustomConfig.partyFieldNames,
             )
           }
 
@@ -815,6 +891,13 @@ private fun LekhaAuthenticatedShell(
                 onDeletePartyAddress = { addr -> viewModel.deletePartyAddress(addr) },
                 onShowMessage = { msg -> viewModel.postMessage(msg) },
                 strings = strings,
+                onDeletePayment = { payment -> viewModel.deletePayment(payment) },
+                onUpdatePayment = { oldPayment, amountPaise, mode, refNo, notes, discPaise ->
+                  viewModel.updatePayment(oldPayment, amountPaise, mode, refNo, notes, discPaise)
+                },
+                onUpdatePartyAddress = { exId, pid, label, addrLine, city, stCode, pin, isDef ->
+                  viewModel.savePartyAddress(pid, label, addrLine, city, stCode, pin, isDef, existingId = exId)
+                },
               )
             } else {
               Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -927,6 +1010,41 @@ private fun LekhaAuthenticatedShell(
               onImportStarterTemplates = { templates ->
                 viewModel.importStarterTemplates(templates)
               },
+              canViewPurchasePrice = activeStaffRole.canViewFinancialReports,
+              showPurchasePricePref = bizCustomConfig.showPurchasePriceInItems,
+              showGstBadgePref = bizCustomConfig.showGstInItems,
+              defaultLowStockMilli = bizCustomConfig.defaultLowStockQty,
+              templateItemFieldLabels = bizCustomConfig.itemFieldNames,
+              onSaveItemWithCustomFields = { existingId, name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive, customJson ->
+                viewModel.saveItem(
+                  existingId = existingId,
+                  name = name,
+                  itemType = type,
+                  sku = sku,
+                  hsnSac = hsn,
+                  unit = unit,
+                  salePricePaise = saleP,
+                  purchasePricePaise = purchP,
+                  taxRateBps = taxBps,
+                  taxInclusive = inclusive,
+                  stockQtyMilli = stockM,
+                  lowStockAlertMilli = alertM,
+                  categoryId = catId,
+                  mrpPaise = mrpP,
+                  wholesalePricePaise = wholeP,
+                  wholesaleMinQtyMilli = wholeMinM,
+                  cessRateBps = cessBps,
+                  barcodeValue = barcodeVal,
+                  altUnit = altUnit,
+                  altUnitConversionMilli = altConvM,
+                  batchNo = batch,
+                  serialTracking = serialTrack,
+                  expiryMs = expiryMs,
+                  imageUri = imageUri,
+                  purchaseTaxInclusive = purchInclusive,
+                  customFieldsJson = customJson,
+                )
+              },
             )
           }
 
@@ -945,6 +1063,7 @@ private fun LekhaAuthenticatedShell(
               expenses = expenses,
               staffMembers = staffMembers,
               onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) },
+              onOpenPartyDetail = { pid -> navController.navigate("$ROUTE_PARTY_DETAIL/$pid") },
             )
           }
 
@@ -1070,6 +1189,78 @@ private fun LekhaAuthenticatedShell(
                   navController.popBackStack()
                 }
               },
+              onSaveVoucherWithExtras = { vTypeCode, party, lines, gstInvoice, invDisc, extraCharges, autoRound, paidPaise, mode, notes, tdsBps, tcsBps, taxSrc, curCode, exRate, godownId, accountId, srcVoucherId, redeemedPts, invDateMs, dueDateMs, shipAddr, poNo, ewayNo, vehNo, transName, distKm, chqStatus, chqDateMs, chqBank, extraChargesJson, customColsJson, printAfter ->
+                pendingBillDraft = null
+                viewModel.createVoucher(
+                  voucherType = VoucherType.fromCode(vTypeCode),
+                  party = party,
+                  lines = lines,
+                  gstInvoice = gstInvoice,
+                  invoiceDiscountPaise = invDisc,
+                  additionalChargesPaise = extraCharges,
+                  autoRoundOff = autoRound,
+                  paidAtCreationPaise = paidPaise,
+                  paymentMode = mode,
+                  notes = notes,
+                  tdsRateBps = tdsBps,
+                  tcsRateBps = tcsBps,
+                  taxSourceName = taxSrc,
+                  currencyCode = curCode,
+                  exchangeRate = exRate,
+                  godownId = godownId,
+                  accountId = accountId,
+                  sourceVoucherId = srcVoucherId,
+                  redeemedLoyaltyPoints = redeemedPts,
+                  invoiceDateMs = invDateMs,
+                  dueDateMs = dueDateMs,
+                  shippingAddress = shipAddr,
+                  poNumber = poNo,
+                  ewayBillNo = ewayNo,
+                  vehicleNo = vehNo,
+                  transporterName = transName,
+                  transportDistanceKm = distKm,
+                  chequeStatus = chqStatus,
+                  chequeDateMs = chqDateMs,
+                  bankName = chqBank,
+                  extraChargesJson = extraChargesJson,
+                  customColumnsJson = customColsJson,
+                ) { createdInvId ->
+                  if (printAfter) pendingThermalPrintInvoiceId = createdInvId
+                  navController.navigate("$ROUTE_INVOICE_DETAIL/$createdInvId") {
+                    popUpTo(ROUTE_CREATE_INVOICE) { inclusive = true }
+                  }
+                }
+              },
+              onUpdateVoucherWithExtras = { invoiceId, party, lines, gstInvoice, invDisc, extraCharges, autoRound, notes, tdsBps, tcsBps, taxSrc, curCode, exRate, godownId, invDateMs, dueDateMs, shipAddr, poNo, ewayNo, vehNo, transName, distKm, extraChargesJson, customColsJson ->
+                viewModel.updateVoucher(
+                  invoiceId = invoiceId,
+                  party = party,
+                  lines = lines,
+                  gstInvoice = gstInvoice,
+                  invoiceDiscountPaise = invDisc,
+                  additionalChargesPaise = extraCharges,
+                  autoRoundOff = autoRound,
+                  notes = notes,
+                  tdsRateBps = tdsBps,
+                  tcsRateBps = tcsBps,
+                  taxSourceName = taxSrc,
+                  currencyCode = curCode,
+                  exchangeRate = exRate,
+                  godownId = godownId,
+                  invoiceDateMs = invDateMs,
+                  dueDateMs = dueDateMs,
+                  shippingAddress = shipAddr,
+                  poNumber = poNo,
+                  ewayBillNo = ewayNo,
+                  vehicleNo = vehNo,
+                  transporterName = transName,
+                  transportDistanceKm = distKm,
+                  extraChargesJson = extraChargesJson,
+                  customColumnsJson = customColsJson,
+                ) {
+                  navController.popBackStack()
+                }
+              },
             )
           }
 
@@ -1120,6 +1311,8 @@ private fun LekhaAuthenticatedShell(
                 onRecordPaymentFull = { party, invoiceId, direction, mode, amountPaise, refNo, notes, accountId, chequeStatus, chequeDateMs, bankName ->
                   viewModel.recordPayment(party, invoiceId, direction, mode, amountPaise, refNo, notes, accountId, chequeStatus, chequeDateMs, bankName)
                 },
+                initialOpenThermal = pendingThermalPrintInvoiceId == invId,
+                onDeletePayment = { pay -> viewModel.deletePayment(pay) },
               )
             } else {
               Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1161,6 +1354,11 @@ private fun LekhaAuthenticatedShell(
               onOpenGstFinder = { navController.navigate(ROUTE_GST_FINDER) },
               onOpenInvoiceSettings = { navController.navigate(ROUTE_INVOICE_SETTINGS) },
               onOpenCaExport = { navController.navigate(ROUTE_CA_EXPORT) },
+              staffRole = activeStaffRole,
+              onOpenHelp = {
+                settingsHelpTrigger++
+                navController.navigate(ROUTE_SETTINGS)
+              },
             )
           }
 
@@ -1177,6 +1375,9 @@ private fun LekhaAuthenticatedShell(
               onDeleteTemplate = { tpl -> viewModel.deleteRecurringTemplate(tpl) },
               onRunNow = { tpl -> viewModel.runRecurringTemplateNow(tpl) },
               strings = strings,
+              onUpdateTemplate = { exId, title, party, vt, freq, interval, lines, notes ->
+                viewModel.saveRecurringTemplate(title, party, vt, freq, interval, lines, notes, existingId = exId)
+              },
             )
           }
 
@@ -1246,6 +1447,44 @@ private fun LekhaAuthenticatedShell(
                 viewModel.saveItemVariant(iid, vName, sku, bar, sPaise, pPaise, stkM)
               },
               onDeleteVariant = { variant -> viewModel.deleteItemVariant(variant) },
+              onEditVariant = { exId, iid, vName, sku, bar, sPaise, pPaise, stkM ->
+                viewModel.saveItemVariant(iid, vName, sku, bar, sPaise, pPaise, stkM, existingId = exId)
+              },
+              onAdjustStockWithGodown = { item, delta, godownId ->
+                viewModel.adjustItemStock(item, delta, remarks = "Manual stock adjustment", godownId = godownId)
+              },
+              canViewPurchasePrice = activeStaffRole.canViewFinancialReports,
+              templateItemFieldLabels = bizCustomConfig.itemFieldNames,
+              onSaveItemWithCustomFields = { existingId, name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive, customJson ->
+                viewModel.saveItem(
+                  existingId = existingId,
+                  name = name,
+                  itemType = type,
+                  sku = sku,
+                  hsnSac = hsn,
+                  unit = unit,
+                  salePricePaise = saleP,
+                  purchasePricePaise = purchP,
+                  taxRateBps = taxBps,
+                  taxInclusive = inclusive,
+                  stockQtyMilli = stockM,
+                  lowStockAlertMilli = alertM,
+                  categoryId = catId,
+                  mrpPaise = mrpP,
+                  wholesalePricePaise = wholeP,
+                  wholesaleMinQtyMilli = wholeMinM,
+                  cessRateBps = cessBps,
+                  barcodeValue = barcodeVal,
+                  altUnit = altUnit,
+                  altUnitConversionMilli = altConvM,
+                  batchNo = batch,
+                  serialTracking = serialTrack,
+                  expiryMs = expiryMs,
+                  imageUri = imageUri,
+                  purchaseTaxInclusive = purchInclusive,
+                  customFieldsJson = customJson,
+                )
+              },
               onSaveItemFull = { existingId, name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive ->
                 viewModel.saveItem(
                   existingId = existingId,
@@ -1308,6 +1547,7 @@ private fun LekhaAuthenticatedShell(
               onOpenStaffManager = { navController.navigate(ROUTE_STAFF) },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
               onBack = { navController.popBackStack() },
+              strings = strings,
             )
           }
 
@@ -1321,6 +1561,7 @@ private fun LekhaAuthenticatedShell(
               },
               onOpenPartyDetail = { partyId -> navController.navigate("$ROUTE_PARTY_DETAIL/$partyId") },
               onBack = { navController.popBackStack() },
+              strings = strings,
             )
           }
 
@@ -1340,12 +1581,17 @@ private fun LekhaAuthenticatedShell(
               onSaveVoucherPrefix = { vt, pfx, nextSeq ->
                 viewModel.saveVoucherPrefixRule(vt, pfx, nextSeq)
               },
+              strings = strings,
+              onSaveSettingsWithConfig = { prefix, terms, hsn, bank, sig, freeQty, themeId, colorHex, extJson ->
+                viewModel.updateInvoiceSettings(prefix, terms, hsn, bank, sig, freeQty, themeId, colorHex, extJson)
+              },
             )
           }
 
           composable(ROUTE_GST_FINDER) {
             com.example.ui.screens.GstRateFinderScreen(
               onBack = { navController.popBackStack() },
+              strings = strings,
             )
           }
 
@@ -1359,6 +1605,7 @@ private fun LekhaAuthenticatedShell(
               bankAccounts = bankAccounts,
               onShowMessage = { msg -> viewModel.postMessage(msg) },
               onBack = { navController.popBackStack() },
+              strings = strings,
             )
           }
 
@@ -1374,7 +1621,9 @@ private fun LekhaAuthenticatedShell(
               onBack = { navController.popBackStack() },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
               staffMembers = staffMembers,
+              cashTxns = cashBankTxns,
               strings = strings,
+              staffRole = activeStaffRole,
             )
           }
 
@@ -1405,6 +1654,7 @@ private fun LekhaAuthenticatedShell(
                 viewModel.linkPaymentsToAccount(pids, targetAccId)
               },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
+              onDeleteCashBankTxn = { txnId -> viewModel.deleteCashBankTxn(txnId) },
             )
           }
 
@@ -1425,6 +1675,9 @@ private fun LekhaAuthenticatedShell(
                 viewModel.saveExpenseWithLines(cat, partyName, mode, accId, flatPaise, gstBps, notes, expLines)
               },
               strings = strings,
+              onUpdateExpenseWithLines = { existing, cat, partyName, mode, accId, flatPaise, gstBps, notes, expLines ->
+                viewModel.updateExpenseWithLines(existing, cat, partyName, mode, accId, flatPaise, gstBps, notes, expLines)
+              },
             )
           }
 
@@ -1444,6 +1697,8 @@ private fun LekhaAuthenticatedShell(
                 viewModel.transferBulkGodownStock(transfers, fromId, toId, remarks)
               },
               strings = strings,
+              onUpdateGodown = { godown, name, addr -> viewModel.updateGodown(godown, name, addr) },
+              onDeleteGodown = { godown -> viewModel.deleteGodown(godown) },
             )
           }
 
@@ -1538,6 +1793,9 @@ private fun LekhaAuthenticatedShell(
               onToggleDailySummary = { viewModel.setDailySummaryEnabled(it) },
               staffReminderEnabled = staffReminderEnabled,
               onToggleStaffReminder = { viewModel.setStaffReminderEnabled(it) },
+              onSaveCustomFieldsConfig = { cfgJson -> viewModel.updateCustomFieldsConfig(cfgJson) },
+              canResetData = activeStaffRole.canDeleteOrReset,
+              openHelpTrigger = settingsHelpTrigger,
             )
           }
 
@@ -1579,7 +1837,7 @@ private fun LekhaAuthenticatedShell(
 
   if (showQuickPaymentPartyPicker) {
     ModalBottomSheet(onDismissRequest = { showQuickPaymentPartyPicker = false }) {
-      Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+      Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp)) {
         Text("Select Party for Payment", style = MaterialTheme.typography.headlineSmall)
         Spacer(modifier = Modifier.height(10.dp))
         LazyColumn(

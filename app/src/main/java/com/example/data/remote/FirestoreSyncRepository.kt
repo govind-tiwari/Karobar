@@ -296,6 +296,8 @@ class FirestoreSyncRepository(
         "pinHash" to nonEmptyOrNull(biz.pinHash)?.take(128),
         "referralCode" to nonEmptyOrNull(biz.referralCode)?.take(32),
         "referredByCode" to nonEmptyOrNull(biz.referredByCode)?.take(32),
+        "customFieldsConfigJson" to nonEmptyOrNull(biz.customFieldsConfigJson)?.take(4000),
+        "invoiceSettingsJson" to nonEmptyOrNull(biz.invoiceSettingsJson)?.take(4000),
         "lastResetAtMs" to biz.lastResetAtMs?.coerceAtLeast(0L),
         "deleted" to (biz.deleted || biz.syncStatus == SyncStatus.PENDING_DELETE),
         "clientUpdatedAtMs" to biz.clientUpdatedAtMs,
@@ -378,6 +380,7 @@ class FirestoreSyncRepository(
         "serialTracking" to item.serialTracking,
         "imageUri" to nonEmptyOrNull(item.imageUri)?.take(500),
         "purchaseTaxInclusive" to item.purchaseTaxInclusive,
+        "customFieldsJson" to nonEmptyOrNull(item.customFieldsJson)?.take(4000),
         "deleted" to (item.deleted || item.syncStatus == SyncStatus.PENDING_DELETE),
         "clientUpdatedAtMs" to item.clientUpdatedAtMs,
         "updatedAt" to FieldValue.serverTimestamp(),
@@ -417,6 +420,8 @@ class FirestoreSyncRepository(
           "batchNo" to line.batchNo,
           "serialNumbersJson" to line.serialNumbersJson,
           "godownId" to line.godownId,
+          "variantId" to line.variantId,
+          "customColumnsJson" to line.customColumnsJson,
         )
       }
     if (!snap.exists()) {
@@ -464,6 +469,8 @@ class FirestoreSyncRepository(
           "transportDistanceKm" to inv.transportDistanceKm.coerceAtLeast(0),
           "createdByStaffId" to nonEmptyOrNull(inv.createdByStaffId)?.take(128),
           "createdByStaffName" to nonEmptyOrNull(inv.createdByStaffName)?.take(100),
+          "extraChargesJson" to nonEmptyOrNull(inv.extraChargesJson)?.take(4000),
+          "customColumnsJson" to nonEmptyOrNull(inv.customColumnsJson)?.take(4000),
           "deleted" to (inv.deleted || inv.syncStatus == SyncStatus.PENDING_DELETE),
           "clientUpdatedAtMs" to inv.clientUpdatedAtMs,
           "createdAt" to FieldValue.serverTimestamp(),
@@ -542,6 +549,7 @@ class FirestoreSyncRepository(
           "chequeDateMs" to pay.chequeDateMs?.coerceAtLeast(0L),
           "bankName" to nonEmptyOrNull(pay.bankName)?.take(120),
           "discountPaise" to pay.discountPaise.coerceAtLeast(0L),
+          "receiptNumber" to nonEmptyOrNull(pay.receiptNumber)?.take(64),
           "deleted" to (pay.deleted || pay.syncStatus == SyncStatus.PENDING_DELETE),
           "clientUpdatedAtMs" to pay.clientUpdatedAtMs,
           "createdAt" to FieldValue.serverTimestamp(),
@@ -558,6 +566,7 @@ class FirestoreSyncRepository(
           "chequeDateMs" to pay.chequeDateMs?.coerceAtLeast(0L),
           "bankName" to nonEmptyOrNull(pay.bankName)?.take(120),
           "discountPaise" to pay.discountPaise.coerceAtLeast(0L),
+          "receiptNumber" to nonEmptyOrNull(pay.receiptNumber)?.take(64),
           "deleted" to (pay.deleted || pay.syncStatus == SyncStatus.PENDING_DELETE),
           "clientUpdatedAtMs" to pay.clientUpdatedAtMs,
           "updatedAt" to FieldValue.serverTimestamp(),
@@ -1202,6 +1211,8 @@ class FirestoreSyncRepository(
       pinHash = doc.getString("pinHash") ?: "",
       referralCode = doc.getString("referralCode") ?: "",
       referredByCode = doc.getString("referredByCode") ?: "",
+      customFieldsConfigJson = doc.getString("customFieldsConfigJson") ?: "",
+      invoiceSettingsJson = doc.getString("invoiceSettingsJson") ?: "",
       lastResetAtMs = doc.getLong("lastResetAtMs"),
     )
   }
@@ -1270,6 +1281,7 @@ class FirestoreSyncRepository(
       serialTracking = doc.getBoolean("serialTracking") ?: false,
       imageUri = doc.getString("imageUri") ?: "",
       purchaseTaxInclusive = doc.getBoolean("purchaseTaxInclusive") ?: false,
+      customFieldsJson = doc.getString("customFieldsJson") ?: "",
     )
   }
 
@@ -1324,6 +1336,8 @@ class FirestoreSyncRepository(
         transportDistanceKm = (doc.getLong("transportDistanceKm") ?: 0L).toInt(),
         createdByStaffId = doc.getString("createdByStaffId") ?: "",
         createdByStaffName = doc.getString("createdByStaffName") ?: "",
+        extraChargesJson = doc.getString("extraChargesJson") ?: "",
+        customColumnsJson = doc.getString("customColumnsJson") ?: "",
       )
 
     @Suppress("UNCHECKED_CAST")
@@ -1351,6 +1365,8 @@ class FirestoreSyncRepository(
           batchNo = m["batchNo"] as? String ?: "",
           serialNumbersJson = m["serialNumbersJson"] as? String ?: "",
           godownId = m["godownId"] as? String ?: "",
+          variantId = m["variantId"] as? String ?: "",
+          customColumnsJson = m["customColumnsJson"] as? String ?: "",
         )
       }
     return InvoiceWithLines(invoice, lines)
@@ -1382,6 +1398,7 @@ class FirestoreSyncRepository(
       chequeDateMs = doc.getLong("chequeDateMs"),
       bankName = doc.getString("bankName") ?: "",
       discountPaise = doc.getLong("discountPaise") ?: 0L,
+      receiptNumber = doc.getString("receiptNumber") ?: "",
     )
   }
 

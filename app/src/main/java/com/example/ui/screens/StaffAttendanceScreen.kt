@@ -34,9 +34,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -61,6 +61,8 @@ import com.example.data.local.StaffSalaryPaymentEntity
 import com.example.domain.GstCalculator
 import com.example.domain.ReportsAndComplianceEngine
 import com.example.pdf.InvoicePdfGenerator
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSectionCard
@@ -92,6 +94,7 @@ fun StaffAttendanceScreen(
   onOpenStaffManager: () -> Unit,
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -119,7 +122,7 @@ fun StaffAttendanceScreen(
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Staff Attendance & Payroll") },
+        title = { Text(strings.staffAttendanceTitle) },
         navigationIcon = {
           IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         },
@@ -135,7 +138,7 @@ fun StaffAttendanceScreen(
         .fillMaxSize()
         .padding(top = innerPadding.calculateTopPadding()),
     ) {
-      TabRow(selectedTabIndex = selectedTab) {
+      PrimaryTabRow(selectedTabIndex = selectedTab) {
         Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Attendance") })
         Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Payroll ($monthKey)") })
         Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Ledger & Rates") })
@@ -196,7 +199,7 @@ fun StaffAttendanceScreen(
                   ) {
                     Icon(Icons.Filled.CheckCircle, contentDescription = null)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Mark All Present")
+                    Text(strings.markAllPresentLabel)
                   }
                 }
               }

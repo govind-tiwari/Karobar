@@ -35,7 +35,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     ItemVariantEntity::class,
     ExpenseLineEntity::class,
   ],
-  version = 5,
+  version = 7,
   exportSchema = false,
 )
 abstract class LekhaDatabase : RoomDatabase() {
@@ -427,6 +427,26 @@ abstract class LekhaDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_5_6 =
+      object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE businesses ADD COLUMN customFieldsConfigJson TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN invoiceSettingsJson TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN extraChargesJson TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN customColumnsJson TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoice_lines ADD COLUMN variantId TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoice_lines ADD COLUMN customColumnsJson TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE payments ADD COLUMN receiptNumber TEXT NOT NULL DEFAULT ''")
+        }
+      }
+
+    val MIGRATION_6_7 =
+      object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE items ADD COLUMN customFieldsJson TEXT NOT NULL DEFAULT ''")
+        }
+      }
+
     @Volatile private var instance: LekhaDatabase? = null
 
     fun getInstance(context: Context): LekhaDatabase {
@@ -438,7 +458,7 @@ abstract class LekhaDatabase : RoomDatabase() {
                 LekhaDatabase::class.java,
                 "lekhabill.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
               .build()
               .also { instance = it }
         }

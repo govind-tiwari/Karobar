@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
@@ -32,8 +34,8 @@ import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -44,6 +46,9 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -127,6 +132,7 @@ fun DashboardScreen(
   onOpenInvoices: () -> Unit = {},
   strings: AppStrings = AppLocalization.forLang("en"),
   onOpenCaExport: () -> Unit = {},
+  canViewFinancials: Boolean = true,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -134,6 +140,7 @@ fun DashboardScreen(
   var switcherExpanded by remember { mutableStateOf(false) }
   var metricsExpanded by remember { mutableStateOf(false) }
   var quickActionsExpanded by remember { mutableStateOf(true) }
+  var showAlertsDialog by remember { mutableStateOf(false) }
 
   val nowMs = remember(recentInvoices) { System.currentTimeMillis() }
   val overdueCount =
@@ -152,6 +159,8 @@ fun DashboardScreen(
     onRefresh = onSyncNow,
     modifier = Modifier.fillMaxSize(),
   ) {
+  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+  val isWideScreen = maxWidth >= 600.dp
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding =
@@ -230,18 +239,33 @@ fun DashboardScreen(
           }
         }
 
-        SyncStatusBadge(
-          syncState = syncState,
-          pendingCount = metrics.pendingSyncCount,
-          onClick = onSyncNow,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          val totalAlerts = overdueCount + metrics.lowStockCount
+          IconButton(
+            onClick = { showAlertsDialog = true },
+            modifier = Modifier.testTag("dashboard_alerts_bell_btn"),
+          ) {
+            if (totalAlerts > 0) {
+              BadgedBox(badge = { Badge { Text(totalAlerts.toString()) } }) {
+                Icon(Icons.Filled.Notifications, contentDescription = "Alerts ($totalAlerts)")
+              }
+            } else {
+              Icon(Icons.Filled.Notifications, contentDescription = "Alerts")
+            }
+          }
+          SyncStatusBadge(
+            syncState = syncState,
+            pendingCount = metrics.pendingSyncCount,
+            onClick = onSyncNow,
+          )
+        }
       }
     }
 
     // Receivables / Payables Split Cards
     item {
       Row(
-        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        modifier = Modifier.widthIn(max = if (isWideScreen) 1080.dp else 720.dp).fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         PolarityMetricCard(
@@ -262,6 +286,26 @@ fun DashboardScreen(
           onContainerColor = ledgerColors.onPayContainer,
           modifier = Modifier.weight(1f).clickable { onOpenPartiesFiltered("PAY") }.testTag("dash_pay_card"),
         )
+        if (isWideScreen && canViewFinancials) {
+          PolarityMetricCard(
+            label = strings.cashAndBank,
+            amount = GstCalculator.formatInr(metrics.cashAndBankPaise),
+            icon = Icons.Filled.AccountBalanceWallet,
+            accentColor = MaterialTheme.colorScheme.primary,
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            onContainerColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.weight(1f).clickable { onOpenCashBank() },
+          )
+          PolarityMetricCard(
+            label = strings.expenses,
+            amount = GstCalculator.formatInr(metrics.monthExpensesPaise),
+            icon = Icons.Filled.Receipt,
+            accentColor = MaterialTheme.colorScheme.tertiary,
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            onContainerColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            modifier = Modifier.weight(1f).clickable { onOpenExpenses() },
+          )
+        }
       }
     }
 
@@ -324,7 +368,7 @@ fun DashboardScreen(
             }
           }
 
-          if (metricsExpanded) {
+          if (metricsExpanded && canViewFinancials) {
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -539,7 +583,7 @@ fun DashboardScreen(
           )
           QuickActionTile(
             label = strings.productCatalogueLabel,
-            icon = Icons.Filled.MenuBook,
+            icon = Icons.AutoMirrored.Filled.MenuBook,
             onClick = onShareCataloguePdf,
             modifier = Modifier.weight(1f).testTag("quick_catalogue_pdf"),
           )
@@ -554,47 +598,49 @@ fun DashboardScreen(
       }
     }
 
-    // Cash & Bank + Month Expenses quick KPI row
-    item {
-      Row(
-        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Surface(
-          onClick = onOpenCashBank,
-          color = MaterialTheme.colorScheme.surface,
-          shape = RoundedCornerShape(16.dp),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.weight(1f),
+    // Cash & Bank + Month Expenses quick KPI row (shown separately on compact phones; folded into 4-up KPI row on >= 600dp)
+    if (!isWideScreen && canViewFinancials) {
+      item {
+        Row(
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          Surface(
+            onClick = onOpenCashBank,
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.weight(1f),
           ) {
-            Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column {
-              Text(strings.cashAndBank, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              Text(GstCalculator.formatInr(metrics.cashAndBankPaise), style = TabularMoneyMedium, maxLines = 1)
+            Row(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+              Column {
+                Text(strings.cashAndBank, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(GstCalculator.formatInr(metrics.cashAndBankPaise), style = TabularMoneyMedium, maxLines = 1)
+              }
             }
           }
-        }
-        Surface(
-          onClick = onOpenExpenses,
-          color = MaterialTheme.colorScheme.surface,
-          shape = RoundedCornerShape(16.dp),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.weight(1f),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          Surface(
+            onClick = onOpenExpenses,
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.weight(1f),
           ) {
-            Icon(Icons.Filled.Receipt, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
-            Column {
-              Text(strings.expenses, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              Text(GstCalculator.formatInr(metrics.monthExpensesPaise), style = TabularMoneyMedium, maxLines = 1)
+            Row(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(Icons.Filled.Receipt, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+              Column {
+                Text(strings.expenses, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(GstCalculator.formatInr(metrics.monthExpensesPaise), style = TabularMoneyMedium, maxLines = 1)
+              }
             }
           }
         }
@@ -712,6 +758,37 @@ fun DashboardScreen(
       }
     }
   }
+  }
+  }
+
+  if (showAlertsDialog) {
+    AlertDialog(
+      onDismissRequest = { showAlertsDialog = false },
+      title = { Text("Business Alerts") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          if (overdueCount == 0 && metrics.lowStockCount == 0) {
+            Text("All caught up — zero overdue bills and no low-stock alerts.", style = MaterialTheme.typography.bodyMedium)
+          } else {
+            if (overdueCount > 0) {
+              Text("• $overdueCount bill(s) past due date", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.pay)
+              TextButton(onClick = { showAlertsDialog = false; onOpenReports() }) {
+                Text("Open Party Ageing ->")
+              }
+            }
+            if (metrics.lowStockCount > 0) {
+              Text("• ${metrics.lowStockCount} item(s) at or below low-stock alert", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.gstBadge)
+              TextButton(onClick = { showAlertsDialog = false; onOpenLowStockItems() }) {
+                Text("View Low Stock Items ->")
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showAlertsDialog = false }) { Text("Close") }
+      },
+    )
   }
 }
 

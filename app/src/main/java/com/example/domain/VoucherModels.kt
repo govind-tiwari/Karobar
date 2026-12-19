@@ -146,3 +146,144 @@ object OfflineHsnCatalog {
 object AppUnits {
   val defaults = listOf("PCS", "NOS", "KG", "GM", "LTR", "ML", "MTR", "BOX", "BAG", "DOZ", "PKT", "SET", "HRS", "DAY")
 }
+
+data class NamedChargeItem(
+  val name: String,
+  val amountPaise: Long,
+)
+
+data class BusinessCustomConfig(
+  val partyFieldNames: List<String> = emptyList(),
+  val itemFieldNames: List<String> = emptyList(),
+  val defaultCreditDays: Int = 15,
+  val showPurchasePriceInItems: Boolean = true,
+  val showGstInItems: Boolean = true,
+  val defaultLowStockQty: Long = 5_000L,
+)
+
+data class InvoiceExtendedConfig(
+  val customColumnHeaders: List<String> = emptyList(),
+  val invoiceCopyLabel: String = "Original for Recipient",
+  val posAutoPrint: Boolean = false,
+)
+
+object BusinessConfigCodec {
+  fun parseCustomConfig(json: String): BusinessCustomConfig {
+    if (json.isBlank()) return BusinessCustomConfig()
+    return runCatching {
+      val obj = org.json.JSONObject(json)
+      val pFields = mutableListOf<String>()
+      val pArr = obj.optJSONArray("partyFieldNames")
+      if (pArr != null) {
+        for (i in 0 until pArr.length()) {
+          val v = pArr.optString(i).trim()
+          if (v.isNotEmpty()) pFields += v
+        }
+      }
+      val iFields = mutableListOf<String>()
+      val iArr = obj.optJSONArray("itemFieldNames")
+      if (iArr != null) {
+        for (i in 0 until iArr.length()) {
+          val v = iArr.optString(i).trim()
+          if (v.isNotEmpty()) iFields += v
+        }
+      }
+      BusinessCustomConfig(
+        partyFieldNames = pFields,
+        itemFieldNames = iFields,
+        defaultCreditDays = obj.optInt("defaultCreditDays", 15).coerceIn(0, 365),
+        showPurchasePriceInItems = obj.optBoolean("showPurchasePriceInItems", true),
+        showGstInItems = obj.optBoolean("showGstInItems", true),
+        defaultLowStockQty = obj.optLong("defaultLowStockQty", 5_000L).coerceAtLeast(0L),
+      )
+    }.getOrDefault(BusinessCustomConfig())
+  }
+
+  fun encodeCustomConfig(cfg: BusinessCustomConfig): String =
+    org.json.JSONObject().apply {
+      put("partyFieldNames", org.json.JSONArray(cfg.partyFieldNames.take(6)))
+      put("itemFieldNames", org.json.JSONArray(cfg.itemFieldNames.take(6)))
+      put("defaultCreditDays", cfg.defaultCreditDays.coerceIn(0, 365))
+      put("showPurchasePriceInItems", cfg.showPurchasePriceInItems)
+      put("showGstInItems", cfg.showGstInItems)
+      put("defaultLowStockQty", cfg.defaultLowStockQty.coerceAtLeast(0L))
+    }.toString()
+
+  fun parseInvoiceConfig(json: String): InvoiceExtendedConfig {
+    if (json.isBlank()) return InvoiceExtendedConfig()
+    return runCatching {
+      val obj = org.json.JSONObject(json)
+      val cols = mutableListOf<String>()
+      val arr = obj.optJSONArray("customColumnHeaders")
+      if (arr != null) {
+        for (i in 0 until arr.length()) {
+          val v = arr.optString(i).trim()
+          if (v.isNotEmpty()) cols += v
+        }
+      }
+      InvoiceExtendedConfig(
+        customColumnHeaders = cols.take(3),
+        invoiceCopyLabel = obj.optString("invoiceCopyLabel", "Original for Recipient").ifBlank { "Original for Recipient" },
+        posAutoPrint = obj.optBoolean("posAutoPrint", false),
+      )
+    }.getOrDefault(InvoiceExtendedConfig())
+  }
+
+  fun encodeInvoiceConfig(cfg: InvoiceExtendedConfig): String =
+    org.json.JSONObject().apply {
+      put("customColumnHeaders", org.json.JSONArray(cfg.customColumnHeaders.map { it.trim() }.filter { it.isNotEmpty() }.take(3)))
+      put("invoiceCopyLabel", cfg.invoiceCopyLabel.trim().ifBlank { "Original for Recipient" })
+      put("posAutoPrint", cfg.posAutoPrint)
+    }.toString()
+
+  fun parseExtraCharges(json: String): List<NamedChargeItem> {
+    if (json.isBlank()) return emptyList()
+    return runCatching {
+      val arr = org.json.JSONArray(json)
+      buildList {
+        for (i in 0 until arr.length()) {
+          val o = arr.optJSONObject(i) ?: continue
+          val name = o.optString("name").trim()
+          val amt = o.optLong("amountPaise", 0L)
+          if (name.isNotEmpty() && amt > 0L) add(NamedChargeItem(name, amt))
+        }
+      }
+    }.getOrDefault(emptyList())
+  }
+
+  fun encodeExtraCharges(items: List<NamedChargeItem>): String {
+    val clean = items.filter { it.name.isNotBlank() && it.amountPaise > 0L }
+    if (clean.isEmpty()) return ""
+    return org.json.JSONArray().apply {
+      clean.forEach { ch ->
+        put(org.json.JSONObject().apply {
+          put("name", ch.name.trim().take(40))
+          put("amountPaise", ch.amountPaise)
+        })
+      }
+    }.toString()
+  }
+
+  fun parseLineColumnValues(json: String): Map<String, String> {
+    if (json.isBlank()) return emptyMap()
+    return runCatching {
+      val obj = org.json.JSONObject(json)
+      buildMap {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          val v = obj.optString(k).trim()
+          if (v.isNotEmpty()) put(k, v)
+        }
+      }
+    }.getOrDefault(emptyMap())
+  }
+
+  fun encodeLineColumnValues(values: Map<String, String>): String {
+    val clean = values.filterValues { it.isNotBlank() }
+    if (clean.isEmpty()) return ""
+    return org.json.JSONObject().apply {
+      clean.forEach { (k, v) -> put(k, v.trim().take(40)) }
+    }.toString()
+  }
+}

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -27,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -88,6 +91,7 @@ import com.example.data.local.ItemEntity
 import com.example.data.local.ItemSerialEntity
 import com.example.data.local.StockMovementEntity
 import com.example.domain.AppUnits
+import com.example.domain.BusinessConfigCodec
 import com.example.domain.GstCalculator
 import com.example.domain.OfflineHsnCatalog
 import com.example.domain.OfflineProductLibrary
@@ -197,6 +201,39 @@ fun ItemsScreen(
   onBulkUpdateItems: ((itemIds: List<String>, taxRateBps: Int?, pricePctDelta: Double?) -> Unit)? = null,
   onOpenItemDetail: ((String) -> Unit)? = null,
   onImportStarterTemplates: ((List<StarterProductTemplate>) -> Unit)? = null,
+  canViewPurchasePrice: Boolean = true,
+  showPurchasePricePref: Boolean = true,
+  showGstBadgePref: Boolean = true,
+  defaultLowStockMilli: Long = 5000L,
+  templateItemFieldLabels: List<String> = emptyList(),
+  onSaveItemWithCustomFields: ((
+    existingId: String?,
+    name: String,
+    itemType: String,
+    sku: String,
+    hsnSac: String,
+    unit: String,
+    salePricePaise: Long,
+    purchasePricePaise: Long,
+    taxRateBps: Int,
+    taxInclusive: Boolean,
+    stockQtyMilli: Long,
+    lowStockAlertMilli: Long,
+    categoryId: String,
+    mrpPaise: Long,
+    wholesalePricePaise: Long,
+    wholesaleMinQtyMilli: Long,
+    cessRateBps: Int,
+    barcodeValue: String,
+    altUnit: String,
+    altUnitConversionMilli: Long,
+    batchNo: String,
+    serialTracking: Boolean,
+    expiryMs: Long?,
+    imageUri: String,
+    purchaseTaxInclusive: Boolean,
+    customFieldsJson: String,
+  ) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -355,7 +392,7 @@ fun ItemsScreen(
             selected = categoryFilter != "ALL" || sortOrder != "NAME_ASC",
             onClick = { showSortSheet = true },
             label = "Category & Sort",
-            leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = null, modifier = Modifier.size(15.dp)) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(15.dp)) },
           )
         }
       }
@@ -426,11 +463,13 @@ fun ItemsScreen(
                   modifier = Modifier.horizontalScroll(rememberScrollState()),
                   horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                  StatusPill(
-                    text = "GST ${GstCalculator.formatTaxRate(item.taxRateBps)}",
-                    containerColor = ledgerColors.gstContainer,
-                    contentColor = ledgerColors.onGstContainer,
-                  )
+                  if (showGstBadgePref) {
+                    StatusPill(
+                      text = "GST ${GstCalculator.formatTaxRate(item.taxRateBps)}",
+                      containerColor = ledgerColors.gstContainer,
+                      contentColor = ledgerColors.onGstContainer,
+                    )
+                  }
                   if (item.hsnSac.isNotBlank()) {
                     StatusPill(
                       text = "HSN ${item.hsnSac}",
@@ -460,7 +499,7 @@ fun ItemsScreen(
                   style = TabularMoneyMedium,
                 )
                 Text(
-                  text = if (item.purchasePricePaise > 0L) "Buy: ${GstCalculator.formatInr(item.purchasePricePaise)}" else "per ${item.unit}",
+                  text = if (canViewPurchasePrice && showPurchasePricePref && item.purchasePricePaise > 0L) "Buy: ${GstCalculator.formatInr(item.purchasePricePaise)}" else "per ${item.unit}",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -758,6 +797,43 @@ fun ItemsScreen(
       } else null,
       onCreateCategory = onCreateCategory,
       strings = strings,
+      defaultLowStockMilli = defaultLowStockMilli,
+      templateItemFieldLabels = templateItemFieldLabels,
+      onSaveWithCustomFields = if (onSaveItemWithCustomFields != null) {
+        { name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive, customJson ->
+          onSaveItemWithCustomFields(
+            editingItem?.id,
+            name,
+            type,
+            sku,
+            hsn,
+            unit,
+            saleP,
+            purchP,
+            taxBps,
+            inclusive,
+            stockM,
+            alertM,
+            catId,
+            mrpP,
+            wholeP,
+            wholeMinM,
+            cessBps,
+            barcodeVal,
+            altUnit,
+            altConvM,
+            batch,
+            serialTrack,
+            expiryMs,
+            imageUri,
+            purchInclusive,
+            customJson,
+          )
+          showEditor = false
+          editingItem = null
+          onConsumeInitialFlags()
+        }
+      } else null,
     )
   }
 
@@ -940,6 +1016,35 @@ fun ItemEditorBottomSheet(
   ) -> Unit)? = null,
   onCreateCategory: ((String) -> Unit)? = null,
   strings: AppStrings = AppLocalization.forLang("en"),
+  defaultLowStockMilli: Long = 5000L,
+  templateItemFieldLabels: List<String> = emptyList(),
+  onSaveWithCustomFields: ((
+    name: String,
+    itemType: String,
+    sku: String,
+    hsnSac: String,
+    unit: String,
+    salePricePaise: Long,
+    purchasePricePaise: Long,
+    taxRateBps: Int,
+    taxInclusive: Boolean,
+    stockQtyMilli: Long,
+    lowStockAlertMilli: Long,
+    categoryId: String,
+    mrpPaise: Long,
+    wholesalePricePaise: Long,
+    wholesaleMinQtyMilli: Long,
+    cessRateBps: Int,
+    barcodeValue: String,
+    altUnit: String,
+    altUnitConversionMilli: Long,
+    batchNo: String,
+    serialTracking: Boolean,
+    expiryMs: Long?,
+    imageUri: String,
+    purchaseTaxInclusive: Boolean,
+    customFieldsJson: String,
+  ) -> Unit)? = null,
   onSaveFull: ((
     name: String,
     itemType: String,
@@ -1013,9 +1118,9 @@ fun ItemEditorBottomSheet(
       existing?.stockQtyMilli?.let { GstCalculator.formatQty(it) } ?: "0"
     )
   }
-  var alertText by remember(existing) {
+  var alertText by remember(existing, defaultLowStockMilli) {
     mutableStateOf(
-      existing?.lowStockAlertMilli?.let { GstCalculator.formatQty(it) } ?: "5"
+      existing?.lowStockAlertMilli?.let { GstCalculator.formatQty(it) } ?: GstCalculator.formatQty(defaultLowStockMilli)
     )
   }
   var categoryId by remember(existing) { mutableStateOf(existing?.categoryId ?: "") }
@@ -1032,6 +1137,13 @@ fun ItemEditorBottomSheet(
   var imageUri by remember(existing) { mutableStateOf(existing?.imageUri ?: "") }
   var showHsnDialog by remember { mutableStateOf(false) }
   var showItemBarcodeScanner by remember { mutableStateOf(false) }
+  val itemCustomFields = remember(existing) {
+    androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
+      putAll(BusinessConfigCodec.parseLineColumnValues(existing?.customFieldsJson.orEmpty()))
+    }
+  }
+  var newAttrKey by remember { mutableStateOf("") }
+  var newAttrVal by remember { mutableStateOf("") }
 
   val isDirty =
     name != (existing?.name ?: "") ||
@@ -1064,6 +1176,8 @@ fun ItemEditorBottomSheet(
       modifier =
         Modifier.fillMaxWidth()
           .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .imePadding()
           .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1379,6 +1493,52 @@ fun ItemEditorBottomSheet(
         }
       }
 
+      if (templateItemFieldLabels.isNotEmpty() || itemCustomFields.isNotEmpty()) {
+        Text("Custom Attributes (${itemCustomFields.size})", style = MaterialTheme.typography.labelLarge)
+        if (templateItemFieldLabels.isNotEmpty()) {
+          Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            templateItemFieldLabels.forEach { presetLabel ->
+              FilterChip(
+                selected = newAttrKey == presetLabel,
+                onClick = { newAttrKey = presetLabel },
+                label = { Text("+ $presetLabel") },
+              )
+            }
+          }
+        }
+        itemCustomFields.toList().forEach { (k, v) ->
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("$k: $v", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            IconButton(onClick = { itemCustomFields.remove(k) }) {
+              Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove attribute")
+            }
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          OutlinedTextField(
+            value = newAttrKey,
+            onValueChange = { newAttrKey = it.take(30) },
+            label = { Text("Attribute") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = newAttrVal,
+            onValueChange = { newAttrVal = it.take(60) },
+            label = { Text("Value") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          TextButton(onClick = {
+            if (newAttrKey.isNotBlank() && newAttrVal.isNotBlank()) {
+              itemCustomFields[newAttrKey.trim()] = newAttrVal.trim()
+              newAttrKey = ""
+              newAttrVal = ""
+            }
+          }) { Text("Add") }
+        }
+      }
+
       Button(
         onClick = {
           if (name.trim().isEmpty()) {
@@ -1396,7 +1556,36 @@ fun ItemEditorBottomSheet(
           val cessBps = ((cessText.toDoubleOrNull() ?: 0.0) * 100).toInt().coerceIn(0, 10000)
           val finalBarcode = barcodeValue.ifBlank { sku }
           val finalAltUnit = altUnit.trim().uppercase()
-          if (onSaveFull != null) {
+          val encodedItemAttrs = BusinessConfigCodec.encodeLineColumnValues(itemCustomFields)
+          if (onSaveWithCustomFields != null) {
+            onSaveWithCustomFields(
+              name,
+              itemType,
+              sku,
+              hsnSac,
+              unit,
+              saleP,
+              purchP,
+              taxBps,
+              taxInclusive,
+              stockM,
+              alertM,
+              categoryId,
+              mrpP,
+              wholeP,
+              wholeMinM,
+              cessBps,
+              finalBarcode,
+              finalAltUnit,
+              parsedAltConv,
+              batchNo.trim(),
+              serialTracking,
+              expiryMs,
+              imageUri,
+              purchaseTaxInclusive,
+              encodedItemAttrs,
+            )
+          } else if (onSaveFull != null) {
             onSaveFull(
               name,
               itemType,

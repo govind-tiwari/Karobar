@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceWithLines
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizSectionCard
@@ -52,6 +54,7 @@ fun LoyaltyDashboardScreen(
   onUpdateLoyalty: (enabled: Boolean, pointsPer100: Int) -> Unit,
   onOpenPartyDetail: (String) -> Unit,
   onBack: () -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val ledgerColors = LocalLedgerColors.current
   val sortedCustomers = remember(parties) {
@@ -65,7 +68,7 @@ fun LoyaltyDashboardScreen(
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Loyalty & Rewards") },
+        title = { Text(strings.loyaltyTitle) },
         navigationIcon = {
           IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         },

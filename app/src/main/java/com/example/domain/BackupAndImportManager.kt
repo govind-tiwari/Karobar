@@ -95,6 +95,8 @@ object BackupAndImportManager {
         put("loyaltyPointsPer100Rs", business.loyaltyPointsPer100Rs)
         put("allowNegativeStock", business.allowNegativeStock)
         put("referralCode", business.referralCode)
+        put("customFieldsConfigJson", business.customFieldsConfigJson)
+        put("invoiceSettingsJson", business.invoiceSettingsJson)
       },
     )
     root.put(
@@ -231,6 +233,7 @@ object BackupAndImportManager {
             if (it.expiryMs != null) put("expiryMs", it.expiryMs)
             put("serialTracking", it.serialTracking)
             put("imageUri", it.imageUri)
+            put("customFieldsJson", it.customFieldsJson)
           }
         }
       ),
@@ -307,6 +310,8 @@ object BackupAndImportManager {
             put("vehicleNo", inv.vehicleNo)
             put("transporterName", inv.transporterName)
             put("transportDistanceKm", inv.transportDistanceKm)
+            put("extraChargesJson", inv.extraChargesJson)
+            put("customColumnsJson", inv.customColumnsJson)
             put(
               "lines",
               JSONArray(
@@ -330,6 +335,8 @@ object BackupAndImportManager {
                     put("batchNo", l.batchNo)
                     put("serialNumbersJson", l.serialNumbersJson)
                     put("godownId", l.godownId)
+                    put("variantId", l.variantId)
+                    put("customColumnsJson", l.customColumnsJson)
                   }
                 }
               ),
@@ -359,6 +366,7 @@ object BackupAndImportManager {
             put("chequeStatus", p.chequeStatus)
             if (p.chequeDateMs != null) put("chequeDateMs", p.chequeDateMs)
             put("bankName", p.bankName)
+            put("receiptNumber", p.receiptNumber)
           }
         }
       ),
@@ -560,6 +568,8 @@ object BackupAndImportManager {
             loyaltyEnabled = bizObj.optBoolean("loyaltyEnabled", business.loyaltyEnabled),
             loyaltyPointsPer100Rs = bizObj.optInt("loyaltyPointsPer100Rs", business.loyaltyPointsPer100Rs),
             allowNegativeStock = bizObj.optBoolean("allowNegativeStock", business.allowNegativeStock),
+            customFieldsConfigJson = bizObj.optString("customFieldsConfigJson", business.customFieldsConfigJson),
+            invoiceSettingsJson = bizObj.optString("invoiceSettingsJson", business.invoiceSettingsJson),
             nextInvoiceNumber = maxOf(business.nextInvoiceNumber, bizObj.optLong("nextInvoiceNumber", 1L)),
             syncStatus = SyncStatus.PENDING_UPSERT,
             clientUpdatedAtMs = now,
@@ -756,6 +766,7 @@ object BackupAndImportManager {
                 expiryMs = if (o.has("expiryMs")) o.optLong("expiryMs") else null,
                 serialTracking = o.optBoolean("serialTracking", false),
                 imageUri = o.optString("imageUri"),
+                customFieldsJson = o.optString("customFieldsJson"),
                 syncStatus = SyncStatus.PENDING_UPSERT,
                 clientUpdatedAtMs = now,
               )
@@ -854,6 +865,8 @@ object BackupAndImportManager {
                 vehicleNo = o.optString("vehicleNo"),
                 transporterName = o.optString("transporterName"),
                 transportDistanceKm = o.optInt("transportDistanceKm", 0),
+                extraChargesJson = o.optString("extraChargesJson"),
+                customColumnsJson = o.optString("customColumnsJson"),
                 syncStatus = SyncStatus.PENDING_UPSERT,
                 clientUpdatedAtMs = now,
               )
@@ -884,6 +897,8 @@ object BackupAndImportManager {
                     batchNo = lo.optString("batchNo"),
                     serialNumbersJson = lo.optString("serialNumbersJson"),
                     godownId = lo.optString("godownId"),
+                    variantId = lo.optString("variantId"),
+                    customColumnsJson = lo.optString("customColumnsJson"),
                   )
               }
             }
@@ -919,6 +934,7 @@ object BackupAndImportManager {
                 chequeStatus = o.optString("chequeStatus", "CLEARED"),
                 chequeDateMs = if (o.has("chequeDateMs")) o.optLong("chequeDateMs") else null,
                 bankName = o.optString("bankName"),
+                receiptNumber = o.optString("receiptNumber"),
                 syncStatus = SyncStatus.PENDING_UPSERT,
                 clientUpdatedAtMs = now,
               )

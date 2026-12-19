@@ -28,7 +28,10 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.ViewColumn
+import androidx.compose.material3.Switch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -60,8 +63,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.VoucherSequenceEntity
+import com.example.domain.BusinessConfigCodec
+import com.example.domain.InvoiceExtendedConfig
 import com.example.domain.InvoiceTheme
 import com.example.domain.VoucherType
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.components.ActionTileRow
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSectionCard
@@ -92,7 +99,22 @@ fun InvoiceSettingsScreen(
   onBack: () -> Unit,
   voucherSequences: List<VoucherSequenceEntity> = emptyList(),
   onSaveVoucherPrefix: ((VoucherType, String, Long) -> Unit)? = null,
+  strings: AppStrings = AppLocalization.forLang("en"),
+  onSaveSettingsWithConfig: ((
+    prefix: String,
+    terms: String,
+    showHsn: Boolean,
+    showBank: Boolean,
+    showSignature: Boolean,
+    showFreeQty: Boolean,
+    themeId: String,
+    themeColorHex: String,
+    invoiceSettingsJson: String,
+  ) -> Unit)? = null,
 ) {
+  val initialExt = remember(business?.invoiceSettingsJson) {
+    BusinessConfigCodec.parseInvoiceConfig(business?.invoiceSettingsJson.orEmpty())
+  }
   var prefix by remember(business) { mutableStateOf(business?.invoicePrefix ?: "INV") }
   var terms by remember(business) { mutableStateOf(business?.termsAndConditions ?: "") }
   var selectedThemeId by remember(business) { mutableStateOf(business?.selectedThemeId ?: InvoiceTheme.BILLBOOK.id) }
@@ -101,6 +123,11 @@ fun InvoiceSettingsScreen(
   var showBank by remember(initialShowBank) { mutableStateOf(initialShowBank) }
   var showSignature by remember(initialShowSignature) { mutableStateOf(initialShowSignature) }
   var showFreeQty by remember(initialShowFreeQty) { mutableStateOf(initialShowFreeQty) }
+  var col1 by remember(initialExt) { mutableStateOf(initialExt.customColumnHeaders.getOrElse(0) { "" }) }
+  var col2 by remember(initialExt) { mutableStateOf(initialExt.customColumnHeaders.getOrElse(1) { "" }) }
+  var col3 by remember(initialExt) { mutableStateOf(initialExt.customColumnHeaders.getOrElse(2) { "" }) }
+  var copyLabel by remember(initialExt) { mutableStateOf(initialExt.invoiceCopyLabel) }
+  var posAutoPrint by remember(initialExt) { mutableStateOf(initialExt.posAutoPrint) }
   var editingVoucherSeq by remember { mutableStateOf<VoucherType?>(null) }
 
   val paletteSwatches = listOf("#4C3CCE", "#DB631A", "#0B6A9F", "#407400", "#840BB2", "#C11111", "#111827")
@@ -111,7 +138,7 @@ fun InvoiceSettingsScreen(
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Invoice Settings") },
+        title = { Text(strings.invoiceSettingsTitle) },
         navigationIcon = {
           IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         },
@@ -127,12 +154,24 @@ fun InvoiceSettingsScreen(
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
           Button(
             onClick = {
-              onSaveSettings(prefix, terms, showHsn, showBank, showSignature, showFreeQty, selectedThemeId, selectedColorHex)
+              val headers = listOf(col1, col2, col3).map { it.trim() }.filter { it.isNotEmpty() }
+              val encodedExt = BusinessConfigCodec.encodeInvoiceConfig(
+                InvoiceExtendedConfig(
+                  customColumnHeaders = headers,
+                  invoiceCopyLabel = copyLabel,
+                  posAutoPrint = posAutoPrint,
+                )
+              )
+              if (onSaveSettingsWithConfig != null) {
+                onSaveSettingsWithConfig(prefix, terms, showHsn, showBank, showSignature, showFreeQty, selectedThemeId, selectedColorHex, encodedExt)
+              } else {
+                onSaveSettings(prefix, terms, showHsn, showBank, showSignature, showFreeQty, selectedThemeId, selectedColorHex)
+              }
             },
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth().testTag("save_invoice_settings_btn"),
           ) {
-            Text("Save Invoice Settings")
+            Text(strings.saveSettingsLabel)
           }
         }
       }
@@ -325,6 +364,64 @@ fun InvoiceSettingsScreen(
             onCheckedChange = { showSignature = it },
             onClick = onOpenSignaturePad,
           )
+        }
+      }
+
+      item {
+        FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Icon(Icons.Filled.ViewColumn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+              Text("Custom Invoice Columns & POS", style = MaterialTheme.typography.titleMedium)
+            }
+            Text(
+              "Define up to 3 custom item columns printed on PDF invoices (e.g. Size, IMEI, Warranty).",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+              value = col1,
+              onValueChange = { col1 = it.take(24) },
+              label = { Text("Custom Column 1 Header") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("custom_col_1_input"),
+            )
+            OutlinedTextField(
+              value = col2,
+              onValueChange = { col2 = it.take(24) },
+              label = { Text("Custom Column 2 Header") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("custom_col_2_input"),
+            )
+            OutlinedTextField(
+              value = col3,
+              onValueChange = { col3 = it.take(24) },
+              label = { Text("Custom Column 3 Header") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("custom_col_3_input"),
+            )
+            Text("PDF Copy Badge", style = MaterialTheme.typography.labelLarge)
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              listOf(
+                "Original for Recipient" to "Original for Recipient",
+                "Duplicate for Transporter" to "Duplicate for Transporter",
+                "Triplicate for Supplier" to "Triplicate for Supplier",
+              ).forEach { (code, label) ->
+                FlobizFilterChip(
+                  label = label,
+                  selected = copyLabel == code,
+                  onClick = { copyLabel = code },
+                )
+              }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("POS Auto-Open Print Dialog", style = MaterialTheme.typography.titleSmall)
+                Text("Open thermal/PDF print chooser right after POS Save & Print", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              Switch(checked = posAutoPrint, onCheckedChange = { posAutoPrint = it })
+            }
+          }
         }
       }
     }

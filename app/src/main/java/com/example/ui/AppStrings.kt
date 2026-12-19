@@ -90,6 +90,16 @@ data class AppStrings(
   val partyStatementLabel: String,
   val ewayBillLabel: String,
   val dueDateLabel: String,
+  val invoiceSettingsTitle: String = "Invoice Settings",
+  val caExportTitle: String = "CA / Accountant Export",
+  val staffAttendanceTitle: String = "Staff Attendance & Payroll",
+  val loyaltyTitle: String = "Loyalty & Rewards",
+  val gstFinderTitle: String = "GST Rate & HSN Finder",
+  val saveSettingsLabel: String = "Save Invoice Settings",
+  val generateZipLabel: String = "Generate & Share CA Pack (.zip)",
+  val markAllPresentLabel: String = "Mark All Present",
+  val helpAndFaqLabel: String = "Help & GST Checklist",
+  val gstr2bMatchLabel: String = "GSTR-2B Match",
 )
 
 object AppLocalization {
@@ -184,6 +194,16 @@ object AppLocalization {
           partyStatementLabel = "स्टेटमेंट",
           ewayBillLabel = "ई-वे बिल",
           dueDateLabel = "देय तिथि",
+          invoiceSettingsTitle = "इनवॉइस सेटिंग्स",
+          caExportTitle = "CA / अकाउंटेंट एक्सपोर्ट",
+          staffAttendanceTitle = "स्टाफ हाजिरी और वेतन",
+          loyaltyTitle = "लॉयल्टी और रिवार्ड्स",
+          gstFinderTitle = "GST दर और HSN खोज",
+          saveSettingsLabel = "इनवॉइस सेटिंग्स सेव करें",
+          generateZipLabel = "CA पैक (.zip) बनाएं और शेयर करें",
+          markAllPresentLabel = "सभी उपस्थित दर्ज करें",
+          helpAndFaqLabel = "सहायता और GST चेकलिस्ट",
+          gstr2bMatchLabel = "GSTR-2B मिलान",
         )
       "gu" ->
         AppStrings(
@@ -274,6 +294,16 @@ object AppLocalization {
           partyStatementLabel = "સ્ટેટમેન્ટ",
           ewayBillLabel = "ઈ-વે બિલ",
           dueDateLabel = "છેલ્લી તારીખ",
+          invoiceSettingsTitle = "ઇન્વોઇસ સેટિંગ્સ",
+          caExportTitle = "CA / એકાઉન્ટન્ટ એક્સપોર્ટ",
+          staffAttendanceTitle = "સ્ટાફ હાજરી અને પગાર",
+          loyaltyTitle = "લોયલ્ટી અને રિવોર્ડ્સ",
+          gstFinderTitle = "GST દર અને HSN શોધ",
+          saveSettingsLabel = "ઇન્વોઇસ સેટિંગ્સ સાચવો",
+          generateZipLabel = "CA પેક (.zip) બનાવો અને શેર કરો",
+          markAllPresentLabel = "બધા હાજર નોંધો",
+          helpAndFaqLabel = "મદદ અને GST ચેકલિસ્ટ",
+          gstr2bMatchLabel = "GSTR-2B મિલાન",
         )
       "hig" ->
         AppStrings(
@@ -364,6 +394,16 @@ object AppLocalization {
           partyStatementLabel = "Statement",
           ewayBillLabel = "E-Way Bill",
           dueDateLabel = "Due Date",
+          invoiceSettingsTitle = "Invoice Settings",
+          caExportTitle = "CA / Accountant Export",
+          staffAttendanceTitle = "Staff Haazri & Salary",
+          loyaltyTitle = "Loyalty & Rewards",
+          gstFinderTitle = "GST Rate & HSN Finder",
+          saveSettingsLabel = "Save Invoice Settings",
+          generateZipLabel = "CA Pack (.zip) Share Karein",
+          markAllPresentLabel = "Sabko Present Mark Karein",
+          helpAndFaqLabel = "Help & GST Checklist",
+          gstr2bMatchLabel = "GSTR-2B Match",
         )
       else ->
         AppStrings(
@@ -454,6 +494,16 @@ object AppLocalization {
           partyStatementLabel = "Statement",
           ewayBillLabel = "E-Way Bill",
           dueDateLabel = "Due Date",
+          invoiceSettingsTitle = "Invoice Settings",
+          caExportTitle = "CA / Accountant Export",
+          staffAttendanceTitle = "Staff Haazri & Salary",
+          loyaltyTitle = "Loyalty & Rewards",
+          gstFinderTitle = "GST Rate & HSN Finder",
+          saveSettingsLabel = "Save Invoice Settings",
+          generateZipLabel = "CA Pack (.zip) Share Karein",
+          markAllPresentLabel = "Sabko Present Mark Karein",
+          helpAndFaqLabel = "Help & GST Checklist",
+          gstr2bMatchLabel = "GSTR-2B Match",
         )
     }
 

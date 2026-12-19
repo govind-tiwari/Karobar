@@ -116,7 +116,7 @@ class AuditCoverageTest {
 
     val migratedDb =
       Room.databaseBuilder(context, LekhaDatabase::class.java, dbName)
-        .addMigrations(LekhaDatabase.MIGRATION_2_3, LekhaDatabase.MIGRATION_3_4, LekhaDatabase.MIGRATION_4_5)
+        .addMigrations(LekhaDatabase.MIGRATION_2_3, LekhaDatabase.MIGRATION_3_4, LekhaDatabase.MIGRATION_4_5, LekhaDatabase.MIGRATION_5_6, LekhaDatabase.MIGRATION_6_7)
         .allowMainThreadQueries()
         .build()
 

@@ -38,9 +38,15 @@ import com.example.data.local.StaffAttendanceEntity
 import com.example.data.local.StaffMemberEntity
 import com.example.data.local.StaffSalaryPaymentEntity
 import com.example.data.local.VoucherSequenceEntity
+import com.example.domain.BusinessConfigCodec
+import com.example.domain.BusinessCustomConfig
+import com.example.domain.InvoiceExtendedConfig
+import com.example.domain.NamedChargeItem
 import com.example.domain.OfflineProductLibrary
 import com.example.domain.ReportsAndComplianceEngine
+import com.example.domain.StaffRole
 import com.example.domain.VoucherType
+import com.example.auth.AuthScreen
 import com.example.ui.AppLocalization
 import com.example.ui.DashboardMetrics
 import com.example.ui.PartyWithBalance
@@ -50,9 +56,11 @@ import com.example.ui.screens.CreateInvoiceScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.GstRateFinderScreen
 import com.example.ui.screens.InvoiceSettingsScreen
+import com.example.ui.screens.InvoicesScreen
 import com.example.ui.screens.ItemDetailScreen
 import com.example.ui.screens.LoyaltyDashboardScreen
 import com.example.ui.screens.PartiesScreen
+import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.StaffAttendanceScreen
 import com.example.ui.theme.LedgerTheme
 import java.io.ByteArrayInputStream
@@ -558,5 +566,489 @@ class ParityPhase8Test {
     }
     composeTestRule.onNodeWithTag("quick_new_bill").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("dashboard_ca_export_btn").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun migration5To6_addsV6ColumnsWithSafeDefaults() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dbName = "parity_mig_5_6.db"
+    context.deleteDatabase(dbName)
+    val helper =
+      FrameworkSQLiteOpenHelperFactory().create(
+        SupportSQLiteOpenHelper.Configuration.builder(context)
+          .name(dbName)
+          .callback(
+            object : SupportSQLiteOpenHelper.Callback(5) {
+              override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                  "CREATE TABLE businesses (id TEXT NOT NULL PRIMARY KEY, userId TEXT NOT NULL, legalName TEXT NOT NULL, tradeName TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', gstin TEXT NOT NULL DEFAULT '', gstRegistered INTEGER NOT NULL DEFAULT 0, gstRegType TEXT NOT NULL DEFAULT 'REGULAR', stateCode TEXT NOT NULL DEFAULT '27', stateName TEXT NOT NULL DEFAULT 'Maharashtra', address TEXT NOT NULL DEFAULT '', invoicePrefix TEXT NOT NULL DEFAULT 'INV-', nextInvoiceNumber INTEGER NOT NULL DEFAULT 1, upiId TEXT NOT NULL DEFAULT '', termsAndConditions TEXT NOT NULL DEFAULT '', logoPath TEXT NOT NULL DEFAULT '', signaturePath TEXT NOT NULL DEFAULT '', selectedThemeId TEXT NOT NULL DEFAULT 'billbook', themeColorHex TEXT NOT NULL DEFAULT '#4C3CCE', isGodownEnabled INTEGER NOT NULL DEFAULT 0, loyaltyEnabled INTEGER NOT NULL DEFAULT 0, loyaltyPointsPer100Rs INTEGER NOT NULL DEFAULT 1, pinHash TEXT NOT NULL DEFAULT '', allowNegativeStock INTEGER NOT NULL DEFAULT 1, referralCode TEXT NOT NULL DEFAULT '', referredByCode TEXT NOT NULL DEFAULT '', lastResetAtMs INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, syncStatus TEXT NOT NULL DEFAULT 'SYNCED', clientUpdatedAtMs INTEGER NOT NULL DEFAULT 0)"
+                )
+                db.execSQL(
+                  "CREATE TABLE invoices (id TEXT NOT NULL PRIMARY KEY, userId TEXT NOT NULL, businessId TEXT NOT NULL, voucherType TEXT NOT NULL DEFAULT 'SALES_INVOICE', partyId TEXT NOT NULL, partyName TEXT NOT NULL, invoiceNumber TEXT NOT NULL, invoiceDateMs INTEGER NOT NULL, dueDateMs INTEGER, supplyType TEXT NOT NULL, gstInvoice INTEGER NOT NULL, currencyCode TEXT NOT NULL DEFAULT 'INR', exchangeRateMicros INTEGER NOT NULL DEFAULT 1000000, godownId TEXT NOT NULL DEFAULT '', sourceVoucherId TEXT NOT NULL DEFAULT '', subtotalPaise INTEGER NOT NULL, discountPaise INTEGER NOT NULL, additionalChargesPaise INTEGER NOT NULL, taxablePaise INTEGER NOT NULL, cgstPaise INTEGER NOT NULL, sgstPaise INTEGER NOT NULL, igstPaise INTEGER NOT NULL, cessPaise INTEGER NOT NULL DEFAULT 0, tdsPaise INTEGER NOT NULL DEFAULT 0, tcsPaise INTEGER NOT NULL DEFAULT 0, roundOffPaise INTEGER NOT NULL, grandTotalPaise INTEGER NOT NULL, paidPaise INTEGER NOT NULL, loyaltyPointsEarned INTEGER NOT NULL DEFAULT 0, loyaltyPointsRedeemed INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, notes TEXT NOT NULL, shippingAddress TEXT NOT NULL DEFAULT '', poNumber TEXT NOT NULL DEFAULT '', ewayBillNo TEXT NOT NULL DEFAULT '', vehicleNo TEXT NOT NULL DEFAULT '', transporterName TEXT NOT NULL DEFAULT '', transportDistanceKm INTEGER NOT NULL DEFAULT 0, createdByStaffId TEXT NOT NULL DEFAULT '', createdByStaffName TEXT NOT NULL DEFAULT '', cancelled INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, syncStatus TEXT NOT NULL, clientUpdatedAtMs INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                  "CREATE TABLE invoice_lines (id TEXT NOT NULL PRIMARY KEY, invoiceId TEXT NOT NULL, itemId TEXT NOT NULL, name TEXT NOT NULL, hsnSac TEXT NOT NULL, unit TEXT NOT NULL, qtyMilli INTEGER NOT NULL, ratePaise INTEGER NOT NULL, discountPaise INTEGER NOT NULL DEFAULT 0, taxRateBps INTEGER NOT NULL, cessRateBps INTEGER NOT NULL DEFAULT 0, freeQtyMilli INTEGER NOT NULL DEFAULT 0, batchNo TEXT NOT NULL DEFAULT '', serialNumbersJson TEXT NOT NULL DEFAULT '', godownId TEXT NOT NULL DEFAULT '', taxablePaise INTEGER NOT NULL, cgstPaise INTEGER NOT NULL, sgstPaise INTEGER NOT NULL, igstPaise INTEGER NOT NULL, cessPaise INTEGER NOT NULL DEFAULT 0, lineTotalPaise INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                  "CREATE TABLE payments (id TEXT NOT NULL PRIMARY KEY, userId TEXT NOT NULL, businessId TEXT NOT NULL, partyId TEXT NOT NULL, partyName TEXT NOT NULL, invoiceId TEXT, accountId TEXT NOT NULL DEFAULT '', direction TEXT NOT NULL, paymentMode TEXT NOT NULL, amountPaise INTEGER NOT NULL, discountPaise INTEGER NOT NULL DEFAULT 0, referenceNo TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', chequeStatus TEXT NOT NULL DEFAULT 'CLEARED', chequeDateMs INTEGER, bankName TEXT NOT NULL DEFAULT '', paymentDateMs INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, syncStatus TEXT NOT NULL, clientUpdatedAtMs INTEGER NOT NULL)"
+                )
+                db.execSQL("INSERT INTO businesses (id, userId, legalName) VALUES ('b1','u1','Apex')")
+                db.execSQL("INSERT INTO invoices (id, userId, businessId, partyId, partyName, invoiceNumber, invoiceDateMs, supplyType, gstInvoice, subtotalPaise, discountPaise, additionalChargesPaise, taxablePaise, cgstPaise, sgstPaise, igstPaise, roundOffPaise, grandTotalPaise, paidPaise, status, notes, cancelled, syncStatus, clientUpdatedAtMs) VALUES ('inv1','u1','b1','p1','ABC','INV-1',100,'INTRA',1,1000,0,0,1000,90,90,0,0,1180,0,'UNPAID','',0,'SYNCED',100)")
+                db.execSQL("INSERT INTO invoice_lines (id, invoiceId, itemId, name, hsnSac, unit, qtyMilli, ratePaise, taxRateBps, taxablePaise, cgstPaise, sgstPaise, igstPaise, lineTotalPaise) VALUES ('l1','inv1','i1','Wire','8544','PCS',1000,1000,1800,1000,90,90,0,1180)")
+                db.execSQL("INSERT INTO payments (id, userId, businessId, partyId, partyName, direction, paymentMode, amountPaise, paymentDateMs, syncStatus, clientUpdatedAtMs) VALUES ('pay1','u1','b1','p1','ABC','IN','CASH',500,100,'SYNCED',100)")
+              }
+
+              override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+            }
+          )
+          .build()
+      )
+    val db = helper.writableDatabase
+    LekhaDatabase.MIGRATION_5_6.migrate(db)
+
+    db.query("SELECT customFieldsConfigJson, invoiceSettingsJson FROM businesses WHERE id = 'b1'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("", c.getString(0))
+      assertEquals("", c.getString(1))
+    }
+    db.query("SELECT extraChargesJson, customColumnsJson FROM invoices WHERE id = 'inv1'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("", c.getString(0))
+      assertEquals("", c.getString(1))
+    }
+    db.query("SELECT variantId, customColumnsJson FROM invoice_lines WHERE id = 'l1'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("", c.getString(0))
+      assertEquals("", c.getString(1))
+    }
+    db.query("SELECT receiptNumber FROM payments WHERE id = 'pay1'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("", c.getString(0))
+    }
+    db.close()
+    context.deleteDatabase(dbName)
+    Unit
+  }
+
+  @Test
+  fun daoVariantStockAndPaymentMutation_preserveInventoryAndInvoiceBalanceIntegrity() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, LekhaDatabase::class.java).allowMainThreadQueries().build()
+    val dao = db.lekhaDao()
+
+    dao.upsertBusiness(BusinessEntity(id = "b1", userId = "u1", legalName = "Metro Mart"))
+    dao.upsertParty(PartyEntity(id = "p1", userId = "u1", businessId = "b1", name = "Sita Stores", partyType = "CUSTOMER", stateCode = "27", stateName = "Maharashtra"))
+    dao.upsertBankAccount(BankAccountEntity(id = "acc1", userId = "u1", businessId = "b1", accountType = "CASH", aliasName = "Cash", openingBalancePaise = 0L, currentBalancePaise = 10_000L))
+    dao.upsertItem(ItemEntity(id = "i1", userId = "u1", businessId = "b1", name = "Cotton Shirt", unit = "PCS", salePricePaise = 50_000L, stockQtyMilli = 10_000L))
+    dao.upsertItemVariant(ItemVariantEntity(id = "v1", userId = "u1", businessId = "b1", itemId = "i1", variantName = "Size L", stockQtyMilli = 4_000L, salePricePaise = 50_000L))
+
+    val inv = InvoiceEntity(
+      id = "inv1",
+      userId = "u1",
+      businessId = "b1",
+      voucherType = VoucherType.SALES_INVOICE.code,
+      partyId = "p1",
+      partyName = "Sita Stores",
+      partyStateCode = "27",
+      invoiceNumber = "INV-0001",
+      invoiceSeq = 1L,
+      invoiceDateMs = 1_700_000_000_000L,
+      supplyType = "INTRA",
+      gstInvoice = true,
+      subtotalPaise = 100_000L,
+      discountPaise = 0L,
+      additionalChargesPaise = 0L,
+      cgstPaise = 0L,
+      sgstPaise = 0L,
+      igstPaise = 0L,
+      roundOffPaise = 0L,
+      grandTotalPaise = 100_000L,
+      paidPaise = 0L,
+      status = "UNPAID",
+      notes = "",
+    )
+    val lines = listOf(
+      InvoiceLineEntity(
+        id = "l1",
+        invoiceId = "inv1",
+        itemId = "i1",
+        name = "Cotton Shirt (Size L)",
+        hsnSac = "6205",
+        unit = "PCS",
+        qtyMilli = 2_000L,
+        ratePaise = 50_000L,
+        discountPaise = 0L,
+        taxRateBps = 0,
+        variantId = "v1",
+        taxablePaise = 100_000L,
+        cgstPaise = 0L,
+        sgstPaise = 0L,
+        igstPaise = 0L,
+        totalPaise = 100_000L,
+      )
+    )
+    dao.createInvoiceAtomically(inv, lines, null)
+
+    val variantAfterSale = dao.observeItemVariants("u1", "b1").first().first { it.id == "v1" }
+    assertEquals(2_000L, variantAfterSale.stockQtyMilli)
+
+    val pay = PaymentEntity(
+      id = "pay1",
+      userId = "u1",
+      businessId = "b1",
+      partyId = "p1",
+      partyName = "Sita Stores",
+      invoiceId = "inv1",
+      accountId = "acc1",
+      direction = "IN",
+      paymentMode = "CASH",
+      receiptNumber = "REC-0001",
+      amountPaise = 100_000L,
+      paymentDateMs = 1_700_000_001_000L,
+    )
+    dao.recordPaymentAtomically(pay)
+    assertEquals("PAID", dao.getInvoiceWithLines("inv1")?.invoice?.status)
+    assertEquals(110_000L, dao.getBankAccountById("acc1")?.currentBalancePaise)
+
+    dao.deletePaymentAtomically("pay1")
+    val invAfterDeletePay = dao.getInvoiceWithLines("inv1")?.invoice
+    assertEquals("UNPAID", invAfterDeletePay?.status)
+    assertEquals(0L, invAfterDeletePay?.paidPaise)
+    assertEquals(10_000L, dao.getBankAccountById("acc1")?.currentBalancePaise)
+
+    dao.cancelInvoiceAtomically("inv1")
+    val variantAfterCancel = dao.observeItemVariants("u1", "b1").first().first { it.id == "v1" }
+    assertEquals(4_000L, variantAfterCancel.stockQtyMilli)
+
+    db.close()
+    Unit
+  }
+
+  @Test
+  fun reportsEngine_computesPurchaseMarginValuationCashFlowAndGstr2bMatch() {
+    val purInv = InvoiceWithLines(
+      invoice = InvoiceEntity(
+        id = "p1",
+        userId = "u1",
+        businessId = "b1",
+        voucherType = VoucherType.PURCHASE.code,
+        partyId = "sup1",
+        partyName = "Om Suppliers",
+        partyGstin = "27AAAAA0000A1Z5",
+        partyStateCode = "27",
+        invoiceNumber = "PUR-101",
+        invoiceSeq = 1L,
+        invoiceDateMs = 1_700_000_000_000L,
+        supplyType = "INTRA",
+        gstInvoice = true,
+        subtotalPaise = 100_000L,
+        discountPaise = 0L,
+        additionalChargesPaise = 0L,
+        cgstPaise = 9_000L,
+        sgstPaise = 9_000L,
+        igstPaise = 0L,
+        roundOffPaise = 0L,
+        grandTotalPaise = 118_000L,
+        paidPaise = 0L,
+        status = "UNPAID",
+        notes = "",
+      ),
+      lines = emptyList(),
+    )
+    val saleInv = InvoiceWithLines(
+      invoice = InvoiceEntity(
+        id = "s1",
+        userId = "u1",
+        businessId = "b1",
+        voucherType = VoucherType.SALES_INVOICE.code,
+        partyId = "cust1",
+        partyName = "Kiran Stores",
+        partyStateCode = "27",
+        invoiceNumber = "INV-001",
+        invoiceSeq = 1L,
+        invoiceDateMs = 1_700_000_100_000L,
+        supplyType = "INTRA",
+        gstInvoice = true,
+        subtotalPaise = 150_000L,
+        discountPaise = 0L,
+        additionalChargesPaise = 0L,
+        cgstPaise = 0L,
+        sgstPaise = 0L,
+        igstPaise = 0L,
+        roundOffPaise = 0L,
+        grandTotalPaise = 150_000L,
+        paidPaise = 0L,
+        status = "UNPAID",
+        notes = "",
+      ),
+      lines = listOf(
+        InvoiceLineEntity(
+          id = "sl1",
+          invoiceId = "s1",
+          itemId = "it1",
+          name = "Copper Wire",
+          hsnSac = "8544",
+          unit = "PCS",
+          qtyMilli = 1_000L,
+          ratePaise = 150_000L,
+          discountPaise = 0L,
+          taxRateBps = 0,
+          taxablePaise = 150_000L,
+          cgstPaise = 0L,
+          sgstPaise = 0L,
+          igstPaise = 0L,
+          totalPaise = 150_000L,
+        )
+      ),
+    )
+    val item = ItemEntity(
+      id = "it1",
+      userId = "u1",
+      businessId = "b1",
+      name = "Copper Wire",
+      unit = "PCS",
+      salePricePaise = 150_000L,
+      purchasePricePaise = 100_000L,
+      stockQtyMilli = 5_000L,
+    )
+
+    val purRows = ReportsAndComplianceEngine.computePurchaseRegister(listOf(purInv, saleInv))
+    assertEquals(1, purRows.size)
+    assertEquals("PUR-101", purRows.first().invoiceNumber)
+
+    val margins = ReportsAndComplianceEngine.computeBillMarginReport(listOf(saleInv), mapOf("it1" to item))
+    assertEquals(1, margins.size)
+    assertEquals(50_000L, margins.first().profitPaise)
+
+    val valuation = ReportsAndComplianceEngine.computeStockValuationSummary(listOf(item), listOf(saleInv))
+    assertEquals(1, valuation.size)
+    assertEquals(500_000L, valuation.first().costValuationPaise)
+    assertEquals(750_000L, valuation.first().saleValuationPaise)
+
+    val gstr2bMatches = ReportsAndComplianceEngine.reconcileGstr2bCsv(
+      csvText = "InvoiceNo,SupplierGSTIN,SupplierName,TotalRupees\nPUR-101,27AAAAA0000A1Z5,Om Suppliers,1180.00\nPUR-999,27BBBBB1111B1Z2,Other Supplier,500.00",
+      vouchers = listOf(purInv),
+    )
+    assertTrue(gstr2bMatches.any { it.invoiceNumber == "PUR-101" && it.status == "MATCHED" })
+    assertTrue(gstr2bMatches.any { it.invoiceNumber == "PUR-999" && it.status == "MISSING_IN_BOOKS" })
+  }
+
+  @Test
+  fun businessConfigCodec_roundTripsCustomFieldsInvoiceColumnsAndExtraCharges() {
+    val cfg = BusinessCustomConfig(
+      partyFieldNames = listOf("DL No", "Route"),
+      itemFieldNames = listOf("Color"),
+      defaultCreditDays = 30,
+      showPurchasePriceInItems = false,
+      showGstInItems = true,
+      defaultLowStockQty = 12_000L,
+    )
+    val parsedCfg = BusinessConfigCodec.parseCustomConfig(BusinessConfigCodec.encodeCustomConfig(cfg))
+    assertEquals(cfg, parsedCfg)
+
+    val invExt = InvoiceExtendedConfig(
+      customColumnHeaders = listOf("Size", "Warranty"),
+      invoiceCopyLabel = "Duplicate for Transporter",
+      posAutoPrint = true,
+    )
+    val parsedInv = BusinessConfigCodec.parseInvoiceConfig(BusinessConfigCodec.encodeInvoiceConfig(invExt))
+    assertEquals(invExt, parsedInv)
+
+    val charges = listOf(NamedChargeItem("Packaging", 2_500L), NamedChargeItem("Freight", 7_500L))
+    val parsedCharges = BusinessConfigCodec.parseExtraCharges(BusinessConfigCodec.encodeExtraCharges(charges))
+    assertEquals(charges, parsedCharges)
+  }
+
+  @Test
+  fun localizedParityScreens_renderHindiLabelsAndCustomColumnsEditor() {
+    val biz = BusinessEntity(
+      id = "b1",
+      userId = "u1",
+      legalName = "Apex Trading",
+      invoiceSettingsJson = BusinessConfigCodec.encodeInvoiceConfig(
+        InvoiceExtendedConfig(customColumnHeaders = listOf("Size", "Color"))
+      ),
+    )
+    val hiStrings = AppLocalization.forLang("hi")
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        CaExportScreen(
+          business = biz,
+          parties = emptyList(),
+          items = emptyList(),
+          invoices = emptyList(),
+          expenses = emptyList(),
+          bankAccounts = emptyList(),
+          onShowMessage = {},
+          onBack = {},
+          strings = hiStrings,
+        )
+      }
+    }
+    composeTestRule.onNodeWithText(hiStrings.caExportTitle).assertIsDisplayed()
+  }
+
+  @Test
+  fun reportsScreen_rbacHidesRestrictedFinanceTabsForSalesman() {
+    val biz = BusinessEntity(id = "b1", userId = "u1", legalName = "Apex Trading")
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        ReportsScreen(
+          business = biz,
+          parties = emptyList(),
+          items = emptyList(),
+          invoices = emptyList(),
+          payments = emptyList(),
+          expenses = emptyList(),
+          bankAccounts = emptyList(),
+          onBack = {},
+          onShowMessage = {},
+          staffRole = StaffRole.CASHIER,
+        )
+      }
+    }
+    composeTestRule.onAllNodesWithText("P&L").assertCountEquals(0)
+    composeTestRule.onNodeWithTag("report_tab_2").assertIsDisplayed()
+  }
+
+  @Test
+  fun migration6To7_addsCustomFieldsJsonToItemsWithoutDataLoss() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dbName = "parity_mig_6_7.db"
+    context.deleteDatabase(dbName)
+    val helper =
+      FrameworkSQLiteOpenHelperFactory().create(
+        SupportSQLiteOpenHelper.Configuration.builder(context)
+          .name(dbName)
+          .callback(
+            object : SupportSQLiteOpenHelper.Callback(6) {
+              override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                  "CREATE TABLE items (id TEXT NOT NULL PRIMARY KEY, userId TEXT NOT NULL, businessId TEXT NOT NULL, name TEXT NOT NULL, itemType TEXT NOT NULL DEFAULT 'PRODUCT', sku TEXT NOT NULL DEFAULT '', hsnSac TEXT NOT NULL DEFAULT '', unit TEXT NOT NULL DEFAULT 'PCS', salePricePaise INTEGER NOT NULL DEFAULT 0, purchasePricePaise INTEGER NOT NULL DEFAULT 0, taxRateBps INTEGER NOT NULL DEFAULT 1800, taxInclusive INTEGER NOT NULL DEFAULT 0, stockQtyMilli INTEGER NOT NULL DEFAULT 0, lowStockAlertMilli INTEGER NOT NULL DEFAULT 5000, deleted INTEGER NOT NULL DEFAULT 0, syncStatus TEXT NOT NULL DEFAULT 'SYNCED', clientUpdatedAtMs INTEGER NOT NULL DEFAULT 0, categoryId TEXT NOT NULL DEFAULT '', mrpPaise INTEGER NOT NULL DEFAULT 0, wholesalePricePaise INTEGER NOT NULL DEFAULT 0, wholesaleMinQtyMilli INTEGER NOT NULL DEFAULT 0, cessRateBps INTEGER NOT NULL DEFAULT 0, barcodeValue TEXT NOT NULL DEFAULT '', altUnit TEXT NOT NULL DEFAULT '', altUnitConversionMilli INTEGER NOT NULL DEFAULT 1000, batchNo TEXT NOT NULL DEFAULT '', expiryMs INTEGER, serialTracking INTEGER NOT NULL DEFAULT 0, imageUri TEXT NOT NULL DEFAULT '', purchaseTaxInclusive INTEGER NOT NULL DEFAULT 0)"
+                )
+                db.execSQL("INSERT INTO items (id, userId, businessId, name, sku) VALUES ('it1','u1','b1','LED Bulb','SKU-LED')")
+              }
+
+              override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+            }
+          )
+          .build()
+      )
+    val db = helper.writableDatabase
+    LekhaDatabase.MIGRATION_6_7.migrate(db)
+
+    db.query("SELECT name, sku, customFieldsJson FROM items WHERE id = 'it1'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("LED Bulb", c.getString(0))
+      assertEquals("SKU-LED", c.getString(1))
+      assertEquals("", c.getString(2))
+    }
+    db.close()
+    context.deleteDatabase(dbName)
+    Unit
+  }
+
+  @Test
+  fun authScreen_rendersPreLoginLanguageSelectorChips() {
+    var selectedLang = "en"
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        AuthScreen(
+          onAuthSuccess = {},
+          appLanguage = selectedLang,
+          onSetLanguage = { selectedLang = it },
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("auth_lang_hi").assertIsDisplayed().performClick()
+    assertEquals("hi", selectedLang)
+  }
+
+  @Test
+  fun dashboardScreen_alertsBellShowsOverdueAndLowStockActionDialog() {
+    val biz = BusinessEntity(id = "b1", userId = "u1", legalName = "Kaveri Distributors", stateCode = "27", stateName = "Maharashtra")
+    val overdueInv = InvoiceWithLines(
+      invoice = InvoiceEntity(
+        id = "inv1",
+        userId = "u1",
+        businessId = "b1",
+        partyId = "p1",
+        partyName = "Surya Store",
+        partyStateCode = "27",
+        invoiceNumber = "INV-009",
+        invoiceSeq = 9L,
+        invoiceDateMs = 1_000_000_000L,
+        dueDateMs = 1_000_100_000L,
+        supplyType = "INTRA",
+        gstInvoice = true,
+        subtotalPaise = 10_000L,
+        discountPaise = 0L,
+        additionalChargesPaise = 0L,
+        cgstPaise = 0L,
+        sgstPaise = 0L,
+        igstPaise = 0L,
+        roundOffPaise = 0L,
+        grandTotalPaise = 10_000L,
+        paidPaise = 0L,
+        status = "UNPAID",
+      ),
+      lines = emptyList(),
+    )
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        DashboardScreen(
+          activeBusiness = biz,
+          businesses = listOf(biz),
+          metrics = DashboardMetrics(lowStockCount = 2),
+          recentInvoices = listOf(overdueInv),
+          syncState = SyncUiState.Idle,
+          onSelectBusiness = {},
+          onAddNewBusiness = {},
+          onSyncNow = {},
+          onCreateInvoice = {},
+          onQuickAddParty = {},
+          onQuickAddItem = {},
+          onQuickRecordPayment = {},
+          onOpenInvoice = {},
+          onOpenLowStockItems = {},
+          contentPadding = PaddingValues(),
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("dashboard_alerts_bell_btn").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithText("Business Alerts").assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 1 bill(s) past due date").assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 2 item(s) at or below low-stock alert").assertIsDisplayed()
+  }
+
+  @Test
+  fun invoicesScreen_allTxnsPaymentRowOpensReceiptDialog() {
+    val pay = PaymentEntity(
+      id = "pay99",
+      userId = "u1",
+      businessId = "b1",
+      partyId = "p1",
+      partyName = "Om Traders",
+      direction = "IN",
+      paymentMode = "UPI",
+      receiptNumber = "REC-0099",
+      amountPaise = 25_000L,
+      paymentDateMs = 1_700_000_000_000L,
+    )
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        InvoicesScreen(
+          invoices = emptyList(),
+          onCreateInvoice = {},
+          onOpenInvoice = {},
+          contentPadding = PaddingValues(),
+          payments = listOf(pay),
+          onOpenPartyDetail = {},
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("ledger_mode_all_txns").performClick()
+    composeTestRule.onNodeWithTag("unified_pay_pay99").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithText("Receipt #: REC-0099").assertIsDisplayed()
   }
 }

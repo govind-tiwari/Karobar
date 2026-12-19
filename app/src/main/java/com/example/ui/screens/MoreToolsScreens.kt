@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -103,9 +106,20 @@ fun RecurringBillsScreen(
   onDeleteTemplate: (RecurringTemplateEntity) -> Unit,
   onRunNow: (RecurringTemplateEntity) -> Unit,
   strings: AppStrings = AppLocalization.forLang("en"),
+  onUpdateTemplate: ((
+    existingId: String,
+    title: String,
+    party: PartyEntity,
+    voucherType: VoucherType,
+    frequency: String,
+    intervalCount: Int,
+    lines: List<RecurringLineSpec>,
+    notes: String,
+  ) -> Unit)? = null,
 ) {
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var showAddSheet by remember { mutableStateOf(false) }
+  var editingTemplate by remember { mutableStateOf<RecurringTemplateEntity?>(null) }
 
   Scaffold(
     topBar = {
@@ -193,6 +207,11 @@ fun RecurringBillsScreen(
                   contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Row {
+                  if (onUpdateTemplate != null) {
+                    IconButton(onClick = { editingTemplate = tpl }) {
+                      Icon(Icons.Filled.Edit, contentDescription = "Edit Schedule")
+                    }
+                  }
                   IconButton(onClick = { onRunNow(tpl) }) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = "Issue Bill Now", tint = MaterialTheme.colorScheme.primary)
                   }
@@ -208,14 +227,24 @@ fun RecurringBillsScreen(
     }
   }
 
-  if (showAddSheet) {
+  if (showAddSheet || editingTemplate != null) {
+    val editTarget = editingTemplate
     AddRecurringTemplateSheet(
+      existing = editTarget,
       parties = parties,
       items = items,
-      onDismiss = { showAddSheet = false },
-      onSave = { title, party, vType, freq, interval, lines, notes ->
-        onSaveTemplate(title, party, vType, freq, interval, lines, notes)
+      onDismiss = {
         showAddSheet = false
+        editingTemplate = null
+      },
+      onSave = { title, party, vType, freq, interval, lines, notes ->
+        if (editTarget != null && onUpdateTemplate != null) {
+          onUpdateTemplate(editTarget.id, title, party, vType, freq, interval, lines, notes)
+        } else {
+          onSaveTemplate(title, party, vType, freq, interval, lines, notes)
+        }
+        showAddSheet = false
+        editingTemplate = null
       },
     )
   }
@@ -224,27 +253,39 @@ fun RecurringBillsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddRecurringTemplateSheet(
+  existing: RecurringTemplateEntity? = null,
   parties: List<PartyEntity>,
   items: List<ItemEntity>,
   onDismiss: () -> Unit,
   onSave: (String, PartyEntity, VoucherType, String, Int, List<RecurringLineSpec>, String) -> Unit,
 ) {
-  var title by remember { mutableStateOf("") }
-  var selectedParty by remember(parties) { mutableStateOf(parties.firstOrNull()) }
-  var voucherType by remember { mutableStateOf(VoucherType.SALES_INVOICE) }
-  var frequency by remember { mutableStateOf("MONTHLY") }
-  var intervalStr by remember { mutableStateOf("1") }
-  var notes by remember { mutableStateOf("") }
+  var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
+  var selectedParty by remember(parties, existing) {
+    mutableStateOf(
+      if (existing != null) parties.firstOrNull { it.id == existing.partyId } ?: parties.firstOrNull()
+      else parties.firstOrNull()
+    )
+  }
+  var voucherType by remember(existing) {
+    mutableStateOf(if (existing != null) VoucherType.fromCode(existing.voucherType) else VoucherType.SALES_INVOICE)
+  }
+  var frequency by remember(existing) { mutableStateOf(existing?.frequency ?: "MONTHLY") }
+  var intervalStr by remember(existing) { mutableStateOf((existing?.intervalCount ?: 1).toString()) }
+  var notes by remember(existing) { mutableStateOf(existing?.notes ?: "") }
   var customLineName by remember { mutableStateOf("") }
   var customRateRupees by remember { mutableStateOf("") }
-  val chosenLines = remember { mutableStateListOf<RecurringLineSpec>() }
+  val chosenLines = remember(existing) {
+    mutableStateListOf<RecurringLineSpec>().apply {
+      if (existing != null) addAll(RecurringScheduleHelper.decodeLines(existing.linesJson))
+    }
+  }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
     LazyColumn(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+      modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      item { Text("New Recurring Schedule", style = MaterialTheme.typography.titleLarge) }
+      item { Text(if (existing == null) "New Recurring Schedule" else "Edit Recurring Schedule", style = MaterialTheme.typography.titleLarge) }
       item {
         OutlinedTextField(
           value = title,
@@ -270,8 +311,8 @@ private fun AddRecurringTemplateSheet(
         }
       }
       item {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          listOf(VoucherType.SALES_INVOICE, VoucherType.PURCHASE).forEach { vt ->
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          listOf(VoucherType.SALES_INVOICE, VoucherType.PURCHASE, VoucherType.QUOTATION, VoucherType.DELIVERY_CHALLAN).forEach { vt ->
             FilterChip(
               selected = voucherType == vt,
               onClick = { voucherType = vt },

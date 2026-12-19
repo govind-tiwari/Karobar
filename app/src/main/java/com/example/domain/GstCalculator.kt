@@ -24,6 +24,8 @@ data class InvoiceLineInput(
   val batchNo: String = "",
   val serialNumbersJson: String = "",
   val godownId: String = "",
+  val variantId: String = "",
+  val customColumnsJson: String = "",
 )
 
 data class ComputedLineItem(
@@ -45,6 +47,8 @@ data class ComputedLineItem(
   val batchNo: String = "",
   val serialNumbersJson: String = "",
   val godownId: String = "",
+  val variantId: String = "",
+  val customColumnsJson: String = "",
 )
 
 data class InvoiceCalculation(
@@ -181,6 +185,8 @@ object GstCalculator {
           batchNo = line.batchNo,
           serialNumbersJson = line.serialNumbersJson,
           godownId = line.godownId,
+          variantId = line.variantId,
+          customColumnsJson = line.customColumnsJson,
         )
       }
 

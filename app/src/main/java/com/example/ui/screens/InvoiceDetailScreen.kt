@@ -17,12 +17,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cancel
@@ -57,6 +61,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -136,6 +141,8 @@ fun InvoiceDetailScreen(
     chequeDateMs: Long?,
     bankName: String,
   ) -> Unit)? = null,
+  initialOpenThermal: Boolean = false,
+  onDeletePayment: ((PaymentEntity) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -154,8 +161,21 @@ fun InvoiceDetailScreen(
   var renderOptFreeQty by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.showFreeQty) }
   var renderOptBal by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.includeBalanceDue) }
   var showThermalDialog by remember { mutableStateOf(false) }
+  var deletingLinkedPayment by remember { mutableStateOf<PaymentEntity?>(null) }
   var showBtPermissionDialog by remember { mutableStateOf(false) }
   var pairedDevices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
+
+  LaunchedEffect(initialOpenThermal) {
+    if (initialOpenThermal) {
+      val btPermGranted =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+          ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+      if (btPermGranted) {
+        pairedDevices = EscPosThermalPrinter.getPairedDevices(context)
+      }
+      showThermalDialog = true
+    }
+  }
 
   val btPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -615,6 +635,11 @@ fun InvoiceDetailScreen(
                 }) {
                   Icon(Icons.Filled.PictureAsPdf, contentDescription = "Share Receipt PDF")
                 }
+                if (onDeletePayment != null) {
+                  IconButton(onClick = { deletingLinkedPayment = pay }) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Payment", tint = MaterialTheme.colorScheme.error)
+                  }
+                }
               }
             }
           }
@@ -687,7 +712,7 @@ fun InvoiceDetailScreen(
       sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text("Share & PDF Field Options", style = MaterialTheme.typography.titleMedium)
@@ -767,12 +792,35 @@ fun InvoiceDetailScreen(
   }
 
   if (showThermalDialog) {
+    var showPreview by remember { mutableStateOf(false) }
+    val previewText = remember(business, invoiceWithLines, printerPaperWidthMm) {
+      val raw = EscPosThermalPrinter.buildReceiptBytes(business, invoiceWithLines, printerPaperWidthMm)
+      String(raw.filter { it >= 32 || it == 10.toByte() }.toByteArray(), Charsets.US_ASCII)
+    }
     AlertDialog(
       onDismissRequest = { showThermalDialog = false },
       title = { Text("Bluetooth Thermal Print (${printerPaperWidthMm}mm)") },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          if (pairedDevices.isEmpty()) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(if (showPreview) "Receipt Layout Preview" else "Select Printer", style = MaterialTheme.typography.labelLarge)
+            TextButton(onClick = { showPreview = !showPreview }) {
+              Text(if (showPreview) "Hide Preview" else "Preview Text")
+            }
+          }
+          if (showPreview) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+            ) {
+              Text(
+                text = previewText,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                modifier = Modifier.fillMaxWidth().padding(10.dp),
+              )
+            }
+          } else if (pairedDevices.isEmpty()) {
             Text("No paired Bluetooth printers found. Pair your thermal printer in Android Bluetooth settings first.")
           } else {
             val savedDevice = pairedDevices.firstOrNull { it.address.equals(savedPrinterMac, ignoreCase = true) }
@@ -833,6 +881,21 @@ fun InvoiceDetailScreen(
       dismissButton = {
         TextButton(onClick = { showBtPermissionDialog = false }) { Text("Cancel") }
       },
+    )
+  }
+
+  deletingLinkedPayment?.let { targetPay ->
+    AlertDialog(
+      onDismissRequest = { deletingLinkedPayment = null },
+      title = { Text("Reverse Payment?") },
+      text = { Text("Delete ${GstCalculator.formatInr(targetPay.amountPaise)} (${targetPay.paymentMode}) and restore balance due on ${inv.invoiceNumber}?") },
+      confirmButton = {
+        Button(onClick = {
+          onDeletePayment?.invoke(targetPay)
+          deletingLinkedPayment = null
+        }) { Text("Delete") }
+      },
+      dismissButton = { TextButton(onClick = { deletingLinkedPayment = null }) { Text("Cancel") } },
     )
   }
 }
