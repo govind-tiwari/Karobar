@@ -360,6 +360,7 @@ private fun LekhaAuthenticatedShell(
   val appPinLockEnabled by viewModel.appPinLockEnabled.collectAsStateWithLifecycle()
   val activeStaffMember by viewModel.activeStaffMember.collectAsStateWithLifecycle()
   val activeStaffRole by viewModel.activeStaffRole.collectAsStateWithLifecycle()
+  val isJoinedStaffDevice by viewModel.isJoinedStaffDevice.collectAsStateWithLifecycle()
   val thermalWidthMm by prefs.thermalWidthMm.collectAsStateWithLifecycle(initialValue = 80)
   val printerMac by prefs.printerMac.collectAsStateWithLifecycle(initialValue = "")
   val calcSoundEnabled by prefs.calcSoundEnabled.collectAsStateWithLifecycle(initialValue = true)
@@ -421,6 +422,7 @@ private fun LekhaAuthenticatedShell(
             )
             pendingTemplates = emptyList()
           },
+          onJoinByCode = { code, onDone -> viewModel.joinBusinessWithCode(code, onDone) },
         )
       }
     }
@@ -728,6 +730,7 @@ private fun LekhaAuthenticatedShell(
               canViewFinancials = activeStaffRole.canViewFinancialReports,
               dueChequesTodayCount = payments.count { !it.deleted && it.paymentMode == "CHEQUE" && it.chequeStatus == "PENDING" && (it.chequeDateMs ?: Long.MAX_VALUE) <= System.currentTimeMillis() },
               dueRemindersCount = partyReminders.count { !it.deleted && !it.completed && it.remindAtMs <= System.currentTimeMillis() },
+              onMarkReminded = { pid -> viewModel.markPartyReminded(pid) },
             )
           }
 
@@ -743,6 +746,7 @@ private fun LekhaAuthenticatedShell(
               initialFilter = partiesInitialFilter,
               onSendQuickReminder = { p ->
                 InvoicePdfGenerator.sharePaymentReminder(context, activeBiz, p.party, p.balancePaise)
+                viewModel.markPartyReminded(p.party.id)
               },
               onOpenPartyDetail = { partyId -> navController.navigate("$ROUTE_PARTY_DETAIL/$partyId") },
               onSaveParty = { existingId, name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit ->
@@ -904,6 +908,7 @@ private fun LekhaAuthenticatedShell(
                 onUpdatePartyAddress = { exId, pid, label, addrLine, city, stCode, pin, isDef ->
                   viewModel.savePartyAddress(pid, label, addrLine, city, stCode, pin, isDef, existingId = exId)
                 },
+                onMarkReminded = { pid -> viewModel.markPartyReminded(pid) },
               )
             } else {
               Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1417,6 +1422,8 @@ private fun LekhaAuthenticatedShell(
               partiesWithBalance = partiesWithBalance,
               onBack = { navController.popBackStack() },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
+              onMarkReminded = { pid -> viewModel.markPartyReminded(pid) },
+              strings = strings,
             )
           }
 
@@ -1438,6 +1445,13 @@ private fun LekhaAuthenticatedShell(
               onDeleteStaff = { s -> viewModel.deleteStaffMember(s) },
               onSwitchStaff = { s, pin, cb -> viewModel.switchStaff(s, pin, cb) },
               strings = strings,
+              isJoinedStaffDevice = isJoinedStaffDevice,
+              onSaveStaffFull = { existing, name, phone, email, role, pin, ratePaise, cycle ->
+                viewModel.saveStaffMember(existing, name, phone, role, pin, ratePaise, cycle, email)
+              },
+              onGenerateInvite = { s, email, cb -> viewModel.generateStaffInvite(s, email, cb) },
+              onRevokeAccess = { s -> viewModel.revokeStaffRemoteAccess(s) },
+              onJoinByCode = { code -> viewModel.joinBusinessWithCode(code) },
             )
           }
 
@@ -1827,6 +1841,8 @@ private fun LekhaAuthenticatedShell(
               onSaveCategory = { name, catType -> viewModel.saveCategory(name, catType) },
               onRenameCategory = { cat, newName -> viewModel.renameCategory(cat, newName) },
               onDeleteCategory = { cat -> viewModel.deleteCategory(cat) },
+              isJoinedStaffDevice = isJoinedStaffDevice,
+              onJoinByCode = { code -> viewModel.joinBusinessWithCode(code) },
             )
           }
 
@@ -1862,6 +1878,12 @@ private fun LekhaAuthenticatedShell(
                   onDone = { navController.popBackStack() },
                 )
                 pendingTemplates = emptyList()
+              },
+              onJoinByCode = { code, onDone ->
+                viewModel.joinBusinessWithCode(code) {
+                  onDone()
+                  navController.popBackStack()
+                }
               },
             )
           }

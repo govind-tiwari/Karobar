@@ -400,8 +400,8 @@ fun PartiesScreen(
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(
                   onClick = { onSendQuickReminder(p) },
-                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                  modifier = Modifier.height(28.dp).testTag("party_quick_remind_${party.name}"),
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                  modifier = Modifier.testTag("party_quick_remind_${party.name}"),
                 ) {
                   Icon(
                     Icons.Filled.NotificationsActive,

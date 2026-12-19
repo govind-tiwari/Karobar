@@ -15,6 +15,7 @@ import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
 import com.example.data.local.ItemSerialEntity
 import com.example.data.local.ItemVariantEntity
+import com.example.data.local.JoinedBusinessEntity
 import com.example.data.local.LekhaDao
 import com.example.data.local.PartyAddressEntity
 import com.example.data.local.PartyEntity
@@ -28,6 +29,7 @@ import com.example.data.local.StaffSalaryPaymentEntity
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.SyncStatus
 import com.example.data.local.VoucherSequenceEntity
+import com.example.domain.StaffRole
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -121,8 +123,53 @@ class FirestoreSyncRepository(
     return try {
       val uid = requireUserId()
       check(uid == userId) { "Authenticated user mismatch." }
-      val pushed = pushPending(userId)
-      val (pulled, conflicts) = pullFromCloud(userId)
+      var pushed = pushPending(userId)
+      var (pulled, conflicts) = pullFromCloud(userId)
+
+      // Pull staff user's directory of joined remote businesses & sync each active grant
+      pullJoinedBusinessesDirectory(userId)
+      val joinedList = dao.getJoinedBusinesses(userId)
+      for (jb in joinedList) {
+        val grantSnap =
+          db.collection("users").document(jb.ownerUid)
+            .collection("businesses").document(jb.businessId)
+            .collection("staffGrants").document(userId)
+            .get()
+            .await()
+        val grantActive = grantSnap.exists() && (grantSnap.getBoolean("active") == true)
+        if (!grantActive) {
+          dao.deactivateJoinedBusiness(userId, jb.businessId)
+          runCatching {
+            db.collection("users").document(userId)
+              .collection("joinedBusinesses").document(jb.businessId)
+              .update(mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp()))
+              .await()
+          }
+          continue
+        }
+        val remoteRole = StaffRole.fromCode(grantSnap.getString("role") ?: jb.role)
+        val remoteStaffName = grantSnap.getString("staffName") ?: jb.staffName
+        if (remoteRole.code != jb.role || remoteStaffName != jb.staffName) {
+          dao.upsertJoinedBusiness(jb.copy(role = remoteRole.code, staffName = remoteStaffName))
+          runCatching {
+            db.collection("users").document(userId)
+              .collection("joinedBusinesses").document(jb.businessId)
+              .update(
+                mapOf(
+                  "role" to remoteRole.code,
+                  "staffName" to remoteStaffName,
+                  "updatedAt" to FieldValue.serverTimestamp(),
+                )
+              )
+              .await()
+          }
+        }
+        pushed += pushPendingForJoinedBusiness(jb.ownerUid, jb.businessId, remoteRole)
+        val (jPulled, jConflicts) = pullSingleBusiness(jb.ownerUid, jb.businessId)
+        pulled += jPulled
+        conflicts += jConflicts
+      }
+
       Result.success(SyncSummary(pushed, pulled, System.currentTimeMillis(), conflicts))
     } catch (e: CancellationException) {
       throw e
@@ -130,6 +177,412 @@ class FirestoreSyncRepository(
       handleFirestoreError(e, OperationType.WRITE, "users/$userId")
       Result.failure(e)
     }
+  }
+
+  private fun generateInviteCode(): String {
+    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    val suffix = (1..6).map { alphabet.random() }.joinToString("")
+    return "LK-$suffix"
+  }
+
+  suspend fun createStaffInvite(
+    business: BusinessEntity,
+    staff: StaffMemberEntity,
+    targetEmail: String,
+  ): Result<String> {
+    val path = "businessInvites"
+    return try {
+      val uid = requireUserId()
+      check(uid == business.userId) { "Only the business owner can invite staff phones." }
+      // Ensure remote business document exists first because invite rule verifies exists(...)
+      pushBusiness(uid, business)
+      dao.markBusinessSyncStatus(business.id, SyncStatus.SYNCED)
+      // Deactivate any previous active invite code for this staff member
+      if (staff.inviteCode.isNotBlank()) {
+        runCatching {
+          db.collection("businessInvites").document(staff.inviteCode)
+            .update(mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp()))
+            .await()
+        }
+      }
+      val code = generateInviteCode()
+      val cleanEmail = targetEmail.trim().take(200)
+      val payload =
+        mapOf(
+          "ownerUid" to uid,
+          "businessId" to business.id,
+          "businessName" to business.legalName.take(120),
+          "staffId" to staff.id,
+          "staffName" to staff.name.take(80),
+          "role" to StaffRole.fromCode(staff.role).code,
+          "targetEmail" to cleanEmail,
+          "active" to true,
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      db.collection("businessInvites").document(code).set(payload).await()
+      val updatedStaff =
+        staff.copy(
+          email = cleanEmail,
+          inviteCode = code,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      dao.upsertStaffMember(updatedStaff)
+      pushStaffMember(uid, updatedStaff)
+      dao.markStaffMemberSyncStatus(updatedStaff.id, SyncStatus.SYNCED)
+      Result.success(code)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun revokeStaffRemoteAccess(
+    business: BusinessEntity,
+    staff: StaffMemberEntity,
+  ): Result<Unit> {
+    val path = "users/${business.userId}/businesses/${business.id}/staffGrants/${staff.linkedUid}"
+    return try {
+      val uid = requireUserId()
+      check(uid == business.userId) { "Only the business owner can revoke staff access." }
+      if (staff.inviteCode.isNotBlank()) {
+        runCatching {
+          db.collection("businessInvites").document(staff.inviteCode)
+            .update(mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp()))
+            .await()
+        }
+      }
+      if (staff.linkedUid.isNotBlank()) {
+        runCatching {
+          db.collection("users").document(uid)
+            .collection("businesses").document(business.id)
+            .collection("staffGrants").document(staff.linkedUid)
+            .update(mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp()))
+            .await()
+        }
+      }
+      val updatedStaff =
+        staff.copy(
+          linkedUid = "",
+          inviteCode = "",
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      dao.upsertStaffMember(updatedStaff)
+      pushStaffMember(uid, updatedStaff)
+      dao.markStaffMemberSyncStatus(updatedStaff.id, SyncStatus.SYNCED)
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun joinBusinessByInviteCode(rawCode: String): Result<JoinedBusinessEntity> {
+    val code = rawCode.trim().uppercase()
+    val path = "businessInvites/$code"
+    return try {
+      val staffUid = requireUserId()
+      val myEmail = auth.currentUser?.email.orEmpty()
+      require(code.isNotBlank()) { "Invite code cannot be empty." }
+      val inviteRef = db.collection("businessInvites").document(code)
+      val snap = inviteRef.get().await()
+      if (!snap.exists()) {
+        return Result.failure(IllegalArgumentException("Invite code '$code' was not found."))
+      }
+      val active = snap.getBoolean("active") == true
+      if (!active) {
+        return Result.failure(IllegalStateException("Invite code '$code' has already been used or revoked."))
+      }
+      val ownerUid = snap.getString("ownerUid").orEmpty()
+      val businessId = snap.getString("businessId").orEmpty()
+      val businessName = snap.getString("businessName").orEmpty().ifBlank { "Joined Business" }
+      val staffId = snap.getString("staffId").orEmpty()
+      val staffName = snap.getString("staffName").orEmpty().ifBlank { auth.currentUser?.displayName ?: "Staff" }
+      val role = StaffRole.fromCode(snap.getString("role")).code
+      val targetEmail = snap.getString("targetEmail").orEmpty()
+      if (ownerUid == staffUid) {
+        return Result.failure(IllegalStateException("You are already the owner of this business."))
+      }
+      if (targetEmail.isNotBlank() && !targetEmail.equals(myEmail, ignoreCase = true)) {
+        return Result.failure(IllegalStateException("This invite is locked to $targetEmail. Sign in with that Google account."))
+      }
+
+      // 1. Create authoritative grant first (matches Firestore rules requirement)
+      val grantRef =
+        db.collection("users").document(ownerUid)
+          .collection("businesses").document(businessId)
+          .collection("staffGrants").document(staffUid)
+      val grantPayload =
+        mapOf(
+          "ownerUid" to ownerUid,
+          "businessId" to businessId,
+          "staffUid" to staffUid,
+          "staffId" to staffId,
+          "staffName" to staffName,
+          "role" to role,
+          "inviteCode" to code,
+          "email" to nonEmptyOrNull(myEmail),
+          "active" to true,
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ).filterValues { it != null }
+      grantRef.set(grantPayload).await()
+
+      // 2. Mark single-use invite redeemed second
+      inviteRef.update(
+        mapOf(
+          "active" to false,
+          "redeemedByUid" to staffUid,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      ).await()
+
+      // 3. Persist joined pointer in staff user's own tree + Room, then pull data
+      val now = System.currentTimeMillis()
+      val joinedEntry =
+        JoinedBusinessEntity(
+          id = "$staffUid:$businessId",
+          staffUid = staffUid,
+          ownerUid = ownerUid,
+          businessId = businessId,
+          businessName = businessName,
+          staffId = staffId,
+          staffName = staffName,
+          role = role,
+          inviteCode = code,
+          active = true,
+          joinedAtMs = now,
+        )
+      val joinedPayload =
+        mapOf(
+          "staffUid" to staffUid,
+          "ownerUid" to ownerUid,
+          "businessId" to businessId,
+          "businessName" to businessName,
+          "staffId" to staffId,
+          "staffName" to staffName,
+          "role" to role,
+          "inviteCode" to code,
+          "active" to true,
+          "joinedAtMs" to now,
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      db.collection("users").document(staffUid)
+        .collection("joinedBusinesses").document(businessId)
+        .set(joinedPayload)
+        .await()
+
+      dao.upsertJoinedBusiness(joinedEntry)
+      pullSingleBusiness(ownerUid, businessId)
+      Result.success(joinedEntry)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, path)
+      Result.failure(e)
+    }
+  }
+
+  private suspend fun pullJoinedBusinessesDirectory(staffUid: String) {
+    val snap =
+      db.collection("users").document(staffUid)
+        .collection("joinedBusinesses")
+        .get()
+        .await()
+    for (doc in snap.documents) {
+      val ownerUid = doc.getString("ownerUid") ?: continue
+      val bizId = doc.getString("businessId") ?: doc.id
+      val active = doc.getBoolean("active") ?: true
+      if (!active) {
+        dao.deactivateJoinedBusiness(staffUid, bizId)
+        continue
+      }
+      dao.upsertJoinedBusiness(
+        JoinedBusinessEntity(
+          id = "$staffUid:$bizId",
+          staffUid = staffUid,
+          ownerUid = ownerUid,
+          businessId = bizId,
+          businessName = doc.getString("businessName") ?: "",
+          staffId = doc.getString("staffId") ?: "",
+          staffName = doc.getString("staffName") ?: "",
+          role = doc.getString("role") ?: "CASHIER",
+          inviteCode = doc.getString("inviteCode") ?: "",
+          active = true,
+          joinedAtMs = doc.getLong("joinedAtMs") ?: System.currentTimeMillis(),
+        )
+      )
+    }
+  }
+
+  private suspend fun pushPendingForJoinedBusiness(
+    ownerUid: String,
+    businessId: String,
+    role: StaffRole,
+  ): Int {
+    var count = 0
+    if (role == StaffRole.ADMIN) {
+      val biz = dao.getBusinessById(businessId)
+      if (biz != null && biz.syncStatus != SyncStatus.SYNCED) {
+        pushBusiness(ownerUid, biz)
+        dao.markBusinessSyncStatus(biz.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (staff in dao.getDirtyStaffMembersForBusiness(businessId)) {
+        pushStaffMember(ownerUid, staff)
+        dao.markStaffMemberSyncStatus(staff.id, SyncStatus.SYNCED)
+        count++
+      }
+    } else if (role.canCreateOrEditVouchers) {
+      // Push incremented invoice number if local voucher creation bumped it
+      val biz = dao.getBusinessById(businessId)
+      if (biz != null && biz.syncStatus != SyncStatus.SYNCED) {
+        val ref = db.collection("users").document(ownerUid).collection("businesses").document(businessId)
+        val snap = ref.get().await()
+        if (snap.exists()) {
+          val remoteNext = snap.getLong("nextInvoiceNumber") ?: 1L
+          val mergedNext = maxOf(biz.nextInvoiceNumber, remoteNext).coerceAtLeast(1L)
+          if (mergedNext > remoteNext) {
+            ref.update(
+              mapOf(
+                "nextInvoiceNumber" to mergedNext,
+                "clientUpdatedAtMs" to biz.clientUpdatedAtMs,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              )
+            ).await()
+          }
+        }
+        dao.markBusinessSyncStatus(biz.id, SyncStatus.SYNCED)
+      }
+    }
+
+    if (role == StaffRole.ADMIN || role == StaffRole.MANAGER) {
+      for (cat in dao.getDirtyCategoriesForBusiness(businessId)) {
+        pushCategory(ownerUid, cat)
+        dao.markCategorySyncStatus(cat.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (godown in dao.getDirtyGodownsForBusiness(businessId)) {
+        pushGodown(ownerUid, godown)
+        dao.markGodownSyncStatus(godown.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (pip in dao.getDirtyPartyItemPricesForBusiness(businessId)) {
+        pushPartyItemPrice(ownerUid, pip)
+        dao.markPartyItemPriceSyncStatus(pip.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (rec in dao.getDirtyRecurringTemplatesForBusiness(businessId)) {
+        pushRecurringTemplate(ownerUid, rec)
+        dao.markRecurringTemplateSyncStatus(rec.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (att in dao.getDirtyStaffAttendanceForBusiness(businessId)) {
+        pushStaffAttendance(ownerUid, att)
+        dao.markStaffAttendanceSyncStatus(att.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (sal in dao.getDirtyStaffSalaryPaymentsForBusiness(businessId)) {
+        pushStaffSalaryPayment(ownerUid, sal)
+        dao.markStaffSalaryPaymentSyncStatus(sal.id, SyncStatus.SYNCED)
+        count++
+      }
+    }
+
+    if (role.canEditItemsAndParties) {
+      for (gs in dao.getDirtyItemGodownStocksForBusiness(businessId)) {
+        pushItemGodownStock(ownerUid, gs)
+        dao.markItemGodownStockSyncStatus(gs.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (party in dao.getDirtyPartiesForBusiness(businessId)) {
+        pushParty(ownerUid, party)
+        dao.markPartySyncStatus(party.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (item in dao.getDirtyItemsForBusiness(businessId)) {
+        pushItem(ownerUid, item)
+        dao.markItemSyncStatus(item.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (sn in dao.getDirtyItemSerialsForBusiness(businessId)) {
+        pushItemSerial(ownerUid, sn)
+        dao.markItemSerialSyncStatus(sn.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (inv in dao.getDirtyInvoicesForBusiness(businessId)) {
+        pushInvoice(ownerUid, inv)
+        dao.markInvoiceSyncStatus(inv.invoice.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (mov in dao.getDirtyStockMovementsForBusiness(businessId)) {
+        pushStockMovement(ownerUid, mov)
+        dao.markStockMovementSyncStatus(mov.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (seq in dao.getDirtyVoucherSequencesForBusiness(businessId)) {
+        pushVoucherSequence(ownerUid, seq)
+        dao.markVoucherSequenceSyncStatus(seq.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (addr in dao.getDirtyPartyAddressesForBusiness(businessId)) {
+        pushPartyAddress(ownerUid, addr)
+        dao.markPartyAddressSyncStatus(addr.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (variant in dao.getDirtyItemVariantsForBusiness(businessId)) {
+        pushItemVariant(ownerUid, variant)
+        dao.markItemVariantSyncStatus(variant.id, SyncStatus.SYNCED)
+        count++
+      }
+    }
+
+    if (role.canRecordPaymentsAndExpenses) {
+      for (acc in dao.getDirtyBankAccountsForBusiness(businessId)) {
+        pushBankAccount(ownerUid, acc)
+        dao.markBankAccountSyncStatus(acc.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (pay in dao.getDirtyPaymentsForBusiness(businessId)) {
+        pushPayment(ownerUid, pay)
+        dao.markPaymentSyncStatus(pay.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (exp in dao.getDirtyExpensesForBusiness(businessId)) {
+        pushExpense(ownerUid, exp)
+        dao.markExpenseSyncStatus(exp.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (txn in dao.getDirtyCashBankTxnsForBusiness(businessId)) {
+        pushCashBankTxn(ownerUid, txn)
+        dao.markCashBankTxnSyncStatus(txn.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (rem in dao.getDirtyPartyRemindersForBusiness(businessId)) {
+        pushPartyReminder(ownerUid, rem)
+        dao.markPartyReminderSyncStatus(rem.id, SyncStatus.SYNCED)
+        count++
+      }
+      for (expLine in dao.getDirtyExpenseLinesForBusiness(businessId)) {
+        pushExpenseLine(ownerUid, expLine)
+        dao.markExpenseLineSyncStatus(expLine.id, SyncStatus.SYNCED)
+        count++
+      }
+    }
+
+    for (log in dao.getDirtyAuditLogsForBusiness(businessId)) {
+      pushAuditLog(ownerUid, log)
+      dao.markAuditLogSyncStatus(log.id, SyncStatus.SYNCED)
+      count++
+    }
+    return count
   }
 
   private suspend fun pushPending(userId: String): Int {
@@ -337,6 +790,7 @@ class FirestoreSyncRepository(
         "notes" to nonEmptyOrNull(party.notes)?.take(500),
         "contactPerson" to nonEmptyOrNull(party.contactPerson)?.take(120),
         "customFieldsJson" to nonEmptyOrNull(party.customFieldsJson)?.take(2000),
+        "lastRemindedAtMs" to party.lastRemindedAtMs?.coerceAtLeast(0L),
         "deleted" to (party.deleted || party.syncStatus == SyncStatus.PENDING_DELETE),
         "clientUpdatedAtMs" to party.clientUpdatedAtMs,
         "updatedAt" to FieldValue.serverTimestamp(),
@@ -782,10 +1236,13 @@ class FirestoreSyncRepository(
         "active" to staff.active,
         "dailyRatePaise" to staff.dailyRatePaise,
         "salaryCycle" to staff.salaryCycle,
+        "email" to nonEmptyOrNull(staff.email)?.take(200),
+        "linkedUid" to nonEmptyOrNull(staff.linkedUid)?.take(128),
+        "inviteCode" to nonEmptyOrNull(staff.inviteCode)?.take(32),
         "deleted" to staff.deleted,
         "clientUpdatedAtMs" to staff.clientUpdatedAtMs,
         "updatedAt" to FieldValue.serverTimestamp(),
-      )
+      ).filterValues { it != null }
     if (!snap.exists()) {
       ref.set(common + mapOf("userId" to userId, "businessId" to staff.businessId, "createdAt" to FieldValue.serverTimestamp())).await()
     } else {
@@ -952,20 +1409,44 @@ class FirestoreSyncRepository(
       db.collection("users").document(userId).collection("businesses").get().await()
 
     for (bizDoc in bizSnap.documents) {
-      val remoteBiz = docToBusiness(bizDoc, userId) ?: continue
-      val localBiz = dao.getBusinessById(remoteBiz.id)
-      if (localBiz == null || (localBiz.syncStatus == SyncStatus.SYNCED && remoteBiz.clientUpdatedAtMs > localBiz.clientUpdatedAtMs)) {
-        dao.upsertBusiness(
-          if (localBiz != null) {
-            remoteBiz.copy(nextInvoiceNumber = maxOf(remoteBiz.nextInvoiceNumber, localBiz.nextInvoiceNumber))
-          } else remoteBiz
-        )
-        pulled++
-      } else if (localBiz.syncStatus != SyncStatus.SYNCED && remoteBiz.clientUpdatedAtMs > localBiz.clientUpdatedAtMs) {
-        conflicts++
-      }
+      val (bPulled, bConflicts) = pullBusinessDocument(userId, bizDoc, includeGrants = true)
+      pulled += bPulled
+      conflicts += bConflicts
+    }
+    return pulled to conflicts
+  }
 
-      val bizRef = bizDoc.reference
+  private suspend fun pullSingleBusiness(ownerUid: String, businessId: String): Pair<Int, Int> {
+    val bizDoc =
+      db.collection("users").document(ownerUid)
+        .collection("businesses").document(businessId)
+        .get()
+        .await()
+    if (!bizDoc.exists()) return 0 to 0
+    return pullBusinessDocument(ownerUid, bizDoc, includeGrants = false)
+  }
+
+  private suspend fun pullBusinessDocument(
+    userId: String,
+    bizDoc: DocumentSnapshot,
+    includeGrants: Boolean,
+  ): Pair<Int, Int> {
+    var pulled = 0
+    var conflicts = 0
+    val remoteBiz = docToBusiness(bizDoc, userId) ?: return 0 to 0
+    val localBiz = dao.getBusinessById(remoteBiz.id)
+    if (localBiz == null || (localBiz.syncStatus == SyncStatus.SYNCED && remoteBiz.clientUpdatedAtMs > localBiz.clientUpdatedAtMs)) {
+      dao.upsertBusiness(
+        if (localBiz != null) {
+          remoteBiz.copy(nextInvoiceNumber = maxOf(remoteBiz.nextInvoiceNumber, localBiz.nextInvoiceNumber))
+        } else remoteBiz
+      )
+      pulled++
+    } else if (localBiz.syncStatus != SyncStatus.SYNCED && remoteBiz.clientUpdatedAtMs > localBiz.clientUpdatedAtMs) {
+      conflicts++
+    }
+
+    val bizRef = bizDoc.reference
 
       for (doc in bizRef.collection("categories").get().await().documents) {
         val remote = docToCategory(doc, userId, remoteBiz.id) ?: continue
@@ -1175,7 +1656,28 @@ class FirestoreSyncRepository(
           pulled++
         }
       }
-    }
+
+      // Owner syncs staffGrants so local staffMembers reflect linked remote Google UIDs
+      if (includeGrants) {
+        val grants = bizRef.collection("staffGrants").get().await().documents
+        for (grantDoc in grants) {
+          val gStaffId = grantDoc.getString("staffId") ?: continue
+          val gActive = grantDoc.getBoolean("active") == true
+          val gEmail = grantDoc.getString("email").orEmpty()
+          val gUid = if (gActive) grantDoc.id else ""
+          val localStaff = dao.getStaffMemberById(gStaffId)
+          if (localStaff != null && (localStaff.linkedUid != gUid || (gEmail.isNotBlank() && localStaff.email.isBlank()))) {
+            dao.upsertStaffMember(
+              localStaff.copy(
+                linkedUid = gUid,
+                email = localStaff.email.ifBlank { gEmail },
+                syncStatus = SyncStatus.PENDING_UPSERT,
+                clientUpdatedAtMs = System.currentTimeMillis(),
+              )
+            )
+          }
+        }
+      }
     return pulled to conflicts
   }
 
@@ -1245,6 +1747,7 @@ class FirestoreSyncRepository(
       notes = doc.getString("notes") ?: "",
       contactPerson = doc.getString("contactPerson") ?: "",
       customFieldsJson = doc.getString("customFieldsJson") ?: "",
+      lastRemindedAtMs = doc.getLong("lastRemindedAtMs"),
     )
   }
 
@@ -1556,6 +2059,9 @@ class FirestoreSyncRepository(
       active = doc.getBoolean("active") ?: true,
       dailyRatePaise = doc.getLong("dailyRatePaise") ?: 0L,
       salaryCycle = doc.getString("salaryCycle") ?: "MONTHLY",
+      email = doc.getString("email") ?: "",
+      linkedUid = doc.getString("linkedUid") ?: "",
+      inviteCode = doc.getString("inviteCode") ?: "",
       deleted = doc.getBoolean("deleted") ?: false,
       syncStatus = SyncStatus.SYNCED,
       clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,

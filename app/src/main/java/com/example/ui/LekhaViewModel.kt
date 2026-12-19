@@ -16,6 +16,7 @@ import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
 import com.example.data.local.ItemSerialEntity
+import com.example.data.local.JoinedBusinessEntity
 import com.example.data.local.LekhaDao
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyItemPriceEntity
@@ -116,7 +117,11 @@ class LekhaViewModel(
   val fxRates: StateFlow<Map<String, Double>> = _fxRates.asStateFlow()
 
   val businesses: StateFlow<List<BusinessEntity>> =
-    dao.observeBusinesses(currentUserId)
+    dao.observeAccessibleBusinesses(currentUserId)
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val joinedBusinesses: StateFlow<List<JoinedBusinessEntity>> =
+    dao.observeJoinedBusinesses(currentUserId)
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val activeBusiness: StateFlow<BusinessEntity?> =
@@ -124,177 +129,190 @@ class LekhaViewModel(
       list.firstOrNull { it.id == savedId } ?: list.firstOrNull()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+  val activeJoinedBusiness: StateFlow<JoinedBusinessEntity?> =
+    combine(activeBusiness, joinedBusinesses) { biz, joined ->
+      if (biz == null || biz.userId == currentUserId) null
+      else joined.firstOrNull { it.businessId == biz.id && it.active }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+  val isJoinedStaffDevice: StateFlow<Boolean> =
+    activeBusiness
+      .map { biz -> biz != null && biz.userId != currentUserId }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
   val lastSyncMs: StateFlow<Long> =
     prefs.lastSyncMs(currentUserId)
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0L)
 
   private val activeBusinessIdFlow: Flow<String?> = activeBusiness.map { it?.id }
+  private val activeBusinessScopeFlow: Flow<Pair<String, String>?> =
+    activeBusiness.map { biz -> biz?.let { it.userId to it.id } }
 
   private val rawParties: StateFlow<List<PartyEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeParties(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeParties(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val items: StateFlow<List<ItemEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeItems(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeItems(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val invoices: StateFlow<List<InvoiceWithLines>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeInvoices(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeInvoices(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val deletedInvoices: StateFlow<List<InvoiceWithLines>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeDeletedInvoices(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeDeletedInvoices(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val payments: StateFlow<List<PaymentEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observePayments(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observePayments(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val categories: StateFlow<List<CategoryEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeCategories(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeCategories(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val godowns: StateFlow<List<GodownEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeGodowns(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeGodowns(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val itemGodownStocks: StateFlow<List<ItemGodownStockEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeItemGodownStocks(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeItemGodownStocks(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val stockMovements: StateFlow<List<StockMovementEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeStockMovements(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeStockMovements(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val itemSerials: StateFlow<List<ItemSerialEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeItemSerials(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeItemSerials(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val partyItemPrices: StateFlow<List<PartyItemPriceEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observePartyItemPrices(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observePartyItemPrices(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val bankAccounts: StateFlow<List<BankAccountEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeBankAccounts(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeBankAccounts(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val cashBankTxns: StateFlow<List<CashBankTxnEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeCashBankTxns(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeCashBankTxns(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val expenses: StateFlow<List<ExpenseEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeExpenses(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeExpenses(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val partyReminders: StateFlow<List<PartyReminderEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observePartyReminders(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observePartyReminders(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val recurringTemplates: StateFlow<List<RecurringTemplateEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeRecurringTemplates(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeRecurringTemplates(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val staffMembers: StateFlow<List<StaffMemberEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeStaffMembers(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeStaffMembers(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val auditLogs: StateFlow<List<AuditLogEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeAuditLogs(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeAuditLogs(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val staffAttendance: StateFlow<List<StaffAttendanceEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeStaffAttendance(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeStaffAttendance(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val staffSalaryPayments: StateFlow<List<StaffSalaryPaymentEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeStaffSalaryPayments(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeStaffSalaryPayments(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val partyAddresses: StateFlow<List<PartyAddressEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observePartyAddresses(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observePartyAddresses(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val itemVariants: StateFlow<List<ItemVariantEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeItemVariants(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeItemVariants(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val expenseLines: StateFlow<List<ExpenseLineEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeExpenseLines(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeExpenseLines(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val voucherSequences: StateFlow<List<VoucherSequenceEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeVoucherSequences(currentUserId, bizId)
+    activeBusinessScopeFlow
+      .flatMapLatest { scope ->
+        if (scope == null) flowOf(emptyList()) else dao.observeVoucherSequences(scope.first, scope.second)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -331,14 +349,28 @@ class LekhaViewModel(
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
   val activeStaffMember: StateFlow<StaffMemberEntity?> =
-    combine(staffMembers, activeStaffId) { list, id ->
-      if (id.isNullOrBlank()) null else list.firstOrNull { it.id == id && it.active }
+    combine(staffMembers, activeStaffId, activeJoinedBusiness) { list, id, joined ->
+      if (joined != null) {
+        list.firstOrNull { it.id == joined.staffId }
+          ?: StaffMemberEntity(
+            id = joined.staffId,
+            userId = joined.ownerUid,
+            businessId = joined.businessId,
+            name = joined.staffName,
+            role = joined.role,
+            active = joined.active,
+            linkedUid = currentUserId,
+            inviteCode = joined.inviteCode,
+          )
+      } else if (id.isNullOrBlank()) null
+      else list.firstOrNull { it.id == id && it.active }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
   val activeStaffRole: StateFlow<StaffRole> =
-    activeStaffMember
-      .map { staff -> StaffRole.fromCode(staff?.role) }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), StaffRole.ADMIN)
+    combine(activeJoinedBusiness, activeStaffMember) { joined, staff ->
+      if (joined != null) StaffRole.fromCode(joined.role)
+      else StaffRole.fromCode(staff?.role)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), StaffRole.ADMIN)
 
   val partiesWithBalance: StateFlow<List<PartyWithBalance>> =
     combine(rawParties, invoices, payments) { partyList, invList, payList ->
@@ -532,6 +564,7 @@ class LekhaViewModel(
     val state = IndianStates.findByCode(stateCode) ?: IndianStates.findByCode("27")!!
     viewModelScope.launch {
       val existing = existingId?.let { dao.getBusinessById(it) }
+      val ownerUid = existing?.userId ?: currentUserId
       val id = existingId ?: LekhaDao.newId()
       val now = System.currentTimeMillis()
       val refCode =
@@ -545,9 +578,9 @@ class LekhaViewModel(
           existing?.customFieldsConfigJson.orEmpty()
         }
       val entity =
-        (existing ?: BusinessEntity(id = id, userId = currentUserId, legalName = cleanName)).copy(
+        (existing ?: BusinessEntity(id = id, userId = ownerUid, legalName = cleanName)).copy(
           id = id,
-          userId = currentUserId,
+          userId = ownerUid,
           legalName = cleanName.take(120),
           tradeName = tradeName.trim().take(120),
           phone = phone.trim().take(20),
@@ -576,7 +609,7 @@ class LekhaViewModel(
         dao.upsertBankAccount(
           BankAccountEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = ownerUid,
             businessId = id,
             accountType = "CASH",
             aliasName = "Cash in Hand",
@@ -587,7 +620,7 @@ class LekhaViewModel(
         dao.upsertGodown(
           GodownEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = ownerUid,
             businessId = id,
             name = "Main Godown",
             isDefault = true,
@@ -598,7 +631,7 @@ class LekhaViewModel(
           dao.upsertItem(
             ItemEntity(
               id = LekhaDao.newId(),
-              userId = currentUserId,
+              userId = ownerUid,
               businessId = id,
               name = t.name,
               itemType = if (t.isService) "SERVICE" else "PRODUCT",
@@ -705,8 +738,8 @@ class LekhaViewModel(
 
   fun resetActiveBusinessData(onDone: () -> Unit = {}) {
     val biz = activeBusiness.value ?: return
-    if (!activeStaffRole.value.canManageBusinessSettings) {
-      _snackbarMessage.value = "Only Admin/Owner can reset business data"
+    if (biz.userId != currentUserId || !activeStaffRole.value.canManageBusinessSettings) {
+      _snackbarMessage.value = "Only the Business Owner can reset business data"
       return
     }
     viewModelScope.launch {
@@ -715,7 +748,7 @@ class LekhaViewModel(
       dao.upsertBankAccount(
         BankAccountEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           accountType = "CASH",
           aliasName = "Cash in Hand",
@@ -726,7 +759,7 @@ class LekhaViewModel(
       dao.upsertGodown(
         GodownEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           name = "Main Godown",
           isDefault = true,
@@ -757,7 +790,7 @@ class LekhaViewModel(
         dao.upsertVoucherSequence(
           VoucherSequenceEntity(
             id = "${biz.id}:${vt.code}:$fy",
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             voucherType = vt.code,
             fiscalYear = fy,
@@ -816,9 +849,9 @@ class LekhaViewModel(
     viewModelScope.launch {
       val existing = existingId?.let { dao.getPartyById(it) }
       val party =
-        (existing ?: PartyEntity(id = existingId ?: LekhaDao.newId(), userId = currentUserId, businessId = biz.id, name = cleanName)).copy(
+        (existing ?: PartyEntity(id = existingId ?: LekhaDao.newId(), userId = biz.userId, businessId = biz.id, name = cleanName)).copy(
           id = existingId ?: existing?.id ?: LekhaDao.newId(),
-          userId = currentUserId,
+          userId = existing?.userId ?: biz.userId,
           businessId = biz.id,
           name = cleanName.take(120),
           partyType = partyType,
@@ -903,9 +936,9 @@ class LekhaViewModel(
     viewModelScope.launch {
       val existing = existingId?.let { dao.getItemById(it) }
       val item =
-        (existing ?: ItemEntity(id = existingId ?: LekhaDao.newId(), userId = currentUserId, businessId = biz.id, name = cleanName)).copy(
+        (existing ?: ItemEntity(id = existingId ?: LekhaDao.newId(), userId = biz.userId, businessId = biz.id, name = cleanName)).copy(
           id = existingId ?: existing?.id ?: LekhaDao.newId(),
-          userId = currentUserId,
+          userId = existing?.userId ?: biz.userId,
           businessId = biz.id,
           name = cleanName.take(120),
           itemType = itemType,
@@ -971,7 +1004,7 @@ class LekhaViewModel(
         dao.upsertItemGodownStock(
           ItemGodownStockEntity(
             id = gStock?.id ?: LekhaDao.newId(),
-            userId = currentUserId,
+            userId = item.userId,
             businessId = item.businessId,
             itemId = item.id,
             godownId = godownId,
@@ -984,7 +1017,7 @@ class LekhaViewModel(
       dao.upsertStockMovement(
         StockMovementEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = item.userId,
           businessId = item.businessId,
           itemId = item.id,
           godownId = godownId,
@@ -1179,7 +1212,7 @@ class LekhaViewModel(
         dao.upsertVoucherSequence(
           VoucherSequenceEntity(
             id = seqId,
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             voucherType = voucherType.code,
             fiscalYear = fy,
@@ -1195,7 +1228,7 @@ class LekhaViewModel(
         dao.upsertVoucherSequence(
           VoucherSequenceEntity(
             id = seqId,
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             voucherType = voucherType.code,
             fiscalYear = fy,
@@ -1216,7 +1249,7 @@ class LekhaViewModel(
       val invEntity =
         InvoiceEntity(
           id = invId,
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           partyId = party.id,
           partyName = party.name,
@@ -1300,7 +1333,7 @@ class LekhaViewModel(
         if (requestedPaid > 0L) {
           PaymentEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             partyId = party.id,
             partyName = party.name,
@@ -1633,7 +1666,7 @@ class LekhaViewModel(
       val payment =
         PaymentEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           partyId = party.id,
           partyName = party.name,
@@ -1700,7 +1733,7 @@ class LekhaViewModel(
       val payment =
         PaymentEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           partyId = party.id,
           partyName = party.name,
@@ -1761,17 +1794,15 @@ class LekhaViewModel(
   }
 
   fun purgeFromRecycleBin(invoiceId: String) {
-    if (!activeStaffRole.value.canDeleteOrReset) {
-      _snackbarMessage.value = "Only Admin or Manager can permanently delete vouchers"
+    val biz = activeBusiness.value ?: return
+    if (biz.userId != currentUserId || !activeStaffRole.value.canDeleteOrReset) {
+      _snackbarMessage.value = "Only the Business Owner can permanently delete vouchers"
       return
     }
     viewModelScope.launch {
-      val bizId = activeBusiness.value?.id.orEmpty()
       dao.hardDeleteInvoice(invoiceId)
-      if (bizId.isNotBlank()) {
-        syncRepo.deleteRemoteInvoice(currentUserId, bizId, invoiceId)
-        recordAuditInternal(bizId, "PURGE_VOUCHER", "Invoice", invoiceId, "Permanently purged")
-      }
+      syncRepo.deleteRemoteInvoice(biz.userId, biz.id, invoiceId)
+      recordAuditInternal(biz.id, "PURGE_VOUCHER", "Invoice", invoiceId, "Permanently purged")
       _snackbarMessage.value = "Permanently deleted from device & cloud"
     }
   }
@@ -1784,7 +1815,7 @@ class LekhaViewModel(
       dao.upsertCategory(
         CategoryEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           name = clean.take(60),
           categoryType = categoryType,
@@ -1833,7 +1864,7 @@ class LekhaViewModel(
       dao.upsertGodown(
         GodownEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           name = clean.take(80),
           address = address.trim().take(200),
@@ -1983,7 +2014,7 @@ class LekhaViewModel(
         dao.recordCashBankTxnAtomically(
           CashBankTxnEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             accountId = loanAccount.id,
             counterAccountId = sourceAccountId,
@@ -2000,7 +2031,7 @@ class LekhaViewModel(
         dao.recordExpenseAtomically(
           ExpenseEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             expenseNumber = expNum,
             categoryName = "Bank & Loan Interest",
@@ -2018,7 +2049,7 @@ class LekhaViewModel(
         dao.recordCashBankTxnAtomically(
           CashBankTxnEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             accountId = sourceAccountId,
             counterAccountId = loanAccount.id,
@@ -2038,7 +2069,7 @@ class LekhaViewModel(
   fun transferGodownStock(itemId: String, fromGodownId: String, toGodownId: String, qtyMilli: Long, remarks: String) {
     val biz = activeBusiness.value ?: return
     viewModelScope.launch {
-      dao.transferGodownStockAtomically(currentUserId, biz.id, itemId, fromGodownId, toGodownId, qtyMilli, remarks)
+      dao.transferGodownStockAtomically(biz.userId, biz.id, itemId, fromGodownId, toGodownId, qtyMilli, remarks)
       syncNow(silent = true)
       _snackbarMessage.value = "Stock transferred between godowns"
     }
@@ -2051,7 +2082,7 @@ class LekhaViewModel(
       dao.upsertPartyItemPrice(
         PartyItemPriceEntity(
           id = existing?.id ?: LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           partyId = partyId,
           itemId = itemId,
@@ -2089,7 +2120,7 @@ class LekhaViewModel(
       dao.upsertBankAccount(
         BankAccountEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           accountType = accountType,
           aliasName = clean.take(80),
@@ -2175,7 +2206,7 @@ class LekhaViewModel(
       dao.recordCashBankTxnAtomically(
         CashBankTxnEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           accountId = accountId,
           counterAccountId = counterAccountId,
@@ -2212,7 +2243,7 @@ class LekhaViewModel(
       dao.recordExpenseAtomically(
         ExpenseEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           expenseNumber = num,
           categoryName = categoryName.trim().ifBlank { "General Expense" }.take(80),
@@ -2246,7 +2277,7 @@ class LekhaViewModel(
       dao.upsertPartyReminder(
         PartyReminderEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           partyId = party.id,
           partyName = party.name,
@@ -2256,6 +2287,19 @@ class LekhaViewModel(
         )
       )
       _snackbarMessage.value = "Follow-up reminder saved"
+    }
+  }
+
+  fun markPartyReminded(partyId: String) {
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      dao.markPartyReminded(
+        partyId = partyId,
+        remindedAtMs = now,
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        updatedAtMs = now,
+      )
+      syncNow(silent = true)
     }
   }
 
@@ -2276,7 +2320,7 @@ class LekhaViewModel(
         dao.upsertParty(
           PartyEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             name = c.name.take(120),
             partyType = "CUSTOMER",
@@ -2295,7 +2339,7 @@ class LekhaViewModel(
   fun importItemsCsv(csvText: String) {
     val biz = activeBusiness.value ?: return
     viewModelScope.launch {
-      val parsed = BackupAndImportManager.parseItemsCsv(csvText, currentUserId, biz.id)
+      val parsed = BackupAndImportManager.parseItemsCsv(csvText, biz.userId, biz.id)
       parsed.forEach { dao.upsertItem(it) }
       syncNow(silent = true)
       _snackbarMessage.value = "Imported ${parsed.size} items from CSV"
@@ -2305,7 +2349,7 @@ class LekhaViewModel(
   fun importPartiesCsv(csvText: String) {
     val biz = activeBusiness.value ?: return
     viewModelScope.launch {
-      val parsed = BackupAndImportManager.parsePartiesCsv(csvText, currentUserId, biz.id, biz.stateCode)
+      val parsed = BackupAndImportManager.parsePartiesCsv(csvText, biz.userId, biz.id, biz.stateCode)
       parsed.forEach { dao.upsertParty(it) }
       syncNow(silent = true)
       _snackbarMessage.value = "Imported ${parsed.size} parties from CSV"
@@ -2344,7 +2388,7 @@ class LekhaViewModel(
   fun restoreFromJsonBackup(jsonText: String) {
     val biz = activeBusiness.value ?: return
     viewModelScope.launch {
-      BackupAndImportManager.restoreFullBackupJson(jsonText, currentUserId, biz, dao).fold(
+      BackupAndImportManager.restoreFullBackupJson(jsonText, biz.userId, biz, dao).fold(
         onSuccess = { sum ->
           syncNow(silent = true)
           _snackbarMessage.value =
@@ -2377,7 +2421,7 @@ class LekhaViewModel(
       val tpl =
         RecurringTemplateEntity(
           id = existingId ?: LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           title = title.trim().take(120),
           partyId = party.id,
@@ -2434,7 +2478,7 @@ class LekhaViewModel(
     }
   }
 
-  // Staff Roles & Audit Trail (M-J01, M-J02, M-J03)
+  // Staff Roles & Audit Trail (M-J01, M-J02, M-J03) + Zero-Cost Multi-Phone Sync
   fun saveStaffMember(
     existing: StaffMemberEntity?,
     name: String,
@@ -2443,6 +2487,7 @@ class LekhaViewModel(
     pin: String,
     dailyRatePaise: Long = existing?.dailyRatePaise ?: 0L,
     salaryCycle: String = existing?.salaryCycle ?: "MONTHLY",
+    email: String = existing?.email ?: "",
   ) {
     val biz = activeBusiness.value ?: return
     if (!activeStaffRole.value.canManageStaff) {
@@ -2458,9 +2503,11 @@ class LekhaViewModel(
       val now = System.currentTimeMillis()
       val hash = if (pin.isNotBlank()) PinSecurityHelper.hashPin(pin) else existing?.pinHash.orEmpty()
       val staff =
-        (existing ?: StaffMemberEntity(id = LekhaDao.newId(), userId = currentUserId, businessId = biz.id, name = cleanName)).copy(
+        (existing ?: StaffMemberEntity(id = LekhaDao.newId(), userId = biz.userId, businessId = biz.id, name = cleanName)).copy(
+          userId = existing?.userId ?: biz.userId,
           name = cleanName.take(100),
           phone = phone.trim().take(20),
+          email = email.trim().take(200),
           role = role.code,
           pinHash = hash,
           active = true,
@@ -2476,12 +2523,83 @@ class LekhaViewModel(
     }
   }
 
+  fun generateStaffInvite(
+    staff: StaffMemberEntity,
+    targetEmail: String,
+    onCodeReady: (String) -> Unit,
+  ) {
+    val biz = activeBusiness.value ?: return
+    if (biz.userId != currentUserId) {
+      _snackbarMessage.value = "Only the Business Owner can invite staff phones"
+      return
+    }
+    viewModelScope.launch {
+      syncRepo.createStaffInvite(biz, staff, targetEmail).fold(
+        onSuccess = { code ->
+          _snackbarMessage.value = "Invite code $code ready"
+          onCodeReady(code)
+        },
+        onFailure = { e ->
+          _snackbarMessage.value = e.localizedMessage ?: "Failed to create invite code"
+        },
+      )
+    }
+  }
+
+  fun revokeStaffRemoteAccess(staff: StaffMemberEntity) {
+    val biz = activeBusiness.value ?: return
+    if (biz.userId != currentUserId) {
+      _snackbarMessage.value = "Only the Business Owner can revoke phone access"
+      return
+    }
+    viewModelScope.launch {
+      syncRepo.revokeStaffRemoteAccess(biz, staff).fold(
+        onSuccess = {
+          recordAuditInternal(biz.id, "REVOKE_STAFF_PHONE", "Staff", staff.id, "Revoked phone sync for ${staff.name}")
+          _snackbarMessage.value = "Remote phone access revoked for ${staff.name}"
+        },
+        onFailure = { e ->
+          _snackbarMessage.value = e.localizedMessage ?: "Failed to revoke access"
+        },
+      )
+    }
+  }
+
+  fun joinBusinessWithCode(code: String, onJoined: () -> Unit = {}) {
+    val clean = code.trim().uppercase()
+    if (clean.isEmpty()) {
+      _snackbarMessage.value = "Enter an invite code"
+      return
+    }
+    viewModelScope.launch {
+      _syncState.value = SyncUiState.Syncing
+      syncRepo.joinBusinessByInviteCode(clean).fold(
+        onSuccess = { joined ->
+          prefs.setActiveBusinessId(currentUserId, joined.businessId)
+          syncRepo.ensureUserProfile(currentUserId, joined.businessId)
+          _snackbarMessage.value = "Joined ${joined.businessName} as ${StaffRole.fromCode(joined.role).label}"
+          _syncState.value = SyncUiState.Idle
+          onJoined()
+        },
+        onFailure = { e ->
+          _syncState.value = SyncUiState.OfflineOrError(e.localizedMessage ?: "Join failed")
+          _snackbarMessage.value = e.localizedMessage ?: "Could not join business"
+        },
+      )
+    }
+  }
+
   fun deleteStaffMember(staff: StaffMemberEntity) {
     val biz = activeBusiness.value ?: return
     if (!activeStaffRole.value.canManageStaff) return
     viewModelScope.launch {
+      if (biz.userId == currentUserId && (staff.linkedUid.isNotBlank() || staff.inviteCode.isNotBlank())) {
+        syncRepo.revokeStaffRemoteAccess(biz, staff)
+      }
       dao.upsertStaffMember(
         staff.copy(
+          linkedUid = "",
+          inviteCode = "",
           deleted = true,
           active = false,
           syncStatus = SyncStatus.PENDING_UPSERT,
@@ -2499,6 +2617,11 @@ class LekhaViewModel(
 
   fun switchStaff(staff: StaffMemberEntity?, enteredPin: String, onResult: (Boolean) -> Unit = {}) {
     val biz = activeBusiness.value ?: return
+    if (isJoinedStaffDevice.value) {
+      _snackbarMessage.value = "Operator role is locked by the Business Owner on this phone"
+      onResult(false)
+      return
+    }
     viewModelScope.launch {
       if (staff == null) {
         // Switching back to Admin / Owner requires business PIN if configured
@@ -2545,7 +2668,7 @@ class LekhaViewModel(
       dao.upsertStaffAttendance(
         StaffAttendanceEntity(
           id = existing?.id ?: LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           staffId = staff.id,
           staffName = staff.name,
@@ -2577,7 +2700,7 @@ class LekhaViewModel(
           dao.upsertStaffAttendance(
             StaffAttendanceEntity(
               id = LekhaDao.newId(),
-              userId = currentUserId,
+              userId = biz.userId,
               businessId = biz.id,
               staffId = member.id,
               staffName = member.name,
@@ -2614,7 +2737,7 @@ class LekhaViewModel(
       dao.upsertStaffSalaryPayment(
         StaffSalaryPaymentEntity(
           id = id,
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           staffId = staff.id,
           staffName = staff.name,
@@ -2643,7 +2766,7 @@ class LekhaViewModel(
           dao.upsertCashBankTxn(
             CashBankTxnEntity(
               id = LekhaDao.newId(),
-              userId = currentUserId,
+              userId = biz.userId,
               businessId = biz.id,
               accountId = acc.id,
               txnType = "REDUCE",
@@ -2761,7 +2884,7 @@ class LekhaViewModel(
       dao.upsertItemSerial(
         ItemSerialEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           itemId = itemId,
           godownId = "",
@@ -2794,7 +2917,7 @@ class LekhaViewModel(
       dao.upsertPartyAddress(
         PartyAddressEntity(
           id = existingId ?: LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           partyId = partyId,
           label = label.trim().ifBlank { "Branch" }.take(60),
@@ -2838,7 +2961,7 @@ class LekhaViewModel(
       dao.upsertItemVariant(
         (existing ?: ItemVariantEntity(
           id = LekhaDao.newId(),
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           itemId = itemId,
           variantName = variantName.trim().take(80),
@@ -2904,7 +3027,7 @@ class LekhaViewModel(
         dao.upsertExpenseLine(
           ExpenseLineEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             expenseId = existingExpense.id,
             itemName = lineName.trim().take(100),
@@ -2956,7 +3079,7 @@ class LekhaViewModel(
       dao.recordExpenseAtomically(
         ExpenseEntity(
           id = expId,
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           expenseNumber = num,
           categoryName = categoryName.trim().ifBlank { "General Expense" }.take(80),
@@ -2976,7 +3099,7 @@ class LekhaViewModel(
         dao.upsertExpenseLine(
           ExpenseLineEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             expenseId = expId,
             itemName = lineName.trim().take(100),
@@ -3033,7 +3156,7 @@ class LekhaViewModel(
       dao.upsertVoucherSequence(
         VoucherSequenceEntity(
           id = seqId,
-          userId = currentUserId,
+          userId = biz.userId,
           businessId = biz.id,
           voucherType = voucherType.code,
           fiscalYear = fy,
@@ -3067,7 +3190,7 @@ class LekhaViewModel(
       for ((itemId, qtyM) in transfers) {
         if (qtyM > 0L) {
           dao.transferGodownStockAtomically(
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             itemId = itemId,
             fromGodownId = fromGodownId,
@@ -3096,7 +3219,7 @@ class LekhaViewModel(
         dao.upsertItem(
           ItemEntity(
             id = LekhaDao.newId(),
-            userId = currentUserId,
+            userId = biz.userId,
             businessId = biz.id,
             name = t.name,
             itemType = if (t.isService) "SERVICE" else "PRODUCT",
@@ -3125,10 +3248,11 @@ class LekhaViewModel(
   ) {
     val actor = activeStaffMember.value?.name ?: "Owner (Admin)"
     val staffId = activeStaffMember.value?.id.orEmpty()
+    val ownerUid = activeBusiness.value?.userId ?: currentUserId
     dao.upsertAuditLog(
       AuditLogEntity(
         id = LekhaDao.newId(),
-        userId = currentUserId,
+        userId = ownerUid,
         businessId = businessId,
         staffId = staffId,
         staffName = actor,

@@ -81,6 +81,7 @@ data class PartyEntity(
   val notes: String = "",
   val contactPerson: String = "",
   val customFieldsJson: String = "",
+  val lastRemindedAtMs: Long? = null,
 )
 
 @Entity(
@@ -520,6 +521,9 @@ data class StaffMemberEntity(
   val active: Boolean = true,
   val dailyRatePaise: Long = 0L,
   val salaryCycle: String = "MONTHLY",
+  val email: String = "",
+  val linkedUid: String = "",
+  val inviteCode: String = "",
   val deleted: Boolean = false,
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
@@ -652,4 +656,23 @@ data class ExpenseLineEntity(
   val deleted: Boolean = false,
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),
+)
+
+/** Remote businesses joined by this authenticated user via a staff invite code. */
+@Entity(
+  tableName = "joined_businesses",
+  indices = [Index("staffUid"), Index("businessId")],
+)
+data class JoinedBusinessEntity(
+  @PrimaryKey val id: String, // "$staffUid:$businessId"
+  val staffUid: String,
+  val ownerUid: String,
+  val businessId: String,
+  val businessName: String = "",
+  val staffId: String = "",
+  val staffName: String = "",
+  val role: String = "CASHIER",
+  val inviteCode: String = "",
+  val active: Boolean = true,
+  val joinedAtMs: Long = System.currentTimeMillis(),
 )

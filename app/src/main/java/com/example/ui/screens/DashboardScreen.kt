@@ -140,6 +140,7 @@ fun DashboardScreen(
   canViewFinancials: Boolean = true,
   dueChequesTodayCount: Int = 0,
   dueRemindersCount: Int = 0,
+  onMarkReminded: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -756,7 +757,10 @@ fun DashboardScreen(
               }
               if (duePaise > 0L && invParty != null && inv.status != "CANCELLED") {
                 IconButton(
-                  onClick = { InvoicePdfGenerator.sharePaymentReminder(context, activeBusiness, invParty, duePaise) },
+                  onClick = {
+                    InvoicePdfGenerator.sharePaymentReminder(context, activeBusiness, invParty, duePaise)
+                    onMarkReminded(invParty.id)
+                  },
                   modifier = Modifier.testTag("dash_remind_${inv.invoiceNumber}"),
                 ) {
                   Icon(Icons.Filled.Share, contentDescription = "WhatsApp Reminder", tint = MaterialTheme.colorScheme.primary)

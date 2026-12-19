@@ -129,7 +129,7 @@ fun ToolsHubScreen(
       add(ToolEntry(strings.posCounterLabel, "Fast retail counter checkout with quick items & UPI", Icons.Filled.PointOfSale, onOpenPosCounter))
       add(ToolEntry(strings.reports, "P&L, Balance Sheet, GSTR-1/2/3B, HSN, Ageing, Excel & Tally", Icons.Filled.Assessment, onOpenReports))
       if (staffRole.canViewFinancialReports) {
-        add(ToolEntry("CA & Auditor Export Pack", "One-click GSTR-1, GSTR-3B, Daybook & Ledger ZIP for CA", Icons.Filled.Assessment, onOpenCaExport))
+        add(ToolEntry(strings.caExportPackTitle, strings.caExportPackSubtitle, Icons.Filled.Assessment, onOpenCaExport))
         add(ToolEntry(strings.cashAndBank, "Accounts, Loans, IFSC lookup, CSV Recon & Cheques", Icons.Filled.AccountBalance, onOpenCashBank))
       }
       if (staffRole.canRecordPaymentsAndExpenses) {
@@ -141,23 +141,23 @@ fun ToolsHubScreen(
         add(ToolEntry(strings.voiceBill, "Speak party, items & rates hands-free", Icons.Filled.Mic, onOpenVoiceBill))
         add(ToolEntry(strings.scanBill, "Extract GSTIN, bill # & items from photo", Icons.Filled.DocumentScanner, onOpenOcrScan))
       }
-      add(ToolEntry("Bulk Payment Reminders", "Send WhatsApp & UPI collection reminders fast", Icons.Filled.Campaign, onOpenBulkReminders))
+      add(ToolEntry(strings.bulkPaymentRemindersTitle, strings.bulkPaymentRemindersSubtitle, Icons.Filled.Campaign, onOpenBulkReminders))
       add(ToolEntry(strings.businessCardLabel, "Digital visiting card & festival greetings with UPI QR", Icons.Filled.Badge, onOpenBusinessCard))
       add(ToolEntry(strings.productCatalogueLabel, "Generate & share item price catalogue PDF", Icons.AutoMirrored.Filled.MenuBook, onShareCataloguePdf))
       if (staffRole.canManageStaff) {
         add(ToolEntry("${strings.staffAndRolesLabel} ($staffRoleLabel)", "Multi-user PIN roles & tamper-evident audit log", Icons.Filled.Groups, onOpenStaffAndAudit))
-        add(ToolEntry("Staff Attendance & Payroll", "Daily attendance register, overtime, advances & payslip PDF", Icons.Filled.Badge, onOpenStaffAttendance))
+        add(ToolEntry(strings.staffAttendanceTitle, strings.staffAttendanceSubtitle, Icons.Filled.Badge, onOpenStaffAttendance))
       }
-      add(ToolEntry("Loyalty & Rewards", "Customer reward points pool & top customer leaderboard", Icons.Filled.CardGiftcard, onOpenLoyalty))
-      add(ToolEntry("GST Rate & HSN Finder", "Searchable HSN/SAC codes & GST slab directory", Icons.Filled.Percent, onOpenGstFinder))
+      add(ToolEntry(strings.loyaltyTitle, strings.loyaltySubtitle, Icons.Filled.CardGiftcard, onOpenLoyalty))
+      add(ToolEntry(strings.gstFinderTitle, strings.gstFinderSubtitle, Icons.Filled.Percent, onOpenGstFinder))
       if (staffRole.canManageBusinessSettings) {
-        add(ToolEntry("Invoice Settings & Preview", "Live invoice theme preview, prefixes, columns & T&C", Icons.Filled.Tune, onOpenInvoiceSettings))
+        add(ToolEntry(strings.invoiceSettingsTitle, strings.invoiceSettingsSubtitle, Icons.Filled.Tune, onOpenInvoiceSettings))
       }
       add(ToolEntry(strings.calculator, "Quick billing & +GST / -GST calculator", Icons.Filled.Calculate, onOpenCalculator))
       if (staffRole.canDeleteOrReset) {
-        add(ToolEntry("${strings.recycleBin} ($deletedCount)", "Recover or purge deleted bills & vouchers", Icons.Filled.RestoreFromTrash, onOpenRecycleBin))
+        add(ToolEntry("${strings.recycleBin} ($deletedCount)", strings.recycleBinSubtitle, Icons.Filled.RestoreFromTrash, onOpenRecycleBin))
       }
-      add(ToolEntry(strings.helpAndFaqLabel, "GST filing checklist, offline CSV guide & thermal print help", Icons.AutoMirrored.Filled.HelpOutline, onOpenHelp))
+      add(ToolEntry(strings.helpAndFaqLabel, strings.helpChecklistSubtitle, Icons.AutoMirrored.Filled.HelpOutline, onOpenHelp))
       add(ToolEntry(strings.settingsTitle, "Themes, Signature, PIN Lock, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings))
     }
 
@@ -180,12 +180,12 @@ fun ToolsHubScreen(
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(
-            "For You ✨",
+            strings.forYouTitle,
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onPrimary,
           )
           Text(
-            "GST billing, payroll, loyalty, reports, and smart business tools",
+            strings.forYouSubtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
           )

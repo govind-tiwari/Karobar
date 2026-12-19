@@ -140,7 +140,7 @@ fun InvoiceSettingsScreen(
       TopAppBar(
         title = { Text(strings.invoiceSettingsTitle) },
         navigationIcon = {
-          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
       )
@@ -231,7 +231,7 @@ fun InvoiceSettingsScreen(
       item {
         FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Theme & Accent Color", style = MaterialTheme.typography.titleMedium)
+            Text(strings.themeAccentTitle, style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
               paletteSwatches.forEach { hex ->
                 val swatch = Color(android.graphics.Color.parseColor(hex))
@@ -266,18 +266,18 @@ fun InvoiceSettingsScreen(
       item {
         FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Numbering & Terms", style = MaterialTheme.typography.titleMedium)
+            Text(strings.numberingTermsTitle, style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
               value = prefix,
               onValueChange = { prefix = it },
-              label = { Text("Invoice Prefix (e.g. INV)") },
+              label = { Text(strings.invoicePrefixLabel) },
               singleLine = true,
               modifier = Modifier.fillMaxWidth().testTag("invoice_prefix_input"),
             )
             OutlinedTextField(
               value = terms,
               onValueChange = { terms = it },
-              label = { Text("Terms & Conditions on Invoice") },
+              label = { Text(strings.termsConditionsLabel) },
               minLines = 2,
               modifier = Modifier.fillMaxWidth().testTag("invoice_terms_input"),
             )
@@ -288,7 +288,7 @@ fun InvoiceSettingsScreen(
       item {
         FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Voucher Prefixes & FY Series", style = MaterialTheme.typography.titleMedium)
+            Text(strings.voucherPrefixesTitle, style = MaterialTheme.typography.titleMedium)
             Text(
               "Customise starting number and FY prefix per voucher type.",
               style = MaterialTheme.typography.bodySmall,
@@ -372,7 +372,7 @@ fun InvoiceSettingsScreen(
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Icon(Icons.Filled.ViewColumn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-              Text("Custom Invoice Columns & POS", style = MaterialTheme.typography.titleMedium)
+              Text(strings.customColumnsTitle, style = MaterialTheme.typography.titleMedium)
             }
             Text(
               "Define up to 3 custom item columns printed on PDF invoices (e.g. Size, IMEI, Warranty).",
@@ -474,11 +474,11 @@ fun InvoiceSettingsScreen(
           },
           modifier = Modifier.testTag("save_voucher_prefix_btn"),
         ) {
-          Text("Save")
+          Text(strings.saveLabel)
         }
       },
       dismissButton = {
-        TextButton(onClick = { editingVoucherSeq = null }) { Text("Cancel") }
+        TextButton(onClick = { editingVoucherSeq = null }) { Text(strings.cancelLabel) }
       },
     )
   }

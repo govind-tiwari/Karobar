@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
@@ -175,6 +176,8 @@ fun SettingsScreen(
   onSaveCategory: ((name: String, categoryType: String) -> Unit)? = null,
   onRenameCategory: ((CategoryEntity, String) -> Unit)? = null,
   onDeleteCategory: ((CategoryEntity) -> Unit)? = null,
+  isJoinedStaffDevice: Boolean = false,
+  onJoinByCode: ((String) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -187,6 +190,8 @@ fun SettingsScreen(
   var showTemplateSettings by remember { mutableStateOf(false) }
   var showCategoryManager by remember { mutableStateOf(false) }
   var showHelpDialog by remember(openHelpTrigger) { mutableStateOf(openHelpTrigger > 0) }
+  var showJoinDialog by remember { mutableStateOf(false) }
+  var joinCodeInput by remember { mutableStateOf("") }
   val currentCustomCfg = remember(activeBusiness.customFieldsConfigJson) {
     BusinessConfigCodec.parseCustomConfig(activeBusiness.customFieldsConfigJson)
   }
@@ -276,7 +281,7 @@ fun SettingsScreen(
             ) {
               Icon(Icons.Filled.Edit, contentDescription = null)
               Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-              Text("Edit Profile")
+              Text(strings.editProfileLabel)
             }
             OutlinedButton(
               onClick = onAddBusiness,
@@ -285,7 +290,21 @@ fun SettingsScreen(
             ) {
               Icon(Icons.Filled.AddBusiness, contentDescription = null)
               Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-              Text("New Biz")
+              Text(strings.newBusinessLabel)
+            }
+          }
+          if (onJoinByCode != null) {
+            OutlinedButton(
+              onClick = {
+                joinCodeInput = ""
+                showJoinDialog = true
+              },
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().testTag("settings_join_business_btn"),
+            ) {
+              Icon(Icons.Filled.GroupAdd, contentDescription = null)
+              Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+              Text(strings.joinBusinessLabel)
             }
           }
         }
@@ -298,50 +317,50 @@ fun SettingsScreen(
       ) {
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.Tune,
-          title = "Invoice Settings",
-          subtitle = "Live preview, prefix, T&C, HSN & signature toggles",
+          title = strings.invoiceSettingsTitle,
+          subtitle = strings.invoiceSettingsSubtitle,
           onClick = onOpenInvoiceSettings,
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.Badge,
-          title = "Staff Attendance & Payroll",
-          subtitle = "Daily P/A/HD/PL register, overtime & payslip PDF",
+          title = strings.staffAttendanceTitle,
+          subtitle = strings.staffAttendanceSubtitle,
           onClick = onOpenStaffAttendance,
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.CardGiftcard,
-          title = "Loyalty & Rewards",
-          subtitle = "Customer points pool & leaderboard",
+          title = strings.loyaltyTitle,
+          subtitle = strings.loyaltySubtitle,
           onClick = onOpenLoyalty,
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.RestoreFromTrash,
-          title = "Recover Deleted Invoices",
-          subtitle = "Restore vouchers from Recycle Bin",
+          title = strings.recoverDeletedInvoicesLabel,
+          subtitle = strings.recycleBinSubtitle,
           onClick = onOpenRecycleBin,
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.Tune,
-          title = "Party & Item Template Settings",
-          subtitle = "Default credit days, low-stock threshold & custom fields",
+          title = strings.templateSettingsTitle,
+          subtitle = strings.templateSettingsSubtitle,
           onClick = { showTemplateSettings = true },
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
           icon = Icons.AutoMirrored.Filled.HelpOutline,
           title = strings.helpAndFaqLabel,
-          subtitle = "GST filing checklist, thermal print help & offline guide",
+          subtitle = strings.helpChecklistSubtitle,
           onClick = { showHelpDialog = true },
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.Percent,
-          title = "GST Rate & HSN Finder",
-          subtitle = "Search HSN/SAC codes & GST tax slabs offline",
+          title = strings.gstFinderTitle,
+          subtitle = strings.gstFinderSubtitle,
           onClick = onOpenGstFinder,
         )
       }
@@ -353,24 +372,24 @@ fun SettingsScreen(
       ) {
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.Notifications,
-          title = "Overdue Payment Alerts",
-          subtitle = "Alert when customer invoices pass due date",
+          title = strings.overdueAlertsTitle,
+          subtitle = strings.overdueAlertsSubtitle,
           checked = overdueAlertsEnabled,
           onCheckedChange = onToggleOverdueAlerts,
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.Notifications,
-          title = "Daily Sales Summary",
-          subtitle = "Daily end-of-day billing & collection digest",
+          title = strings.dailySummaryTitle,
+          subtitle = strings.dailySummarySubtitle,
           checked = dailySummaryEnabled,
           onCheckedChange = onToggleDailySummary,
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.Groups,
-          title = "Staff Attendance Reminder",
-          subtitle = "Daily reminder to mark team attendance",
+          title = strings.staffReminderTitle,
+          subtitle = strings.staffReminderSubtitle,
           checked = staffReminderEnabled,
           onCheckedChange = onToggleStaffReminder,
         )
@@ -388,7 +407,7 @@ fun SettingsScreen(
           modifier = Modifier.padding(16.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Text("Hybrid Cloud Sync & Backup", style = MaterialTheme.typography.titleMedium)
+          Text(strings.cloudSync, style = MaterialTheme.typography.titleMedium)
           Text(
             text = "Signed in as ${userEmail ?: "Google Account"}",
             style = MaterialTheme.typography.bodySmall,
@@ -415,7 +434,7 @@ fun SettingsScreen(
             ) {
               Icon(Icons.Filled.CloudSync, contentDescription = null)
               Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-              Text(if (syncState is SyncUiState.Syncing) "Syncing..." else "Sync Now")
+              Text(if (syncState is SyncUiState.Syncing) strings.syncingLabel else strings.syncNowLabel)
             }
             OutlinedButton(
               onClick = {
@@ -433,7 +452,7 @@ fun SettingsScreen(
             ) {
               Icon(Icons.Filled.Download, contentDescription = null)
               Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-              Text("Backup")
+              Text(strings.backupLabel)
             }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -444,7 +463,7 @@ fun SettingsScreen(
             ) {
               Icon(Icons.Filled.Restore, contentDescription = null)
               Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-              Text("Restore JSON")
+              Text(strings.restoreJsonLabel)
             }
             OutlinedButton(
               onClick = {
@@ -495,7 +514,7 @@ fun SettingsScreen(
           modifier = Modifier.padding(16.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Text("Invoice Branding & Print Style", style = MaterialTheme.typography.titleMedium)
+          Text(strings.invoiceBrandingTitle, style = MaterialTheme.typography.titleMedium)
           Text(
             "Theme: ${InvoiceTheme.fromId(activeBusiness.selectedThemeId).displayName} • Logo: ${if (activeBusiness.logoPath.isNotBlank()) "Added" else "None"} • Sign: ${if (activeBusiness.signaturePath.isNotBlank()) "Saved" else "None"}",
             style = MaterialTheme.typography.bodySmall,
@@ -534,7 +553,7 @@ fun SettingsScreen(
           modifier = Modifier.padding(16.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Text("Business Modules & Financial Year", style = MaterialTheme.typography.titleMedium)
+          Text(strings.businessModulesTitle, style = MaterialTheme.typography.titleMedium)
           Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("REGULAR" to "Regular GST", "COMPOSITION" to "Composition", "UNREGISTERED" to "Unregistered")
               .forEach { (code, label) ->
@@ -551,8 +570,8 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("Multi-Godown / Warehouse", style = MaterialTheme.typography.bodyMedium)
-              Text("Track stock across multiple warehouses", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(strings.multiGodownTitle, style = MaterialTheme.typography.bodyMedium)
+              Text(strings.multiGodownSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(
               checked = activeBusiness.isGodownEnabled,
@@ -621,7 +640,7 @@ fun SettingsScreen(
           OutlinedButton(onClick = { showCloseFyDialog = true }, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Filled.EventRepeat, contentDescription = null)
             Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-            Text("Close Financial Year & Reset Numbering")
+            Text(strings.closeFyLabel)
           }
           if (onSaveCategory != null) {
             OutlinedButton(
@@ -670,7 +689,7 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("Saved Bluetooth Printer", style = MaterialTheme.typography.bodyMedium)
+              Text(strings.savedPrinterLabel, style = MaterialTheme.typography.bodyMedium)
               Text(
                 printerMac.ifBlank { "None selected (choose at print time)" },
                 style = MaterialTheme.typography.bodySmall,
@@ -703,7 +722,7 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("Calculator Key Sound & Haptics", style = MaterialTheme.typography.bodyMedium)
+              Text(strings.calcSoundTitle, style = MaterialTheme.typography.bodyMedium)
               Text("Audible tap feedback in Smart Calculator", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(
@@ -731,7 +750,7 @@ fun SettingsScreen(
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Filled.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Column(modifier = Modifier.weight(1f)) {
-              Text("Biometric App Lock", style = MaterialTheme.typography.titleSmall)
+              Text(strings.biometricLockTitle, style = MaterialTheme.typography.titleSmall)
               Text(
                 if (BiometricLockHelper.isBiometricAvailable(context)) "Require fingerprint / device PIN on launch"
                 else "No device lock enrolled on this phone",
@@ -765,7 +784,7 @@ fun SettingsScreen(
           }
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.Filled.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Text("App Language", style = MaterialTheme.typography.titleSmall)
+            Text(strings.appLanguageLabel, style = MaterialTheme.typography.titleSmall)
           }
           SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             listOf("en" to "English", "hi" to "हिन्दी", "gu" to "ગુજરાતી", "hig" to "Hinglish")
@@ -824,7 +843,7 @@ fun SettingsScreen(
               singleLine = true,
               modifier = Modifier.weight(1f),
             )
-            OutlinedButton(onClick = { onUpdateReferredByCode(referredByDraft) }) { Text("Apply") }
+            OutlinedButton(onClick = { onUpdateReferredByCode(referredByDraft) }) { Text(strings.applyLabel) }
           }
         }
       }
@@ -841,7 +860,7 @@ fun SettingsScreen(
           modifier = Modifier.padding(16.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Text("Appearance", style = MaterialTheme.typography.titleMedium)
+          Text(strings.appearanceLabel, style = MaterialTheme.typography.titleMedium)
           SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             listOf("SYSTEM" to "System", "LIGHT" to "Light", "DARK" to "Dark")
               .forEachIndexed { idx, (key, label) ->
@@ -903,12 +922,12 @@ fun SettingsScreen(
       ) {
         Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
         Spacer(modifier = Modifier.padding(horizontal = 6.dp))
-        Text("Sign Out")
+        Text(strings.signOutLabel)
       }
       if (showSignOutConfirm) {
         AlertDialog(
           onDismissRequest = { showSignOutConfirm = false },
-          title = { Text("Sign Out of ${activeBusiness.legalName}?") },
+          title = { Text("${strings.signOutLabel} — ${activeBusiness.legalName}?") },
           text = {
             Text(
               if (pendingSyncCount > 0) {
@@ -925,10 +944,10 @@ fun SettingsScreen(
                 onSignOut()
               },
               modifier = Modifier.testTag("confirm_sign_out_btn"),
-            ) { Text("Sign Out") }
+            ) { Text(strings.signOutLabel) }
           },
           dismissButton = {
-            TextButton(onClick = { showSignOutConfirm = false }) { Text("Cancel") }
+            TextButton(onClick = { showSignOutConfirm = false }) { Text(strings.cancelLabel) }
           },
         )
       }
@@ -1288,7 +1307,7 @@ fun SettingsScreen(
           }
         }
       },
-      confirmButton = { TextButton(onClick = { showCategoryManager = false }) { Text("Close") } },
+      confirmButton = { TextButton(onClick = { showCategoryManager = false }) { Text(strings.closeLabel) } },
     )
     renamingCat?.let { target ->
       AlertDialog(
@@ -1314,8 +1333,38 @@ fun SettingsScreen(
             modifier = Modifier.testTag("cat_rename_confirm_btn"),
           ) { Text("Rename") }
         },
-        dismissButton = { TextButton(onClick = { renamingCat = null }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { renamingCat = null }) { Text(strings.cancelLabel) } },
       )
     }
+  }
+
+  if (showJoinDialog && onJoinByCode != null) {
+    AlertDialog(
+      onDismissRequest = { showJoinDialog = false },
+      title = { Text(strings.joinBusinessLabel) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("Enter the invite code shared by your Business Owner (e.g. LK-XXXXXX).", style = MaterialTheme.typography.bodySmall)
+          OutlinedTextField(
+            value = joinCodeInput,
+            onValueChange = { joinCodeInput = it.uppercase().take(16) },
+            label = { Text(strings.enterInviteCodeLabel) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("settings_join_code_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          enabled = joinCodeInput.isNotBlank(),
+          onClick = {
+            showJoinDialog = false
+            onJoinByCode(joinCodeInput.trim())
+          },
+          modifier = Modifier.testTag("settings_confirm_join_btn"),
+        ) { Text(strings.joinBusinessLabel) }
+      },
+      dismissButton = { TextButton(onClick = { showJoinDialog = false }) { Text(strings.cancelLabel) } },
+    )
   }
 }

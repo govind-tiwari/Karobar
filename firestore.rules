@@ -4,39 +4,15 @@ rules_version = '2';
 // Assumed Data Model (Karobar / LekhaBill)
 // ===============================================================
 //
-// All documents are strictly owner-scoped under /users/{userId}.
-//
-// Collection: /users/{userId}
-//   - userId: string (required, == userId, immutable)
-//   - email, displayName, activeBusinessId, createdAt, updatedAt
-//
-// Collection: /users/{userId}/businesses/{businessId}
-//   - Required: userId, legalName, gstRegistered, stateCode, stateName,
-//     invoicePrefix, nextInvoiceNumber, deleted, clientUpdatedAtMs, createdAt, updatedAt
-//   - Optional fields include v2 & v3 settings (fyStartMonth, gstRegType,
-//     isGodownEnabled, selectedThemeId, themeColorHex, loyaltyEnabled,
-//     loyaltyPointsPer100Rs, allowNegativeStock, pinHash, referralCode,
-//     referredByCode, lastResetAtMs).
-//
-// Subcollections under /users/{userId}/businesses/{businessId} (all require parent existsAfter):
-//   - parties/{partyId}
-//   - items/{itemId}
-//   - invoices/{invoiceId} (CANCELLED invoices locked except Recycle Bin recovery)
-//   - payments/{paymentId}
-//   - categories/{categoryId}
-//   - godowns/{godownId}
-//   - bankAccounts/{accountId}
-//   - cashBankTxns/{txnId}
-//   - expenses/{expenseId}
-//   - stockMovements/{movementId}
-//   - itemGodownStock/{stockId}
-//   - itemSerials/{serialId}
-//   - partyItemPrices/{priceId}
-//   - partyReminders/{reminderId}
-//   - voucherSequences/{seqId}
-//   - recurringTemplates/{templateId}
-//   - staffMembers/{staffId}
-//   - auditLogs/{logId}
+// Multi-tenant & Multi-Phone RBAC Architecture (Zero-Cost):
+//   - Owner businesses live under /users/{userId}/businesses/{businessId}
+//   - Owners can generate single-use invite codes in /businessInvites/{inviteCode}
+//   - Invited staff redeem the code using their own Google Sign-In UID, creating:
+//       1) /users/{ownerUid}/businesses/{businessId}/staffGrants/{staffUid}
+//       2) /users/{staffUid}/joinedBusinesses/{businessId}
+//   - Every operational subcollection grants access to the Owner OR an active
+//     staffGrant member, enforcing StaffRole (ADMIN, MANAGER, CASHIER, ACCOUNTANT)
+//     for writes and restricting hard deletes strictly to the business owner.
 //
 // ===============================================================
 
@@ -67,6 +43,29 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function grantPath(userId, businessId) {
+      return /databases/$(database)/documents/users/$(userId)/businesses/$(businessId)/staffGrants/$(request.auth.uid);
+    }
+
+    function isActiveStaff(userId, businessId) {
+      return isSignedIn() &&
+             exists(grantPath(userId, businessId)) &&
+             get(grantPath(userId, businessId)).data.active == true;
+    }
+
+    function staffRole(userId, businessId) {
+      return get(grantPath(userId, businessId)).data.role;
+    }
+
+    function hasBizAccess(userId, businessId) {
+      return isOwner(userId) || isActiveStaff(userId, businessId);
+    }
+
+    function canBizWrite(userId, businessId, allowedRoles) {
+      return isOwner(userId) ||
+             (isActiveStaff(userId, businessId) && staffRole(userId, businessId) in allowedRoles);
+    }
+
     function isValidTs(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -85,6 +84,13 @@ service cloud.firestore {
 
     function isOptBool(data, key) {
       return !(key in data) || data[key] is bool;
+    }
+
+    function isVerifiedEmailMatch(targetEmail) {
+      return targetEmail == '' ||
+             (request.auth.token.email_verified == true &&
+              request.auth.token.email is string &&
+              request.auth.token.email.lower() == targetEmail.lower());
     }
 
     function isValidUserProfile(data, userId) {
@@ -122,6 +128,8 @@ service cloud.firestore {
              isOptStr(data, 'pinHash', 128) &&
              isOptStr(data, 'referralCode', 32) &&
              isOptStr(data, 'referredByCode', 32) &&
+             isOptStr(data, 'customFieldsConfigJson', 4000) &&
+             isOptStr(data, 'invoiceSettingsJson', 4000) &&
              isOptIntMin(data, 'lastResetAtMs', 0) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
@@ -151,6 +159,7 @@ service cloud.firestore {
              isOptStr(data, 'notes', 500) &&
              isOptStr(data, 'contactPerson', 120) &&
              isOptStr(data, 'customFieldsJson', 2000) &&
+             isOptIntMin(data, 'lastRemindedAtMs', 0) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -184,6 +193,7 @@ service cloud.firestore {
              isOptBool(data, 'serialTracking') &&
              isOptStr(data, 'imageUri', 500) &&
              isOptBool(data, 'purchaseTaxInclusive') &&
+             isOptStr(data, 'customFieldsJson', 4000) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -232,6 +242,10 @@ service cloud.firestore {
              isOptStr(data, 'vehicleNo', 32) &&
              isOptStr(data, 'transporterName', 120) &&
              isOptIntMin(data, 'transportDistanceKm', 0) &&
+             isOptStr(data, 'createdByStaffId', 128) &&
+             isOptStr(data, 'createdByStaffName', 100) &&
+             isOptStr(data, 'extraChargesJson', 4000) &&
+             isOptStr(data, 'customColumnsJson', 4000) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -256,6 +270,8 @@ service cloud.firestore {
              isOptStr(data, 'chequeStatus', 16) &&
              isOptIntMin(data, 'chequeDateMs', 0) &&
              isOptStr(data, 'bankName', 120) &&
+             isOptIntMin(data, 'discountPaise', 0) &&
+             isOptStr(data, 'receiptNumber', 64) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -366,6 +382,89 @@ service cloud.firestore {
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
 
+    function isValidBusinessInvite(data) {
+      return data.ownerUid is string && isValidId(data.ownerUid) &&
+             data.businessId is string && isValidId(data.businessId) &&
+             data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120 &&
+             data.staffId is string && isValidId(data.staffId) &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
+             data.role in ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT'] &&
+             data.targetEmail is string && data.targetEmail.size() <= 200 &&
+             data.active is bool &&
+             isOptStr(data, 'redeemedByUid', 128);
+    }
+
+    function isValidStaffGrant(data, ownerUid, businessId, staffUid) {
+      return data.ownerUid == ownerUid &&
+             data.businessId == businessId &&
+             data.staffUid == staffUid &&
+             data.staffId is string && isValidId(data.staffId) &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
+             data.role in ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT'] &&
+             data.inviteCode is string && isValidId(data.inviteCode) &&
+             isOptStr(data, 'email', 200) &&
+             data.active is bool;
+    }
+
+    function isValidInviteClaim(inviteCode, ownerUid, businessId, role, staffId) {
+      return exists(/databases/$(database)/documents/businessInvites/$(inviteCode)) &&
+             get(/databases/$(database)/documents/businessInvites/$(inviteCode)).data.active == true &&
+             get(/databases/$(database)/documents/businessInvites/$(inviteCode)).data.ownerUid == ownerUid &&
+             get(/databases/$(database)/documents/businessInvites/$(inviteCode)).data.businessId == businessId &&
+             get(/databases/$(database)/documents/businessInvites/$(inviteCode)).data.role == role &&
+             get(/databases/$(database)/documents/businessInvites/$(inviteCode)).data.staffId == staffId &&
+             isVerifiedEmailMatch(get(/databases/$(database)/documents/businessInvites/$(inviteCode)).data.targetEmail);
+    }
+
+    function isValidJoinedBusiness(data, staffUid, businessId) {
+      return data.staffUid == staffUid &&
+             data.businessId == businessId &&
+             data.ownerUid is string && isValidId(data.ownerUid) &&
+             data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120 &&
+             data.staffId is string && isValidId(data.staffId) &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
+             data.role in ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT'] &&
+             isOptStr(data, 'inviteCode', 32) &&
+             data.active is bool &&
+             data.joinedAtMs is int && data.joinedAtMs >= 0;
+    }
+
+    // Single-use invite directory for zero-cost multi-phone staff onboarding
+    match /businessInvites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().active == true &&
+                       incoming().keys().hasAll(['ownerUid', 'businessId', 'businessName', 'staffId', 'staffName', 'role', 'targetEmail', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'businessId', 'businessName', 'staffId', 'staffName', 'role', 'targetEmail', 'active', 'redeemedByUid', 'createdAt', 'updatedAt']) &&
+                       isValidTs(incoming().createdAt) &&
+                       isValidTs(incoming().updatedAt) &&
+                       isValidBusinessInvite(incoming()) &&
+                       exists(/databases/$(database)/documents/users/$(incoming().ownerUid)/businesses/$(incoming().businessId));
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidBusinessInvite(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().businessId == existing().businessId &&
+                       incoming().staffId == existing().staffId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTs(incoming().updatedAt) &&
+                       (
+                         isOwner(existing().ownerUid) ||
+                         (
+                           existing().active == true &&
+                           incoming().active == false &&
+                           incoming().redeemedByUid == request.auth.uid &&
+                           isVerifiedEmailMatch(existing().targetEmail) &&
+                           exists(/databases/$(database)/documents/users/$(existing().ownerUid)/businesses/$(existing().businessId)/staffGrants/$(request.auth.uid)) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['active', 'redeemedByUid', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(inviteCode) && isOwner(existing().ownerUid);
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if isOwner(userId);
@@ -385,38 +484,102 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'activeBusinessId', 'updatedAt']);
       allow delete: if isOwner(userId) && isValidId(userId);
 
+      // Staff user's directory of remote businesses joined via invite code
+      match /joinedBusinesses/{bizId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(bizId) &&
+                         incoming().keys().hasAll(['staffUid', 'ownerUid', 'businessId', 'businessName', 'staffId', 'staffName', 'role', 'active', 'joinedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['staffUid', 'ownerUid', 'businessId', 'businessName', 'staffId', 'staffName', 'role', 'inviteCode', 'active', 'joinedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidTs(incoming().createdAt) &&
+                         isValidTs(incoming().updatedAt) &&
+                         isValidJoinedBusiness(incoming(), userId, bizId);
+        allow update: if isOwner(userId) &&
+                         isValidId(bizId) &&
+                         isValidJoinedBusiness(incoming(), userId, bizId) &&
+                         incoming().staffUid == existing().staffUid &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTs(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'staffName', 'role', 'active', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(bizId);
+      }
+
       match /businesses/{businessId} {
-        allow get: if isOwner(userId) && isValidId(businessId);
+        allow get: if hasBizAccess(userId, businessId) && isValidId(businessId);
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) &&
                          isValidId(businessId) &&
                          incoming().keys().hasAll(['userId', 'legalName', 'gstRegistered', 'stateCode', 'stateName', 'invoicePrefix', 'nextInvoiceNumber', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'allowNegativeStock', 'pinHash', 'referralCode', 'referredByCode', 'lastResetAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'allowNegativeStock', 'pinHash', 'referralCode', 'referredByCode', 'customFieldsConfigJson', 'invoiceSettingsJson', 'lastResetAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidTs(incoming().createdAt) &&
                          isValidTs(incoming().updatedAt) &&
                          isValidBusiness(incoming(), userId);
-        allow update: if isOwner(userId) &&
-                         isValidId(businessId) &&
+        allow update: if isValidId(businessId) &&
                          isValidBusiness(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidTs(incoming().updatedAt) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'allowNegativeStock', 'pinHash', 'referralCode', 'referredByCode', 'lastResetAtMs', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                         (
+                           (
+                             canBizWrite(userId, businessId, ['ADMIN']) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'allowNegativeStock', 'pinHash', 'referralCode', 'referredByCode', 'customFieldsConfigJson', 'invoiceSettingsJson', 'lastResetAtMs', 'deleted', 'clientUpdatedAtMs', 'updatedAt'])
+                           ) ||
+                           (
+                             canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                             incoming().nextInvoiceNumber >= existing().nextInvoiceNumber &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['nextInvoiceNumber', 'clientUpdatedAtMs', 'updatedAt'])
+                           )
+                         );
         allow delete: if isOwner(userId) && isValidId(businessId);
 
-        match /parties/{partyId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(partyId);
+        match /staffGrants/{staffUid} {
+          allow get: if isValidId(businessId) && isValidId(staffUid) &&
+                        (isOwner(userId) || (isSignedIn() && request.auth.uid == staffUid));
           allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow create: if isSignedIn() &&
+                           isValidId(businessId) &&
+                           isValidId(staffUid) &&
+                           incoming().keys().hasAll(['ownerUid', 'businessId', 'staffUid', 'staffId', 'staffName', 'role', 'inviteCode', 'active', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['ownerUid', 'businessId', 'staffUid', 'staffId', 'staffName', 'role', 'inviteCode', 'email', 'active', 'createdAt', 'updatedAt']) &&
+                           isValidTs(incoming().createdAt) &&
+                           isValidTs(incoming().updatedAt) &&
+                           isValidStaffGrant(incoming(), userId, businessId, staffUid) &&
+                           (
+                             isOwner(userId) ||
+                             (
+                               request.auth.uid == staffUid &&
+                               incoming().active == true &&
+                               isValidInviteClaim(incoming().inviteCode, userId, businessId, incoming().role, incoming().staffId)
+                             )
+                           );
+          allow update: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(staffUid) &&
+                           isValidStaffGrant(incoming(), userId, businessId, staffUid) &&
+                           incoming().ownerUid == existing().ownerUid &&
+                           incoming().businessId == existing().businessId &&
+                           incoming().staffUid == existing().staffUid &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTs(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'staffName', 'email', 'updatedAt']);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(staffUid);
+        }
+
+        match /parties/{partyId} {
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(partyId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(partyId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'name', 'partyType', 'stateCode', 'stateName', 'openingBalancePaise', 'creditLimitPaise', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'contactPerson', 'customFieldsJson', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'contactPerson', 'customFieldsJson', 'lastRemindedAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidParty(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(partyId) &&
                            isValidParty(incoming(), userId, businessId) &&
@@ -424,23 +587,23 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'contactPerson', 'customFieldsJson', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'contactPerson', 'customFieldsJson', 'lastRemindedAtMs', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(partyId);
         }
 
         match /items/{itemId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(itemId);
-          allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(itemId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(itemId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'name', 'itemType', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'imageUri', 'purchaseTaxInclusive', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'imageUri', 'purchaseTaxInclusive', 'customFieldsJson', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidItem(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(itemId) &&
                            isValidItem(incoming(), userId, businessId) &&
@@ -448,48 +611,57 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'imageUri', 'purchaseTaxInclusive', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'imageUri', 'purchaseTaxInclusive', 'customFieldsJson', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(itemId);
         }
 
         match /invoices/{invoiceId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(invoiceId);
-          allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(invoiceId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(invoiceId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'partyId', 'partyName', 'partyStateCode', 'invoiceNumber', 'invoiceSeq', 'invoiceDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'lineItems', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'partyGstin', 'partyStateCode', 'invoiceNumber', 'invoiceSeq', 'invoiceDateMs', 'dueDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'notes', 'lineItems', 'voucherType', 'sourceVoucherId', 'tdsPaise', 'tcsPaise', 'taxSourceName', 'cessPaise', 'currencyCode', 'exchangeRateMicros', 'godownId', 'deletedAtMs', 'shippingAddress', 'poNumber', 'ewayBillNo', 'vehicleNo', 'transporterName', 'transportDistanceKm', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'partyGstin', 'partyStateCode', 'invoiceNumber', 'invoiceSeq', 'invoiceDateMs', 'dueDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'notes', 'lineItems', 'voucherType', 'sourceVoucherId', 'tdsPaise', 'tcsPaise', 'taxSourceName', 'cessPaise', 'currencyCode', 'exchangeRateMicros', 'godownId', 'deletedAtMs', 'shippingAddress', 'poNumber', 'ewayBillNo', 'vehicleNo', 'transporterName', 'transportDistanceKm', 'createdByStaffId', 'createdByStaffName', 'extraChargesJson', 'customColumnsJson', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidInvoice(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if isSignedIn() &&
                            isValidId(businessId) &&
                            isValidId(invoiceId) &&
-                           isValidInvoice(incoming(), userId, businessId) &&
+                           (existing().status != 'CANCELLED' || (existing().deleted == true && incoming().deleted == false)) &&
                            incoming().userId == existing().userId &&
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           (existing().status != 'CANCELLED' || (existing().deleted == true && incoming().deleted == false)) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['partyId', 'partyName', 'partyGstin', 'partyStateCode', 'invoiceDateMs', 'dueDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'notes', 'lineItems', 'tdsPaise', 'tcsPaise', 'taxSourceName', 'cessPaise', 'currencyCode', 'exchangeRateMicros', 'godownId', 'shippingAddress', 'poNumber', 'ewayBillNo', 'vehicleNo', 'transporterName', 'transportDistanceKm', 'deleted', 'deletedAtMs', 'clientUpdatedAtMs', 'updatedAt']);
+                           (
+                             (
+                               canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['partyId', 'partyName', 'partyGstin', 'partyStateCode', 'invoiceDateMs', 'dueDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'notes', 'lineItems', 'tdsPaise', 'tcsPaise', 'taxSourceName', 'cessPaise', 'currencyCode', 'exchangeRateMicros', 'godownId', 'shippingAddress', 'poNumber', 'ewayBillNo', 'vehicleNo', 'transporterName', 'transportDistanceKm', 'extraChargesJson', 'customColumnsJson', 'deleted', 'deletedAtMs', 'clientUpdatedAtMs', 'updatedAt'])
+                             ) ||
+                             (
+                               canBizWrite(userId, businessId, ['ACCOUNTANT']) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['paidPaise', 'status', 'clientUpdatedAtMs', 'updatedAt'])
+                             )
+                           ) &&
+                           isValidInvoice(incoming(), userId, businessId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(invoiceId);
         }
 
         match /payments/{paymentId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(paymentId);
-          allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(paymentId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(paymentId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'partyId', 'partyName', 'direction', 'paymentMode', 'amountPaise', 'paymentDateMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'invoiceId', 'direction', 'paymentMode', 'amountPaise', 'paymentDateMs', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'chequeStatus', 'chequeDateMs', 'bankName', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'invoiceId', 'direction', 'paymentMode', 'amountPaise', 'paymentDateMs', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'chequeStatus', 'chequeDateMs', 'bankName', 'discountPaise', 'receiptNumber', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidPayment(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(paymentId) &&
                            isValidPayment(incoming(), userId, businessId) &&
@@ -497,14 +669,14 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['paymentMode', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'chequeStatus', 'chequeDateMs', 'bankName', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['paymentMode', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'chequeStatus', 'chequeDateMs', 'bankName', 'discountPaise', 'receiptNumber', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(paymentId);
         }
 
         match /categories/{categoryId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(categoryId);
-          allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(categoryId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) &&
                            isValidId(categoryId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'name', 'categoryType', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
@@ -513,7 +685,7 @@ service cloud.firestore {
                            isValidTs(incoming().updatedAt) &&
                            isValidCategory(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) &&
                            isValidId(categoryId) &&
                            isValidCategory(incoming(), userId, businessId) &&
@@ -526,9 +698,9 @@ service cloud.firestore {
         }
 
         match /godowns/{godownId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(godownId);
-          allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(godownId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) &&
                            isValidId(godownId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'name', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
@@ -537,7 +709,7 @@ service cloud.firestore {
                            isValidTs(incoming().updatedAt) &&
                            isValidGodown(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) &&
                            isValidId(godownId) &&
                            isValidGodown(incoming(), userId, businessId) &&
@@ -550,9 +722,9 @@ service cloud.firestore {
         }
 
         match /bankAccounts/{accountId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(accountId);
-          allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(accountId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(accountId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'accountType', 'aliasName', 'openingBalancePaise', 'currentBalancePaise', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
@@ -561,7 +733,7 @@ service cloud.firestore {
                            isValidTs(incoming().updatedAt) &&
                            isValidBankAccount(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(accountId) &&
                            isValidBankAccount(incoming(), userId, businessId) &&
@@ -574,9 +746,9 @@ service cloud.firestore {
         }
 
         match /cashBankTxns/{txnId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(txnId);
-          allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(txnId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(txnId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'accountId', 'txnType', 'amountPaise', 'txnDateMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
@@ -585,7 +757,7 @@ service cloud.firestore {
                            isValidTs(incoming().updatedAt) &&
                            isValidCashBankTxn(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(txnId) &&
                            isValidCashBankTxn(incoming(), userId, businessId) &&
@@ -598,9 +770,9 @@ service cloud.firestore {
         }
 
         match /expenses/{expenseId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(expenseId);
-          allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(expenseId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(expenseId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'expenseNumber', 'categoryName', 'paymentMode', 'amountPaise', 'gstPaise', 'gstRateBps', 'expenseDateMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
@@ -609,7 +781,7 @@ service cloud.firestore {
                            isValidTs(incoming().updatedAt) &&
                            isValidExpense(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(expenseId) &&
                            isValidExpense(incoming(), userId, businessId) &&
@@ -622,9 +794,9 @@ service cloud.firestore {
         }
 
         match /stockMovements/{movementId} {
-          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(movementId);
-          allow list: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) &&
+          allow get: if hasBizAccess(userId, businessId) && isValidId(businessId) && isValidId(movementId);
+          allow list: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(movementId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'itemId', 'movementType', 'qtyDeltaMilli', 'unitCostPaise', 'occurredAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
@@ -633,7 +805,7 @@ service cloud.firestore {
                            isValidTs(incoming().updatedAt) &&
                            isValidStockMovement(incoming(), userId, businessId) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(movementId) &&
                            isValidStockMovement(incoming(), userId, businessId) &&
@@ -646,13 +818,15 @@ service cloud.firestore {
         }
 
         match /itemGodownStock/{stockId} {
-          allow read: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(stockId) &&
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(stockId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().itemId is string && incoming().godownId is string && incoming().qtyMilli is int &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(stockId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(stockId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
@@ -660,14 +834,16 @@ service cloud.firestore {
         }
 
         match /itemSerials/{serialId} {
-          allow read: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(serialId) &&
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(serialId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().itemId is string && incoming().serialNo is string &&
                            incoming().status in ['IN_STOCK', 'SOLD', 'RETURNED'] &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(serialId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(serialId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
@@ -675,14 +851,16 @@ service cloud.firestore {
         }
 
         match /partyItemPrices/{priceId} {
-          allow read: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(priceId) &&
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
+                           isValidId(businessId) && isValidId(priceId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().partyId is string && incoming().itemId is string &&
                            incoming().customPricePaise is int && incoming().customPricePaise >= 0 &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(priceId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
+                           isValidId(businessId) && isValidId(priceId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
@@ -690,14 +868,16 @@ service cloud.firestore {
         }
 
         match /partyReminders/{reminderId} {
-          allow read: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(reminderId) &&
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
+                           isValidId(businessId) && isValidId(reminderId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().partyId is string && incoming().title is string &&
                            incoming().remindAtMs is int && incoming().completed is bool &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(reminderId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
+                           isValidId(businessId) && isValidId(reminderId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
@@ -705,14 +885,16 @@ service cloud.firestore {
         }
 
         match /voucherSequences/{seqId} {
-          allow read: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(seqId) &&
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(seqId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().voucherType is string && incoming().fiscalYear is string &&
                            incoming().nextSeq is int && incoming().nextSeq >= 1 &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(seqId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(seqId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
@@ -720,14 +902,16 @@ service cloud.firestore {
         }
 
         match /recurringTemplates/{templateId} {
-          allow read: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(templateId) &&
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
+                           isValidId(businessId) && isValidId(templateId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().title is string && incoming().partyId is string &&
                            incoming().frequency in ['DAILY', 'WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'] &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(templateId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
+                           isValidId(businessId) && isValidId(templateId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
@@ -735,23 +919,33 @@ service cloud.firestore {
         }
 
         match /staffMembers/{staffId} {
-          allow read: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(staffId) &&
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN']) &&
+                           isValidId(businessId) && isValidId(staffId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
-                           incoming().name is string && incoming().name.size() >= 1 &&
+                           incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
                            incoming().role in ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT'] &&
+                           isOptStr(incoming(), 'email', 200) &&
+                           isOptStr(incoming(), 'linkedUid', 128) &&
+                           isOptStr(incoming(), 'inviteCode', 32) &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
-          allow update: if isOwner(userId) && isValidId(businessId) && isValidId(staffId) &&
+          allow update: if canBizWrite(userId, businessId, ['ADMIN']) &&
+                           isValidId(businessId) && isValidId(staffId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+                           incoming().createdAt == existing().createdAt &&
+                           isOptStr(incoming(), 'email', 200) &&
+                           isOptStr(incoming(), 'linkedUid', 128) &&
+                           isOptStr(incoming(), 'inviteCode', 32) &&
+                           isValidTs(incoming().updatedAt);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(staffId);
         }
 
         match /auditLogs/{logId} {
-          allow read: if isOwner(userId) && isValidId(businessId);
-          allow create: if isOwner(userId) && isValidId(businessId) && isValidId(logId) &&
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if hasBizAccess(userId, businessId) &&
+                           isValidId(businessId) && isValidId(logId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().action is string && incoming().entityType is string &&
                            incoming().occurredAtMs is int &&
@@ -759,6 +953,87 @@ service cloud.firestore {
                            existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
           allow update: if false; // Audit logs are append-only
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(logId);
+        }
+
+        match /staffAttendance/{attId} {
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
+                           isValidId(businessId) && isValidId(attId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().staffId is string && incoming().dateKey is string &&
+                           incoming().status in ['PRESENT', 'ABSENT', 'HALF_DAY', 'PAID_LEAVE', 'WEEKLY_OFF'] &&
+                           isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
+                           isValidId(businessId) && isValidId(attId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(attId);
+        }
+
+        match /staffSalaryPayments/{salId} {
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
+                           isValidId(businessId) && isValidId(salId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().staffId is string && incoming().amountPaise is int && incoming().amountPaise >= 0 &&
+                           isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
+                           isValidId(businessId) && isValidId(salId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(salId);
+        }
+
+        match /partyAddresses/{addrId} {
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(addrId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().partyId is string && incoming().label is string &&
+                           isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(addrId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(addrId);
+        }
+
+        match /itemVariants/{variantId} {
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(variantId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().itemId is string && incoming().variantName is string &&
+                           isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(variantId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(variantId);
+        }
+
+        match /expenseLines/{lineId} {
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
+                           isValidId(businessId) && isValidId(lineId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().expenseId is string && incoming().itemName is string &&
+                           isValidTs(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
+                           isValidId(businessId) && isValidId(lineId) &&
+                           isValidScopedDoc(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
+                           isValidTs(incoming().updatedAt);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(lineId);
         }
       }
     }

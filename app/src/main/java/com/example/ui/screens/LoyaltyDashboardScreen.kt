@@ -70,7 +70,7 @@ fun LoyaltyDashboardScreen(
       TopAppBar(
         title = { Text(strings.loyaltyTitle) },
         navigationIcon = {
-          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
       )
@@ -94,8 +94,8 @@ fun LoyaltyDashboardScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                   Icon(Icons.Filled.CardGiftcard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                   Column {
-                    Text("Loyalty Program", style = MaterialTheme.typography.titleMedium)
-                    Text("Customers earn points on paid sales invoices", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(strings.loyaltyProgram, style = MaterialTheme.typography.titleMedium)
+                    Text(strings.loyaltyProgramSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                   }
                 }
                 Switch(
@@ -119,13 +119,13 @@ fun LoyaltyDashboardScreen(
         Row(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           FlobizSectionCard(modifier = Modifier.weight(1f)) {
             Column(modifier = Modifier.padding(14.dp)) {
-              Text("Active Points Pool", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(strings.activePointsPoolLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
               Text("$totalActivePoints pts", style = TabularMoneyLarge, color = MaterialTheme.colorScheme.primary)
             }
           }
           FlobizSectionCard(modifier = Modifier.weight(1f)) {
             Column(modifier = Modifier.padding(14.dp)) {
-              Text("Loyal Customers", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(strings.loyalCustomersLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
               Text("${sortedCustomers.size}", style = TabularMoneyLarge, color = ledgerColors.collect)
             }
           }
@@ -133,14 +133,14 @@ fun LoyaltyDashboardScreen(
       }
 
       item {
-        Text("Customer Leaderboard (${sortedCustomers.size})", style = MaterialTheme.typography.titleMedium)
+        Text("${strings.customerLeaderboardLabel} (${sortedCustomers.size})", style = MaterialTheme.typography.titleMedium)
       }
 
       if (sortedCustomers.isEmpty()) {
         item {
           EmptyLedgerCard(
-            title = "No loyalty points earned yet",
-            subtitle = "Enable the Loyalty Program above and create sales invoices to start rewarding repeat customers.",
+            title = strings.noLoyaltyPointsTitle,
+            subtitle = strings.loyaltyProgramSubtitle,
           )
         }
       } else {

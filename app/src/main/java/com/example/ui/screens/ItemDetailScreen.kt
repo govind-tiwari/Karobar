@@ -176,13 +176,13 @@ fun ItemDetailScreen(
     Scaffold(
       topBar = {
         TopAppBar(
-          title = { Text("Item Detail") },
-          navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+          title = { Text(strings.itemDetailTitle) },
+          navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) } },
         )
       }
     ) { pad ->
       Column(modifier = Modifier.padding(pad).padding(16.dp)) {
-        EmptyLedgerCard(title = "Item not found", subtitle = "This item may have been deleted.")
+        EmptyLedgerCard(title = strings.itemNotFoundTitle, subtitle = strings.noItemsYet)
       }
     }
     return
@@ -219,7 +219,7 @@ fun ItemDetailScreen(
       TopAppBar(
         title = { Text(item.name, maxLines = 1) },
         navigationIcon = {
-          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) }
         },
         actions = {
           IconButton(
@@ -228,13 +228,13 @@ fun ItemDetailScreen(
             },
             modifier = Modifier.testTag("edit_item_detail_btn"),
           ) {
-            Icon(Icons.Filled.Edit, contentDescription = "Edit Item")
+            Icon(Icons.Filled.Edit, contentDescription = strings.editLabel)
           }
           IconButton(
             onClick = { showDeleteConfirm = true },
             modifier = Modifier.testTag("delete_item_detail_btn"),
           ) {
-            Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Item", tint = MaterialTheme.colorScheme.error)
+            Icon(Icons.Filled.DeleteOutline, contentDescription = strings.deleteLabel, tint = MaterialTheme.colorScheme.error)
           }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -316,7 +316,7 @@ fun ItemDetailScreen(
                 ) {
                   Icon(Icons.Filled.Inventory2, contentDescription = null)
                   Spacer(modifier = Modifier.width(4.dp))
-                  Text("Adjust Stock")
+                  Text(strings.adjustStockLabel)
                 }
               }
             }
@@ -689,7 +689,7 @@ fun ItemDetailScreen(
             onBack()
           },
           modifier = Modifier.testTag("confirm_delete_item_btn"),
-        ) { Text("Delete") }
+        ) { Text(strings.deleteLabel) }
       },
       dismissButton = {
         TextButton(onClick = { showDeleteConfirm = false }) { Text(strings.cancelLabel) }

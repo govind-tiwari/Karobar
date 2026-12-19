@@ -63,6 +63,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BusinessEntity
 import com.example.data.local.ItemEntity
@@ -83,6 +93,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -127,7 +138,7 @@ fun RecurringBillsScreen(
         title = { Text(strings.recurringBillsLabel) },
         navigationIcon = {
           IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel)
           }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -137,7 +148,7 @@ fun RecurringBillsScreen(
       ExtendedFloatingActionButton(
         onClick = { showAddSheet = true },
         icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-        text = { Text("New Schedule") },
+        text = { Text(strings.newScheduleLabel) },
         modifier = Modifier.testTag("add_recurring_fab"),
       )
     },
@@ -237,6 +248,7 @@ fun RecurringBillsScreen(
         showAddSheet = false
         editingTemplate = null
       },
+      strings = strings,
       onSave = { title, party, vType, freq, interval, lines, notes ->
         if (editTarget != null && onUpdateTemplate != null) {
           onUpdateTemplate(editTarget.id, title, party, vType, freq, interval, lines, notes)
@@ -257,6 +269,7 @@ private fun AddRecurringTemplateSheet(
   parties: List<PartyEntity>,
   items: List<ItemEntity>,
   onDismiss: () -> Unit,
+  strings: AppStrings = AppLocalization.forLang("en"),
   onSave: (String, PartyEntity, VoucherType, String, Int, List<RecurringLineSpec>, String) -> Unit,
 ) {
   var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
@@ -440,7 +453,7 @@ private fun AddRecurringTemplateSheet(
           },
           enabled = title.isNotBlank() && selectedParty != null && chosenLines.isNotEmpty(),
           modifier = Modifier.fillMaxWidth().height(48.dp),
-        ) { Text("Save Recurring Schedule") }
+        ) { Text(strings.saveScheduleLabel) }
         Spacer(modifier = Modifier.height(16.dp))
       }
     }
@@ -475,7 +488,7 @@ fun BusinessCardScreen(
         title = { Text(strings.businessCardLabel) },
         navigationIcon = {
           IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel)
           }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -572,7 +585,7 @@ fun BusinessCardScreen(
           ) {
             Icon(Icons.Filled.Share, contentDescription = null)
             Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-            Text("Share Card PDF")
+            Text(strings.shareCardPdfLabel)
           }
           OutlinedButton(
             onClick = {
@@ -586,12 +599,12 @@ fun BusinessCardScreen(
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, text)
                   },
-                  "Share Greeting",
+                  strings.shareTextLabel,
                 )
               )
             },
             modifier = Modifier.weight(1f).height(48.dp),
-          ) { Text("Share Text") }
+          ) { Text(strings.shareTextLabel) }
         }
       }
     }
@@ -605,19 +618,44 @@ fun BulkRemindersScreen(
   partiesWithBalance: List<PartyWithBalance>,
   onBack: () -> Unit,
   onShowMessage: (String) -> Unit,
+  onMarkReminded: (String) -> Unit = {},
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
-  val debtors = remember(partiesWithBalance) { partiesWithBalance.filter { it.balancePaise > 0L }.sortedByDescending { it.balancePaise } }
-  val remindedIds = remember { mutableStateListOf<String>() }
+  val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH) }
+  val todayStartMs = remember {
+    Calendar.getInstance().apply {
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+  }
+  val debtors = remember(partiesWithBalance) {
+    partiesWithBalance.filter { it.balancePaise > 0L }.sortedByDescending { it.balancePaise }
+  }
+  var showPendingOnly by remember { mutableStateOf(true) }
+  val sessionRemindedIds = remember { mutableStateListOf<String>() }
+
+  fun isRemindedToday(pwb: PartyWithBalance): Boolean =
+    (pwb.party.lastRemindedAtMs ?: 0L) >= todayStartMs || pwb.party.id in sessionRemindedIds
+
+  val remindedTodayCount = debtors.count { isRemindedToday(it) }
+  val pendingQueue = remember(debtors, sessionRemindedIds.size) {
+    debtors.filter { !isRemindedToday(it) }
+  }
+  val displayed = remember(debtors, pendingQueue, showPendingOnly) {
+    if (showPendingOnly) pendingQueue else debtors
+  }
 
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Bulk Reminders (${remindedIds.size}/${debtors.size})") },
+        title = { Text("${strings.bulkRemindersTitle} ($remindedTodayCount/${debtors.size})") },
         navigationIcon = {
           IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel)
           }
         },
         actions = {
@@ -639,7 +677,7 @@ fun BulkRemindersScreen(
                   )
                 )
               }
-            ) { Text("Share All") }
+            ) { Text(strings.shareAllLabel) }
           }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -673,8 +711,88 @@ fun BulkRemindersScreen(
           }
         }
       } else {
-        items(debtors, key = { it.party.id }) { pwb ->
-          val sent = pwb.party.id in remindedIds
+        item {
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  "${strings.remindedTodayProgressLabel}: $remindedTodayCount / ${debtors.size}",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  "${pendingQueue.size} ${strings.pendingTodayLabel.lowercase()}",
+                  style = MaterialTheme.typography.labelMedium,
+                )
+              }
+              LinearProgressIndicator(
+                progress = { if (debtors.isEmpty()) 1f else remindedTodayCount.toFloat() / debtors.size.toFloat() },
+                modifier = Modifier.fillMaxWidth(),
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                  selected = showPendingOnly,
+                  onClick = { showPendingOnly = true },
+                  label = { Text("${strings.pendingTodayLabel} (${pendingQueue.size})") },
+                  modifier = Modifier.testTag("bulk_filter_pending_today"),
+                )
+                FilterChip(
+                  selected = !showPendingOnly,
+                  onClick = { showPendingOnly = false },
+                  label = { Text("${strings.allOverdueLabel} (${debtors.size})") },
+                  modifier = Modifier.testTag("bulk_filter_all_overdue"),
+                )
+              }
+              val nextDebtor = pendingQueue.firstOrNull()
+              if (nextDebtor != null) {
+                Button(
+                  onClick = {
+                    InvoicePdfGenerator.sharePaymentReminder(context, business, nextDebtor.party, nextDebtor.balancePaise)
+                    if (nextDebtor.party.id !in sessionRemindedIds) sessionRemindedIds += nextDebtor.party.id
+                    onMarkReminded(nextDebtor.party.id)
+                    onShowMessage("Prepared reminder for ${nextDebtor.party.name}")
+                  },
+                  modifier = Modifier.fillMaxWidth().height(48.dp).testTag("send_next_reminder_btn"),
+                ) {
+                  Icon(Icons.Filled.Send, contentDescription = null)
+                  Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                  Text("${strings.sendNextReminderLabel}: ${nextDebtor.party.name}")
+                }
+              }
+            }
+          }
+        }
+
+        if (displayed.isEmpty() && showPendingOnly) {
+          item {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = ledgerColors.collect)
+                Text(strings.allClearedTodayLabel, style = MaterialTheme.typography.bodyMedium)
+              }
+            }
+          }
+        }
+
+        items(displayed, key = { it.party.id }) { pwb ->
+          val sentToday = isRemindedToday(pwb)
+          val lastTs = pwb.party.lastRemindedAtMs
           Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -686,21 +804,29 @@ fun BulkRemindersScreen(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Column(modifier = Modifier.weight(1f)) {
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(pwb.party.name, style = MaterialTheme.typography.titleSmall)
                 Text(
                   "${pwb.party.phone.ifBlank { "No phone" }} • Due ${GstCalculator.formatInr(pwb.balancePaise)}",
                   style = TabularMoneyMedium,
                   color = ledgerColors.collect,
                 )
+                Text(
+                  if (lastTs != null && lastTs > 0L) "${strings.lastRemindedPrefix}: ${dateFmt.format(Date(lastTs))}"
+                  else strings.neverRemindedLabel,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
               OutlinedButton(
                 onClick = {
                   InvoicePdfGenerator.sharePaymentReminder(context, business, pwb.party, pwb.balancePaise)
-                  if (!sent) remindedIds += pwb.party.id
+                  if (pwb.party.id !in sessionRemindedIds) sessionRemindedIds += pwb.party.id
+                  onMarkReminded(pwb.party.id)
                   onShowMessage("Prepared reminder for ${pwb.party.name}")
                 },
-              ) { Text(if (sent) "Reminded" else "WhatsApp") }
+                modifier = Modifier.testTag("bulk_remind_btn_${pwb.party.name}"),
+              ) { Text(if (sentToday) "Reminded" else "WhatsApp") }
             }
           }
         }
@@ -724,13 +850,26 @@ fun StaffAndAuditScreen(
   onSaveStaffWithRate: ((existing: StaffMemberEntity?, name: String, phone: String, role: StaffRole, pin: String, dailyRatePaise: Long, salaryCycle: String) -> Unit)? = null,
   onOpenAttendance: (() -> Unit)? = null,
   strings: AppStrings = AppLocalization.forLang("en"),
+  isJoinedStaffDevice: Boolean = false,
+  onSaveStaffFull: ((existing: StaffMemberEntity?, name: String, phone: String, email: String, role: StaffRole, pin: String, dailyRatePaise: Long, salaryCycle: String) -> Unit)? = null,
+  onGenerateInvite: ((StaffMemberEntity, String, (String) -> Unit) -> Unit)? = null,
+  onRevokeAccess: ((StaffMemberEntity) -> Unit)? = null,
+  onJoinByCode: ((String) -> Unit)? = null,
 ) {
+  val context = LocalContext.current
+  @Suppress("DEPRECATION")
+  val clipboard = LocalClipboardManager.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yy, hh:mm a", Locale.ENGLISH) }
   var showAddStaff by remember { mutableStateOf(false) }
   var pendingSwitchStaff by remember { mutableStateOf<Pair<Boolean, StaffMemberEntity?>?>(null) }
   var pinInput by remember { mutableStateOf("") }
   var pinError by remember { mutableStateOf<String?>(null) }
   var auditQuery by remember { mutableStateOf("") }
+  var inviteTargetStaff by remember { mutableStateOf<StaffMemberEntity?>(null) }
+  var inviteTargetEmail by remember { mutableStateOf("") }
+  var generatedInviteDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+  var showJoinDialog by remember { mutableStateOf(false) }
+  var joinCodeInput by remember { mutableStateOf("") }
 
   val filteredLogs =
     remember(auditLogs, auditQuery) {
@@ -751,18 +890,33 @@ fun StaffAndAuditScreen(
         title = { Text(strings.staffAndRolesLabel) },
         navigationIcon = {
           IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel)
+          }
+        },
+        actions = {
+          if (onJoinByCode != null) {
+            TextButton(
+              onClick = {
+                joinCodeInput = ""
+                showJoinDialog = true
+              },
+              modifier = Modifier.testTag("staff_join_business_btn"),
+            ) {
+              Icon(Icons.Filled.GroupAdd, contentDescription = null)
+              Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+              Text(strings.joinBusinessLabel)
+            }
           }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
     },
     floatingActionButton = {
-      if (activeStaffRole.canManageStaff) {
+      if (activeStaffRole.canManageStaff && !isJoinedStaffDevice) {
         ExtendedFloatingActionButton(
           onClick = { showAddStaff = true },
           icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-          text = { Text("Add Staff") },
+          text = { Text(strings.addStaffMemberLabel) },
           modifier = Modifier.testTag("add_staff_fab"),
         )
       }
@@ -792,11 +946,11 @@ fun StaffAndAuditScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("Active Operator", style = MaterialTheme.typography.labelMedium)
+              Text(strings.activeOperatorLabel, style = MaterialTheme.typography.labelMedium)
               Text(activeStaffMember?.name ?: "Owner (Admin)", style = MaterialTheme.typography.titleLarge)
               Text("${activeStaffRole.label} • ${activeStaffRole.description}", style = MaterialTheme.typography.bodySmall)
             }
-            if (activeStaffMember != null) {
+            if (activeStaffMember != null && !isJoinedStaffDevice) {
               OutlinedButton(
                 onClick = {
                   if (business.pinHash.isNotBlank()) {
@@ -810,7 +964,7 @@ fun StaffAndAuditScreen(
               ) {
                 Icon(Icons.Filled.AdminPanelSettings, contentDescription = null)
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Owner")
+                Text(strings.ownerLabel)
               }
             }
           }
@@ -819,7 +973,7 @@ fun StaffAndAuditScreen(
 
       if (staffMembers.isNotEmpty()) {
         item {
-          Text("Team Members", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
+          Text(strings.teamMembersLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
         }
         items(staffMembers, key = { it.id }) { staff ->
           val role = StaffRole.fromCode(staff.role)
@@ -830,37 +984,91 @@ fun StaffAndAuditScreen(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
           ) {
-            Row(
-              modifier = Modifier.padding(14.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(staff.name, style = MaterialTheme.typography.titleSmall)
-                Text("${role.label}${if (staff.phone.isNotBlank()) " • ${staff.phone}" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              }
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!isCurrent) {
-                  OutlinedButton(
-                    onClick = {
-                      if (staff.pinHash.isNotBlank()) {
-                        pinInput = ""
-                        pinError = null
-                        pendingSwitchStaff = true to staff
-                      } else {
-                        onSwitchStaff(staff, "") {}
-                      }
-                    },
-                  ) {
-                    Icon(Icons.Filled.SwapHoriz, contentDescription = null)
-                    Text("Switch")
-                  }
-                } else {
-                  StatusPill("ACTIVE", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(staff.name, style = MaterialTheme.typography.titleSmall)
+                  Text(
+                    "${role.label}${if (staff.phone.isNotBlank()) " • ${staff.phone}" else ""}${if (staff.email.isNotBlank()) "\n${staff.email}" else ""}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
                 }
-                if (activeStaffRole.canManageStaff) {
-                  IconButton(onClick = { onDeleteStaff(staff) }) {
-                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove staff", tint = MaterialTheme.colorScheme.error)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                  if (!isCurrent && !isJoinedStaffDevice) {
+                    OutlinedButton(
+                      onClick = {
+                        if (staff.pinHash.isNotBlank()) {
+                          pinInput = ""
+                          pinError = null
+                          pendingSwitchStaff = true to staff
+                        } else {
+                          onSwitchStaff(staff, "") {}
+                        }
+                      },
+                    ) {
+                      Icon(Icons.Filled.SwapHoriz, contentDescription = null)
+                      Text(strings.switchLabel)
+                    }
+                  } else if (isCurrent) {
+                    StatusPill("ACTIVE", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                  }
+                  if (activeStaffRole.canManageStaff && !isJoinedStaffDevice) {
+                    IconButton(onClick = { onDeleteStaff(staff) }) {
+                      Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove staff", tint = MaterialTheme.colorScheme.error)
+                    }
+                  }
+                }
+              }
+
+              if (activeStaffRole.canManageStaff && !isJoinedStaffDevice && (onGenerateInvite != null || staff.linkedUid.isNotBlank() || staff.inviteCode.isNotBlank())) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  when {
+                    staff.linkedUid.isNotBlank() -> {
+                      StatusPill(
+                        text = strings.phoneLinkedLabel,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                      )
+                    }
+                    staff.inviteCode.isNotBlank() -> {
+                      StatusPill(
+                        text = "Invite: ${staff.inviteCode}",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                      )
+                    }
+                  }
+                  if (onGenerateInvite != null && staff.linkedUid.isBlank()) {
+                    OutlinedButton(
+                      onClick = {
+                        inviteTargetEmail = staff.email
+                        inviteTargetStaff = staff
+                      },
+                      modifier = Modifier.testTag("invite_staff_btn_${staff.name}"),
+                    ) {
+                      Icon(Icons.Filled.PhoneAndroid, contentDescription = null)
+                      Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                      Text(strings.invitePhoneLabel)
+                    }
+                  }
+                  if (onRevokeAccess != null && (staff.linkedUid.isNotBlank() || staff.inviteCode.isNotBlank())) {
+                    OutlinedButton(
+                      onClick = { onRevokeAccess(staff) },
+                      modifier = Modifier.testTag("revoke_staff_btn_${staff.name}"),
+                    ) {
+                      Icon(Icons.Filled.LinkOff, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                      Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                      Text(strings.revokeAccessLabel, color = MaterialTheme.colorScheme.error)
+                    }
                   }
                 }
               }
@@ -904,6 +1112,126 @@ fun StaffAndAuditScreen(
     }
   }
 
+  inviteTargetStaff?.let { staff ->
+    AlertDialog(
+      onDismissRequest = { inviteTargetStaff = null },
+      title = { Text("${strings.invitePhoneLabel}: ${staff.name}") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            "Generate a one-time invite code so ${staff.name} can sign in on their own phone with Google and sync live as ${StaffRole.fromCode(staff.role).label}.",
+            style = MaterialTheme.typography.bodySmall,
+          )
+          OutlinedTextField(
+            value = inviteTargetEmail,
+            onValueChange = { inviteTargetEmail = it },
+            label = { Text(strings.staffEmailOptionalLabel) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("invite_staff_email_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val target = staff
+            val email = inviteTargetEmail.trim()
+            inviteTargetStaff = null
+            onGenerateInvite?.invoke(target, email) { code ->
+              generatedInviteDialog = target.name to code
+            }
+          },
+          modifier = Modifier.testTag("confirm_generate_invite_btn"),
+        ) { Text(strings.generateCodeLabel) }
+      },
+      dismissButton = { TextButton(onClick = { inviteTargetStaff = null }) { Text(strings.cancelLabel) } },
+    )
+  }
+
+  generatedInviteDialog?.let { (staffName, code) ->
+    AlertDialog(
+      onDismissRequest = { generatedInviteDialog = null },
+      title = { Text("${strings.invitePhoneLabel} • $staffName") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Share this one-time code with $staffName. On their phone, tap \"${strings.joinBusinessLabel}\" and enter:")
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = code,
+              style = MaterialTheme.typography.headlineSmall,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(14.dp),
+            )
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+              onClick = { clipboard.setText(AnnotatedString(code)) },
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(Icons.Filled.ContentCopy, contentDescription = null)
+              Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+              Text(strings.copyLabel)
+            }
+            Button(
+              onClick = {
+                val msg = "Join ${business.legalName} on LekhaBill!\n1. Sign in with your Google Account\n2. Tap '${strings.joinBusinessLabel}'\n3. Enter code: $code"
+                context.startActivity(
+                  Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                      type = "text/plain"
+                      putExtra(Intent.EXTRA_TEXT, msg)
+                    },
+                    strings.shareLabel,
+                  )
+                )
+              },
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(Icons.Filled.Share, contentDescription = null)
+              Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+              Text(strings.shareLabel)
+            }
+          }
+        }
+      },
+      confirmButton = { TextButton(onClick = { generatedInviteDialog = null }) { Text(strings.closeLabel) } },
+    )
+  }
+
+  if (showJoinDialog && onJoinByCode != null) {
+    AlertDialog(
+      onDismissRequest = { showJoinDialog = false },
+      title = { Text(strings.joinBusinessLabel) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("Enter the invite code shared by your Business Owner (e.g. LK-XXXXXX).", style = MaterialTheme.typography.bodySmall)
+          OutlinedTextField(
+            value = joinCodeInput,
+            onValueChange = { joinCodeInput = it.uppercase().take(16) },
+            label = { Text(strings.enterInviteCodeLabel) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("join_invite_code_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          enabled = joinCodeInput.isNotBlank(),
+          onClick = {
+            showJoinDialog = false
+            onJoinByCode(joinCodeInput.trim())
+          },
+          modifier = Modifier.testTag("confirm_join_business_btn"),
+        ) { Text(strings.joinBusinessLabel) }
+      },
+      dismissButton = { TextButton(onClick = { showJoinDialog = false }) { Text(strings.cancelLabel) } },
+    )
+  }
+
   pendingSwitchStaff?.let { (_, targetStaff) ->
     AlertDialog(
       onDismissRequest = { pendingSwitchStaff = null },
@@ -939,14 +1267,16 @@ fun StaffAndAuditScreen(
   if (showAddStaff) {
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var role by remember { mutableStateOf(StaffRole.CASHIER) }
     var pin by remember { mutableStateOf("") }
     var dailyRateRupees by remember { mutableStateOf("500") }
     ModalBottomSheet(onDismissRequest = { showAddStaff = false }) {
-      Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Add Staff Member", style = MaterialTheme.typography.titleLarge)
+      Column(modifier = Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(strings.addStaffMemberLabel, style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone (optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text(strings.staffEmailOptionalLabel) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, modifier = Modifier.fillMaxWidth().testTag("staff_email_input"))
         Text("Role & Permissions", style = MaterialTheme.typography.labelLarge)
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           StaffRole.entries.forEach { r ->
@@ -974,7 +1304,9 @@ fun StaffAndAuditScreen(
         Button(
           onClick = {
             val ratePaise = GstCalculator.parseRupeesToPaise(dailyRateRupees)
-            if (onSaveStaffWithRate != null) {
+            if (onSaveStaffFull != null) {
+              onSaveStaffFull(null, name, phone, email, role, pin, ratePaise, "MONTHLY")
+            } else if (onSaveStaffWithRate != null) {
               onSaveStaffWithRate(null, name, phone, role, pin, ratePaise, "MONTHLY")
             } else {
               onSaveStaff(null, name, phone, role, pin)
@@ -983,7 +1315,7 @@ fun StaffAndAuditScreen(
           },
           enabled = name.isNotBlank(),
           modifier = Modifier.fillMaxWidth().height(48.dp),
-        ) { Text("Save Staff Member") }
+        ) { Text(strings.saveLabel) }
         Spacer(modifier = Modifier.height(14.dp))
       }
     }

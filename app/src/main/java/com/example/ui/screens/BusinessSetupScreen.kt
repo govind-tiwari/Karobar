@@ -22,7 +22,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -119,6 +122,7 @@ fun BusinessSetupScreen(
     logoPath: String,
     signaturePath: String,
   ) -> Unit)? = null,
+  onJoinByCode: ((code: String, onJoined: () -> Unit) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   var currentStep by rememberSaveable { mutableIntStateOf(0) }
@@ -159,6 +163,8 @@ fun BusinessSetupScreen(
   var signaturePath by remember(existingBusiness) { mutableStateOf(existingBusiness?.signaturePath.orEmpty()) }
   var showSignaturePad by remember { mutableStateOf(false) }
   var showValidationError by remember { mutableStateOf(false) }
+  var showJoinDialog by remember { mutableStateOf(false) }
+  var joinCodeInput by remember { mutableStateOf("") }
 
   val logoPicker =
     rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -318,6 +324,40 @@ fun BusinessSetupScreen(
 
         when (currentStep) {
           0 -> {
+            if (existingBusiness == null && onJoinByCode != null) {
+              Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.padding(14.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(strings.joinBusinessHint, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                      "Sign in with your owner's invite code instead of creating a new business.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                  }
+                  Button(
+                    onClick = {
+                      joinCodeInput = ""
+                      showJoinDialog = true
+                    },
+                    modifier = Modifier.testTag("setup_join_business_btn"),
+                  ) {
+                    Icon(Icons.Filled.GroupAdd, contentDescription = null)
+                    Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+                    Text(strings.joinBusinessLabel)
+                  }
+                }
+              }
+            }
+
             Card(
               colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
               shape = RoundedCornerShape(18.dp),
@@ -326,7 +366,7 @@ fun BusinessSetupScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                Text("Step 1: Identity & GST Details", style = MaterialTheme.typography.titleMedium)
+                Text(strings.setupStep1Title, style = MaterialTheme.typography.titleMedium)
 
                 OutlinedTextField(
                   value = legalName,
@@ -334,7 +374,7 @@ fun BusinessSetupScreen(
                     legalName = it
                     if (it.isNotBlank()) showValidationError = false
                   },
-                  label = { Text("Business Legal Name *") },
+                  label = { Text(strings.legalNameRequiredLabel) },
                   isError = showValidationError && legalNameMissing,
                   supportingText = {
                     if (showValidationError && legalNameMissing) {
@@ -380,7 +420,7 @@ fun BusinessSetupScreen(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Column(modifier = Modifier.weight(1f)) {
-                    Text("GST Registered Business", style = MaterialTheme.typography.titleSmall)
+                    Text(strings.gstRegisteredLabel, style = MaterialTheme.typography.titleSmall)
                     Text(
                       "Enable tax invoices with CGST, SGST & IGST",
                       style = MaterialTheme.typography.bodySmall,
@@ -436,7 +476,7 @@ fun BusinessSetupScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                Text("Step 2: Contact, Address & UPI", style = MaterialTheme.typography.titleMedium)
+                Text(strings.setupStep2Title, style = MaterialTheme.typography.titleMedium)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                   OutlinedTextField(
@@ -464,7 +504,7 @@ fun BusinessSetupScreen(
                 OutlinedTextField(
                   value = address,
                   onValueChange = { address = it },
-                  label = { Text("Business Address") },
+                  label = { Text(strings.businessAddressLabel) },
                   minLines = 2,
                   maxLines = 3,
                   modifier = Modifier.fillMaxWidth(),
@@ -473,7 +513,7 @@ fun BusinessSetupScreen(
                 OutlinedTextField(
                   value = upiId,
                   onValueChange = { upiId = it },
-                  label = { Text("UPI ID for Payment QR & Reminders (Optional)") },
+                  label = { Text(strings.upiIdLabel) },
                   placeholder = { Text("business@upi") },
                   singleLine = true,
                   modifier = Modifier.fillMaxWidth(),
@@ -491,20 +531,20 @@ fun BusinessSetupScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                Text("Step 3: Invoice Series & Referral", style = MaterialTheme.typography.titleMedium)
+                Text(strings.setupStep3Title, style = MaterialTheme.typography.titleMedium)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                   OutlinedTextField(
                     value = invoicePrefix,
                     onValueChange = { invoicePrefix = it.take(16) },
-                    label = { Text("Invoice Prefix") },
+                    label = { Text(strings.invoicePrefixLabel) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                   )
                   OutlinedTextField(
                     value = nextNumberText,
                     onValueChange = { nextNumberText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Next Bill #") },
+                    label = { Text(strings.nextBillNoLabel) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -523,7 +563,7 @@ fun BusinessSetupScreen(
                 OutlinedTextField(
                   value = terms,
                   onValueChange = { terms = it },
-                  label = { Text("Invoice Terms & Conditions") },
+                  label = { Text(strings.termsConditionsLabel) },
                   minLines = 2,
                   maxLines = 3,
                   modifier = Modifier.fillMaxWidth(),
@@ -602,7 +642,7 @@ fun BusinessSetupScreen(
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier.weight(1f).height(52.dp),
             ) {
-              Text("Back")
+              Text(strings.backLabel)
             }
           }
           if (currentStep < 2) {
@@ -620,7 +660,7 @@ fun BusinessSetupScreen(
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier.weight(1f).height(52.dp).testTag("business_next_step_btn"),
             ) {
-              Text("Next Step")
+              Text(strings.nextStepLabel)
             }
           }
           if (currentStep == 2 || existingBusiness != null) {
@@ -629,7 +669,7 @@ fun BusinessSetupScreen(
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier.weight(1f).height(52.dp).testTag("save_business_button"),
             ) {
-              Text(if (existingBusiness == null) "Save & Open Dashboard" else "Update Business")
+              Text(if (existingBusiness == null) strings.saveOpenDashboardLabel else strings.updateBusinessLabel)
             }
           }
         }
@@ -637,6 +677,36 @@ fun BusinessSetupScreen(
         Spacer(modifier = Modifier.height(24.dp))
       }
     }
+  }
+
+  if (showJoinDialog && onJoinByCode != null) {
+    AlertDialog(
+      onDismissRequest = { showJoinDialog = false },
+      title = { Text(strings.joinBusinessLabel) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("Enter the invite code from your Business Owner (e.g. LK-XXXXXX).", style = MaterialTheme.typography.bodySmall)
+          OutlinedTextField(
+            value = joinCodeInput,
+            onValueChange = { joinCodeInput = it.uppercase().take(16) },
+            label = { Text(strings.enterInviteCodeLabel) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("setup_join_code_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          enabled = joinCodeInput.isNotBlank(),
+          onClick = {
+            val code = joinCodeInput.trim()
+            onJoinByCode(code) { showJoinDialog = false }
+          },
+          modifier = Modifier.testTag("setup_confirm_join_btn"),
+        ) { Text(strings.joinBusinessLabel) }
+      },
+      dismissButton = { TextButton(onClick = { showJoinDialog = false }) { Text(strings.cancelLabel) } },
+    )
   }
 
   if (showSignaturePad) {

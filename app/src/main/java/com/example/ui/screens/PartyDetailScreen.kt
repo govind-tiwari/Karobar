@@ -221,6 +221,7 @@ fun PartyDetailScreen(
   onUpdatePartyAddress: ((existingId: String, partyId: String, label: String, addressLine: String, city: String, stateCode: String, pincode: String, isDefault: Boolean) -> Unit)? = null,
   onShowMessage: (String) -> Unit = {},
   strings: AppStrings = AppLocalization.forLang("en"),
+  onMarkReminded: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -410,6 +411,7 @@ fun PartyDetailScreen(
                 OutlinedButton(
                   onClick = {
                     InvoicePdfGenerator.sharePaymentReminder(context, business, party, bal)
+                    onMarkReminded(party.id)
                   },
                   shape = RoundedCornerShape(12.dp),
                   modifier = Modifier.weight(1f).testTag("share_payment_reminder_btn"),

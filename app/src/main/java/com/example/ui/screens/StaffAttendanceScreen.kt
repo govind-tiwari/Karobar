@@ -124,10 +124,10 @@ fun StaffAttendanceScreen(
       TopAppBar(
         title = { Text(strings.staffAttendanceTitle) },
         navigationIcon = {
-          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) }
         },
         actions = {
-          TextButton(onClick = onOpenStaffManager) { Text("Staff") }
+          TextButton(onClick = onOpenStaffManager) { Text(strings.staffBtnLabel) }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
       )
@@ -139,9 +139,9 @@ fun StaffAttendanceScreen(
         .padding(top = innerPadding.calculateTopPadding()),
     ) {
       PrimaryTabRow(selectedTabIndex = selectedTab) {
-        Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Attendance") })
-        Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Payroll ($monthKey)") })
-        Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Ledger & Rates") })
+        Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(strings.attendanceTabLabel) })
+        Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${strings.payrollTabLabel} ($monthKey)") })
+        Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(strings.ledgerRatesTabLabel) })
       }
 
       LazyColumn(
@@ -152,9 +152,9 @@ fun StaffAttendanceScreen(
         if (activeStaff.isEmpty()) {
           item {
             EmptyLedgerCard(
-              title = "No active staff added",
-              subtitle = "Add team members with daily wage rates to track attendance, overtime, advances, and payslips.",
-              actionLabel = "Add Staff Member",
+              title = strings.noActiveStaffTitle,
+              subtitle = strings.staffAttendanceSubtitle,
+              actionLabel = strings.addStaffMemberLabel,
               onAction = onOpenStaffManager,
             )
           }
@@ -304,13 +304,13 @@ fun StaffAttendanceScreen(
                       ) {
                         Icon(Icons.Filled.Payments, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Pay Salary")
+                        Text(strings.paySalaryLabel)
                       }
                       OutlinedButton(
                         onClick = { salaryTarget = member to "ADVANCE" },
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f),
-                      ) { Text("Advance / Bonus") }
+                      ) { Text(strings.advanceBonusLabel) }
                       if (business != null) {
                         IconButton(onClick = {
                           InvoicePdfGenerator.generateAndSharePayslipPdf(
@@ -423,7 +423,7 @@ fun StaffAttendanceScreen(
           overtimeTarget = null
         }) { Text("Save OT") }
       },
-      dismissButton = { TextButton(onClick = { overtimeTarget = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { overtimeTarget = null }) { Text(strings.cancelLabel) } },
     )
   }
 
@@ -434,7 +434,7 @@ fun StaffAttendanceScreen(
     var notes by remember { mutableStateOf("") }
     AlertDialog(
       onDismissRequest = { salaryTarget = null },
-      title = { Text("Payroll Entry • ${member.name}") },
+      title = { Text("${strings.payrollTabLabel} • ${member.name}") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -473,9 +473,9 @@ fun StaffAttendanceScreen(
             onRecordSalaryEntry(member, monthKey, entryType, paise, "CASH", selectedAccountId, notes)
             salaryTarget = null
           }
-        }) { Text("Save") }
+        }) { Text(strings.saveLabel) }
       },
-      dismissButton = { TextButton(onClick = { salaryTarget = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { salaryTarget = null }) { Text(strings.cancelLabel) } },
     )
   }
 
@@ -506,9 +506,9 @@ fun StaffAttendanceScreen(
         Button(onClick = {
           onUpdateStaffRate(member, GstCalculator.parseRupeesToPaise(rateText), cycle)
           rateTarget = null
-        }) { Text("Save Rate") }
+        }) { Text(strings.saveLabel) }
       },
-      dismissButton = { TextButton(onClick = { rateTarget = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { rateTarget = null }) { Text(strings.cancelLabel) } },
     )
   }
 }

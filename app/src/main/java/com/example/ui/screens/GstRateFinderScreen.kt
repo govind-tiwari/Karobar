@@ -74,7 +74,7 @@ fun GstRateFinderScreen(
       TopAppBar(
         title = { Text(strings.gstFinderTitle) },
         navigationIcon = {
-          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
       )
@@ -89,7 +89,7 @@ fun GstRateFinderScreen(
       FlobizSearchBar(
         query = query,
         onQueryChange = { query = it },
-        placeholder = "Search HSN / SAC code or description...",
+        placeholder = strings.searchHsnHint,
         modifier = Modifier.testTag("gst_finder_search_input"),
       )
 
@@ -98,7 +98,7 @@ fun GstRateFinderScreen(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         listOf(
-          null to "All Slabs",
+          null to strings.allSlabsLabel,
           0 to "0%",
           500 to "5%",
           1200 to "12%",
@@ -120,7 +120,7 @@ fun GstRateFinderScreen(
       ) {
         if (filtered.isEmpty()) {
           item {
-            EmptyLedgerCard(title = "No matching HSN/SAC codes", subtitle = "Try another keyword or clear the GST slab filter.")
+            EmptyLedgerCard(title = strings.noMatchingHsnLabel, subtitle = strings.noMatchingHsnSubtitle)
           }
         } else {
           items(filtered, key = { it.code }) { entry ->

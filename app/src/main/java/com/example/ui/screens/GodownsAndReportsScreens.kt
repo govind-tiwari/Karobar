@@ -219,7 +219,7 @@ fun GodownsScreen(
     topBar = {
       TopAppBar(
         title = { Text(strings.godowns) },
-        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) } },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
     },
@@ -364,7 +364,7 @@ fun GodownsScreen(
         Button(onClick = {
           onDeleteGodown?.invoke(g)
           deletingGodown = null
-        }) { Text("Delete") }
+        }) { Text(strings.deleteLabel) }
       },
       dismissButton = { TextButton(onClick = { deletingGodown = null }) { Text(strings.cancelLabel) } },
     )
@@ -510,26 +510,26 @@ fun ReportsScreen(
       }
     }
   val tabs = listOf(
-    "P&L",
-    "Balance Sheet",
-    "GST & Tally",
-    "HSN & 3B",
-    "Party Ageing",
-    "Item Profit",
-    "Expenses & ITC",
-    "TDS & TCS",
-    "Trial Balance",
-    "Daybook",
-    "Stock",
+    strings.profitAndLossTab,
+    strings.balanceSheetTab,
+    strings.gstAndTallyTab,
+    strings.hsnAnd3bTab,
+    strings.partyAgeingTab,
+    strings.itemProfitTab,
+    strings.expensesItcTab,
+    strings.tdsTcsTab,
+    strings.trialBalanceTab,
+    strings.daybookTab,
+    strings.stockTab,
     "Party by Item",
     "Item by Party",
     "Rate List",
     "Batch & Expiry",
     "Purchases",
     "Margins %",
-    "Low Stock",
+    strings.lowStockLabel,
     "Valuation",
-    "Cash Flow",
+    strings.cashFlowTab,
     strings.gstr2bMatchLabel,
   )
   val restrictedFinanceTabs = setOf(0, 1, 5, 8, 16, 19)

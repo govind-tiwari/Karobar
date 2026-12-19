@@ -184,7 +184,7 @@ fun CashBankScreen(
       TopAppBar(
         title = { Text(strings.cashAndBank) },
         navigationIcon = {
-          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
@@ -220,7 +220,7 @@ fun CashBankScreen(
           modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
         ) {
           Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Total Cash & Bank Balance", style = MaterialTheme.typography.labelMedium)
+            Text(strings.totalCashBankLabel, style = MaterialTheme.typography.labelMedium)
             Text(
               GstCalculator.formatInr(totalBalance),
               style = TabularMoneyLarge,
@@ -234,7 +234,7 @@ fun CashBankScreen(
               ) {
                 Icon(Icons.Filled.SwapHoriz, contentDescription = null)
                 Spacer(modifier = Modifier.padding(3.dp))
-                Text("Transfer / Entry")
+                Text(strings.transferEntryLabel)
               }
               OutlinedButton(
                 onClick = { csvPickerLauncher.launch("text/*") },
@@ -494,20 +494,20 @@ fun CashBankScreen(
                 detailTxn = null
               },
               modifier = Modifier.testTag("edit_cashbank_txn_btn"),
-            ) { Text("Edit") }
+            ) { Text(strings.editLabel) }
           }
           if (canReverse) {
             Button(onClick = {
               onDeleteCashBankTxn?.invoke(txn.id)
               detailTxn = null
-            }) { Text("Reverse", color = MaterialTheme.colorScheme.error) }
+            }) { Text(strings.reverseLabel, color = MaterialTheme.colorScheme.error) }
           } else {
-            TextButton(onClick = { detailTxn = null }) { Text("Close") }
+            TextButton(onClick = { detailTxn = null }) { Text(strings.closeLabel) }
           }
         }
       },
       dismissButton = {
-        if (canReverse) TextButton(onClick = { detailTxn = null }) { Text("Close") }
+        if (canReverse) TextButton(onClick = { detailTxn = null }) { Text(strings.closeLabel) }
       },
     )
   }
@@ -547,9 +547,9 @@ fun CashBankScreen(
             }
           },
           modifier = Modifier.testTag("save_cashbank_txn_edit_btn"),
-        ) { Text("Save") }
+        ) { Text(strings.saveLabel) }
       },
-      dismissButton = { TextButton(onClick = { editingTxn = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { editingTxn = null }) { Text(strings.cancelLabel) } },
     )
   }
 
@@ -650,7 +650,7 @@ fun CashBankScreen(
           modifier = Modifier.testTag("confirm_record_emi_btn"),
         ) { Text("Record EMI") }
       },
-      dismissButton = { TextButton(onClick = { emiLoanAccount = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { emiLoanAccount = null }) { Text(strings.cancelLabel) } },
     )
   }
 
@@ -678,9 +678,9 @@ fun CashBankScreen(
         Button(onClick = {
           onAdjustBalance?.invoke(acc, GstCalculator.parseRupeesToPaise(targetBalStr), adjNote)
           adjustingAccount = null
-        }, modifier = Modifier.testTag("confirm_adjust_account_btn")) { Text("Update Balance") }
+        }, modifier = Modifier.testTag("confirm_adjust_account_btn")) { Text(strings.saveLabel) }
       },
-      dismissButton = { TextButton(onClick = { adjustingAccount = null }) { Text("Cancel") } },
+      dismissButton = { TextButton(onClick = { adjustingAccount = null }) { Text(strings.cancelLabel) } },
     )
   }
 
@@ -768,7 +768,7 @@ fun CashBankScreen(
         }
       },
       confirmButton = {
-        Button(onClick = { reconRows = null }) { Text("Close") }
+        Button(onClick = { reconRows = null }) { Text(strings.closeLabel) }
       },
     )
   }
@@ -1019,7 +1019,7 @@ fun ExpensesScreen(
     topBar = {
       TopAppBar(
         title = { Text(strings.expenses) },
-        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) } },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
     },
@@ -1046,7 +1046,7 @@ fun ExpensesScreen(
           modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
         ) {
           Column(modifier = Modifier.padding(16.dp)) {
-            Text("Total Recorded Expenses", style = MaterialTheme.typography.labelMedium)
+            Text(strings.totalRecordedExpensesLabel, style = MaterialTheme.typography.labelMedium)
             Text(GstCalculator.formatInr(totalExp), style = TabularMoneyLarge, color = ledgerColors.pay)
           }
         }
@@ -1265,10 +1265,10 @@ fun ExpensesScreen(
             onDeleteExpense(exp)
             pendingDeleteExpense = null
           },
-        ) { Text("Delete") }
+        ) { Text(strings.deleteLabel) }
       },
       dismissButton = {
-        TextButton(onClick = { pendingDeleteExpense = null }) { Text("Cancel") }
+        TextButton(onClick = { pendingDeleteExpense = null }) { Text(strings.cancelLabel) }
       },
     )
   }

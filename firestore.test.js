@@ -392,3 +392,324 @@ test("Red-team security checks: shadow fields, future timestamps, orphan parties
     })
   );
 });
+
+test("Party lastRemindedAtMs: accepts valid timestamp and rejects negative values", async () => {
+  const db = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = validPastDate();
+  const bizRef = db.collection("users").doc(ALICE_UID).collection("businesses").doc(BIZ_ID);
+
+  await assertSucceeds(
+    bizRef.set({
+      userId: ALICE_UID,
+      legalName: "Asha Enterprises",
+      gstRegistered: false,
+      stateCode: "27",
+      stateName: "Maharashtra",
+      invoicePrefix: "LB-",
+      nextInvoiceNumber: 1,
+      deleted: false,
+      clientUpdatedAtMs: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  const partyRef = bizRef.collection("parties").doc(PARTY_ID);
+  await assertSucceeds(
+    partyRef.set({
+      userId: ALICE_UID,
+      businessId: BIZ_ID,
+      name: "Mehta Sons",
+      partyType: "CUSTOMER",
+      stateCode: "27",
+      stateName: "Maharashtra",
+      openingBalancePaise: 0,
+      creditLimitPaise: 0,
+      deleted: false,
+      clientUpdatedAtMs: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    partyRef.update({
+      lastRemindedAtMs: Date.now(),
+      clientUpdatedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  await assertFails(
+    partyRef.update({
+      lastRemindedAtMs: -50,
+      clientUpdatedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("Multi-phone staff sync: invite redemption, verified-email check, cashier RBAC, and instant revocation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "owner@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobUnverifiedDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: false,
+  }).firestore();
+  const bobWrongEmailDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "intruder@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+
+  const ts = validPastDate();
+  const bizRef = aliceDb.collection("users").doc(ALICE_UID).collection("businesses").doc(BIZ_ID);
+  await assertSucceeds(
+    bizRef.set({
+      userId: ALICE_UID,
+      legalName: "Asha Wholesale",
+      gstRegistered: true,
+      stateCode: "27",
+      stateName: "Maharashtra",
+      invoicePrefix: "AW-",
+      nextInvoiceNumber: 1,
+      deleted: false,
+      clientUpdatedAtMs: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bizRef.collection("parties").doc(PARTY_ID).set({
+      userId: ALICE_UID,
+      businessId: BIZ_ID,
+      name: "Kiran Kirana",
+      partyType: "CUSTOMER",
+      stateCode: "27",
+      stateName: "Maharashtra",
+      openingBalancePaise: 0,
+      creditLimitPaise: 0,
+      deleted: false,
+      clientUpdatedAtMs: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bizRef.collection("staffMembers").doc("staff_bob").set({
+      userId: ALICE_UID,
+      businessId: BIZ_ID,
+      name: "Bob Counter",
+      role: "CASHIER",
+      email: "bob@example.com",
+      inviteCode: "AW-BOB01",
+      active: true,
+      deleted: false,
+      clientUpdatedAtMs: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice creates invite restricted to bob@example.com as CASHIER
+  const inviteRef = aliceDb.collection("businessInvites").doc("AW-BOB01");
+  await assertSucceeds(
+    inviteRef.set({
+      ownerUid: ALICE_UID,
+      businessId: BIZ_ID,
+      businessName: "Asha Wholesale",
+      staffId: "staff_bob",
+      staffName: "Bob Counter",
+      role: "CASHIER",
+      targetEmail: "bob@example.com",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Email spoofing / mismatch checks
+  const grantRefForBobUnverified = bobUnverifiedDb
+    .collection("users").doc(ALICE_UID)
+    .collection("businesses").doc(BIZ_ID)
+    .collection("staffGrants").doc(BOB_UID);
+  await assertFails(
+    grantRefForBobUnverified.set({
+      ownerUid: ALICE_UID,
+      businessId: BIZ_ID,
+      staffUid: BOB_UID,
+      staffId: "staff_bob",
+      staffName: "Bob Counter",
+      role: "CASHIER",
+      inviteCode: "AW-BOB01",
+      email: "bob@example.com",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  const grantRefForWrongEmail = bobWrongEmailDb
+    .collection("users").doc(ALICE_UID)
+    .collection("businesses").doc(BIZ_ID)
+    .collection("staffGrants").doc(BOB_UID);
+  await assertFails(
+    grantRefForWrongEmail.set({
+      ownerUid: ALICE_UID,
+      businessId: BIZ_ID,
+      staffUid: BOB_UID,
+      staffId: "staff_bob",
+      staffName: "Bob Counter",
+      role: "CASHIER",
+      inviteCode: "AW-BOB01",
+      email: "intruder@example.com",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Role escalation on claim must fail (trying ADMIN for CASHIER invite)
+  const bobGrantRef = bobDb
+    .collection("users").doc(ALICE_UID)
+    .collection("businesses").doc(BIZ_ID)
+    .collection("staffGrants").doc(BOB_UID);
+  await assertFails(
+    bobGrantRef.set({
+      ownerUid: ALICE_UID,
+      businessId: BIZ_ID,
+      staffUid: BOB_UID,
+      staffId: "staff_bob",
+      staffName: "Bob Counter",
+      role: "ADMIN",
+      inviteCode: "AW-BOB01",
+      email: "bob@example.com",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Valid claim: step 1 write staffGrants/{bobUid}, step 2 mark invite redeemed, step 3 write joinedBusinesses/{bizId}
+  await assertSucceeds(
+    bobGrantRef.set({
+      ownerUid: ALICE_UID,
+      businessId: BIZ_ID,
+      staffUid: BOB_UID,
+      staffId: "staff_bob",
+      staffName: "Bob Counter",
+      role: "CASHIER",
+      inviteCode: "AW-BOB01",
+      email: "bob@example.com",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("businessInvites").doc("AW-BOB01").update({
+      active: false,
+      redeemedByUid: BOB_UID,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("joinedBusinesses").doc(BIZ_ID).set({
+      staffUid: BOB_UID,
+      ownerUid: ALICE_UID,
+      businessId: BIZ_ID,
+      businessName: "Asha Wholesale",
+      staffId: "staff_bob",
+      staffName: "Bob Counter",
+      role: "CASHIER",
+      inviteCode: "AW-BOB01",
+      active: true,
+      joinedAtMs: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Joined CASHIER can read business & parties, create invoices, bump nextInvoiceNumber
+  const bobAliceBiz = bobDb.collection("users").doc(ALICE_UID).collection("businesses").doc(BIZ_ID);
+  await assertSucceeds(bobAliceBiz.get());
+  await assertSucceeds(bobAliceBiz.collection("parties").get());
+  await assertSucceeds(
+    bobAliceBiz.collection("invoices").doc("bob_inv_1").set({
+      userId: ALICE_UID,
+      businessId: BIZ_ID,
+      partyId: PARTY_ID,
+      partyName: "Kiran Kirana",
+      partyStateCode: "27",
+      invoiceNumber: "AW-0001",
+      invoiceSeq: 1,
+      invoiceDateMs: Date.now(),
+      supplyType: "INTRA_STATE",
+      gstInvoice: true,
+      subtotalPaise: 5000,
+      discountPaise: 0,
+      additionalChargesPaise: 0,
+      cgstPaise: 450,
+      sgstPaise: 450,
+      igstPaise: 0,
+      roundOffPaise: 0,
+      grandTotalPaise: 5900,
+      paidPaise: 5900,
+      status: "PAID",
+      createdByStaffId: "staff_bob",
+      createdByStaffName: "Bob Counter",
+      lineItems: [{ itemId: ITEM_ID, name: "Oil", qtyMilli: 1000, totalPaise: 5900 }],
+      deleted: false,
+      clientUpdatedAtMs: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobAliceBiz.update({
+      nextInvoiceNumber: 2,
+      clientUpdatedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+  await assertSucceeds(
+    bobAliceBiz.collection("invoices").doc("bob_inv_1").update({
+      notes: "Counter paid",
+      clientUpdatedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 40),
+    })
+  );
+
+  // Cashier CANNOT edit business profile name, CANNOT edit staffMembers, CANNOT hard delete
+  await assertFails(
+    bobAliceBiz.update({
+      legalName: "Hijacked Co",
+      clientUpdatedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+  await assertFails(
+    bobAliceBiz.collection("staffMembers").doc("staff_bob").update({
+      role: "ADMIN",
+      clientUpdatedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+  await assertFails(bobAliceBiz.collection("parties").doc(PARTY_ID).delete());
+
+  // Alice revokes Bob's grant -> immediate denial
+  await assertSucceeds(
+    bizRef.collection("staffGrants").doc(BOB_UID).update({
+      active: false,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+  await assertFails(bobAliceBiz.collection("parties").get());
+  await assertFails(bobAliceBiz.get());
+});
+

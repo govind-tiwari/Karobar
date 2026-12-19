@@ -199,6 +199,7 @@ object BackupAndImportManager {
             put("notes", p.notes)
             put("contactPerson", p.contactPerson)
             put("customFieldsJson", p.customFieldsJson)
+            if (p.lastRemindedAtMs != null) put("lastRemindedAtMs", p.lastRemindedAtMs)
           }
         }
       ),
@@ -477,6 +478,9 @@ object BackupAndImportManager {
             put("active", st.active)
             put("dailyRatePaise", st.dailyRatePaise)
             put("salaryCycle", st.salaryCycle)
+            put("email", st.email)
+            put("linkedUid", st.linkedUid)
+            put("inviteCode", st.inviteCode)
           }
         }
       ),
@@ -722,6 +726,7 @@ object BackupAndImportManager {
                 notes = o.optString("notes"),
                 contactPerson = o.optString("contactPerson"),
                 customFieldsJson = o.optString("customFieldsJson"),
+                lastRemindedAtMs = if (o.has("lastRemindedAtMs")) o.optLong("lastRemindedAtMs") else null,
                 syncStatus = SyncStatus.PENDING_UPSERT,
                 clientUpdatedAtMs = now,
               )
@@ -1088,6 +1093,9 @@ object BackupAndImportManager {
                 active = o.optBoolean("active", true),
                 dailyRatePaise = o.optLong("dailyRatePaise", 0L),
                 salaryCycle = o.optString("salaryCycle", "MONTHLY"),
+                email = o.optString("email"),
+                linkedUid = o.optString("linkedUid"),
+                inviteCode = o.optString("inviteCode"),
                 syncStatus = SyncStatus.PENDING_UPSERT,
                 clientUpdatedAtMs = now,
               )

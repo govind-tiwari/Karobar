@@ -21,6 +21,33 @@ interface LekhaDao {
   @Query("SELECT * FROM businesses WHERE userId = :userId AND deleted = 0 ORDER BY legalName ASC")
   fun observeBusinesses(userId: String): Flow<List<BusinessEntity>>
 
+  @Query(
+    """
+    SELECT * FROM businesses
+    WHERE deleted = 0 AND (
+      userId = :userId OR
+      id IN (SELECT businessId FROM joined_businesses WHERE staffUid = :userId AND active = 1)
+    )
+    ORDER BY legalName ASC
+    """
+  )
+  fun observeAccessibleBusinesses(userId: String): Flow<List<BusinessEntity>>
+
+  @Query("SELECT * FROM joined_businesses WHERE staffUid = :staffUid AND active = 1 ORDER BY joinedAtMs DESC")
+  fun observeJoinedBusinesses(staffUid: String): Flow<List<JoinedBusinessEntity>>
+
+  @Query("SELECT * FROM joined_businesses WHERE staffUid = :staffUid AND active = 1")
+  suspend fun getJoinedBusinesses(staffUid: String): List<JoinedBusinessEntity>
+
+  @Query("SELECT * FROM joined_businesses WHERE staffUid = :staffUid AND businessId = :businessId LIMIT 1")
+  suspend fun getJoinedBusiness(staffUid: String, businessId: String): JoinedBusinessEntity?
+
+  @Upsert
+  suspend fun upsertJoinedBusiness(entry: JoinedBusinessEntity)
+
+  @Query("UPDATE joined_businesses SET active = 0 WHERE staffUid = :staffUid AND businessId = :businessId")
+  suspend fun deactivateJoinedBusiness(staffUid: String, businessId: String)
+
   @Query("SELECT * FROM businesses WHERE id = :businessId LIMIT 1")
   suspend fun getBusinessById(businessId: String): BusinessEntity?
 
@@ -47,6 +74,9 @@ interface LekhaDao {
 
   @Query("UPDATE parties SET syncStatus = :status WHERE id = :id")
   suspend fun markPartySyncStatus(id: String, status: String)
+
+  @Query("UPDATE parties SET lastRemindedAtMs = :remindedAtMs, syncStatus = :syncStatus, clientUpdatedAtMs = :updatedAtMs WHERE id = :partyId")
+  suspend fun markPartyReminded(partyId: String, remindedAtMs: Long, syncStatus: String, updatedAtMs: Long)
 
   @Query("SELECT * FROM items WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY name ASC")
   fun observeItems(userId: String, businessId: String): Flow<List<ItemEntity>>
@@ -445,6 +475,77 @@ interface LekhaDao {
 
   @Query("UPDATE expense_lines SET syncStatus = :status WHERE id = :id")
   suspend fun markExpenseLineSyncStatus(id: String, status: String)
+
+  // Per-business dirty queries for multi-phone joined business sync
+  @Query("SELECT * FROM categories WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyCategoriesForBusiness(businessId: String): List<CategoryEntity>
+
+  @Query("SELECT * FROM godowns WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyGodownsForBusiness(businessId: String): List<GodownEntity>
+
+  @Query("SELECT * FROM item_godown_stock WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyItemGodownStocksForBusiness(businessId: String): List<ItemGodownStockEntity>
+
+  @Query("SELECT * FROM bank_accounts WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyBankAccountsForBusiness(businessId: String): List<BankAccountEntity>
+
+  @Query("SELECT * FROM parties WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyPartiesForBusiness(businessId: String): List<PartyEntity>
+
+  @Query("SELECT * FROM items WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyItemsForBusiness(businessId: String): List<ItemEntity>
+
+  @Query("SELECT * FROM item_serials WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyItemSerialsForBusiness(businessId: String): List<ItemSerialEntity>
+
+  @Query("SELECT * FROM party_item_prices WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyPartyItemPricesForBusiness(businessId: String): List<PartyItemPriceEntity>
+
+  @Transaction
+  @Query("SELECT * FROM invoices WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyInvoicesForBusiness(businessId: String): List<InvoiceWithLines>
+
+  @Query("SELECT * FROM payments WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyPaymentsForBusiness(businessId: String): List<PaymentEntity>
+
+  @Query("SELECT * FROM expenses WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyExpensesForBusiness(businessId: String): List<ExpenseEntity>
+
+  @Query("SELECT * FROM cash_bank_txns WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyCashBankTxnsForBusiness(businessId: String): List<CashBankTxnEntity>
+
+  @Query("SELECT * FROM stock_movements WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyStockMovementsForBusiness(businessId: String): List<StockMovementEntity>
+
+  @Query("SELECT * FROM party_reminders WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyPartyRemindersForBusiness(businessId: String): List<PartyReminderEntity>
+
+  @Query("SELECT * FROM voucher_sequences WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyVoucherSequencesForBusiness(businessId: String): List<VoucherSequenceEntity>
+
+  @Query("SELECT * FROM recurring_templates WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyRecurringTemplatesForBusiness(businessId: String): List<RecurringTemplateEntity>
+
+  @Query("SELECT * FROM staff_members WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyStaffMembersForBusiness(businessId: String): List<StaffMemberEntity>
+
+  @Query("SELECT * FROM audit_logs WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyAuditLogsForBusiness(businessId: String): List<AuditLogEntity>
+
+  @Query("SELECT * FROM staff_attendance WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyStaffAttendanceForBusiness(businessId: String): List<StaffAttendanceEntity>
+
+  @Query("SELECT * FROM staff_salary_payments WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyStaffSalaryPaymentsForBusiness(businessId: String): List<StaffSalaryPaymentEntity>
+
+  @Query("SELECT * FROM party_addresses WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyPartyAddressesForBusiness(businessId: String): List<PartyAddressEntity>
+
+  @Query("SELECT * FROM item_variants WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyItemVariantsForBusiness(businessId: String): List<ItemVariantEntity>
+
+  @Query("SELECT * FROM expense_lines WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyExpenseLinesForBusiness(businessId: String): List<ExpenseLineEntity>
 
   @Query("UPDATE staff_attendance SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
   suspend fun softDeleteAllStaffAttendanceForBusiness(businessId: String, nowMs: Long)

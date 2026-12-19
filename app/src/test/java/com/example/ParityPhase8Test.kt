@@ -35,6 +35,7 @@ import com.example.data.local.InvoiceLineEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemVariantEntity
+import com.example.data.local.JoinedBusinessEntity
 import com.example.data.local.LekhaDatabase
 import com.example.data.local.PartyAddressEntity
 import com.example.data.local.PartyEntity
@@ -60,6 +61,7 @@ import com.example.ui.AppLocalization
 import com.example.ui.DashboardMetrics
 import com.example.ui.PartyWithBalance
 import com.example.ui.SyncUiState
+import com.example.ui.screens.BulkRemindersScreen
 import com.example.ui.screens.BusinessSetupScreen
 import com.example.ui.screens.CaExportScreen
 import com.example.ui.screens.CashBankScreen
@@ -73,6 +75,7 @@ import com.example.ui.screens.LoyaltyDashboardScreen
 import com.example.ui.screens.PartiesScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StaffAndAuditScreen
 import com.example.ui.screens.StaffAttendanceScreen
 import com.example.ui.theme.LedgerTheme
 import java.io.ByteArrayInputStream
@@ -1232,5 +1235,172 @@ class ParityPhase8Test {
     composeTestRule.onNodeWithTag("business_next_step_btn").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("save_business_button").performScrollTo().performClick()
     assertEquals("Wholesaler", savedType)
+  }
+
+  @Test
+  fun migration7To8_addsReminderTimestampStaffInviteColsAndJoinedBusinesses() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dbName = "parity_mig_7_8.db"
+    context.deleteDatabase(dbName)
+    val helper =
+      FrameworkSQLiteOpenHelperFactory().create(
+        SupportSQLiteOpenHelper.Configuration.builder(context)
+          .name(dbName)
+          .callback(
+            object : SupportSQLiteOpenHelper.Callback(7) {
+              override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE parties (id TEXT NOT NULL PRIMARY KEY, userId TEXT NOT NULL, businessId TEXT NOT NULL, name TEXT NOT NULL, partyType TEXT NOT NULL DEFAULT 'CUSTOMER', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', gstin TEXT NOT NULL DEFAULT '', stateCode TEXT NOT NULL DEFAULT '27', stateName TEXT NOT NULL DEFAULT 'Maharashtra', billingAddress TEXT NOT NULL DEFAULT '', openingBalancePaise INTEGER NOT NULL DEFAULT 0, creditLimitPaise INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, syncStatus TEXT NOT NULL DEFAULT 'SYNCED', clientUpdatedAtMs INTEGER NOT NULL DEFAULT 0, categoryId TEXT NOT NULL DEFAULT '', loyaltyPoints INTEGER NOT NULL DEFAULT 0, dobMs INTEGER, anniversaryMs INTEGER, creditPeriodDays INTEGER NOT NULL DEFAULT 30, bankAccountNo TEXT NOT NULL DEFAULT '', bankIfsc TEXT NOT NULL DEFAULT '', bankName TEXT NOT NULL DEFAULT '', contactPerson TEXT NOT NULL DEFAULT '', customFieldsJson TEXT NOT NULL DEFAULT '')")
+                db.execSQL("CREATE TABLE staff_members (id TEXT NOT NULL PRIMARY KEY, userId TEXT NOT NULL, businessId TEXT NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'CASHIER', pinHash TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, syncStatus TEXT NOT NULL DEFAULT 'SYNCED', clientUpdatedAtMs INTEGER NOT NULL DEFAULT 0, dailyRatePaise INTEGER NOT NULL DEFAULT 0, salaryCycle TEXT NOT NULL DEFAULT 'MONTHLY')")
+                db.execSQL("INSERT INTO parties (id, userId, businessId, name) VALUES ('p1','u1','b1','Ramesh Kirana')")
+                db.execSQL("INSERT INTO staff_members (id, userId, businessId, name, role) VALUES ('s1','u1','b1','Vijay','CASHIER')")
+              }
+
+              override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+            }
+          )
+          .build()
+      )
+    val db = helper.writableDatabase
+    LekhaDatabase.MIGRATION_7_8.migrate(db)
+
+    db.query("SELECT name, lastRemindedAtMs FROM parties WHERE id = 'p1'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("Ramesh Kirana", c.getString(0))
+      assertTrue(c.isNull(1))
+    }
+    db.query("SELECT name, email, linkedUid, inviteCode FROM staff_members WHERE id = 's1'").use { c ->
+      assertTrue(c.moveToFirst())
+      assertEquals("Vijay", c.getString(0))
+      assertEquals("", c.getString(1))
+      assertEquals("", c.getString(2))
+      assertEquals("", c.getString(3))
+    }
+    db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='joined_businesses'").use { c ->
+      assertTrue(c.moveToFirst())
+    }
+    db.close()
+    context.deleteDatabase(dbName)
+  }
+
+  @Test
+  fun dao_markPartyRemindedAndObserveAccessibleBusinesses_workCorrectly() = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val memDb = Room.inMemoryDatabaseBuilder(context, LekhaDatabase::class.java).allowMainThreadQueries().build()
+    val dao = memDb.lekhaDao()
+
+    dao.upsertBusiness(BusinessEntity(id = "b_owned", userId = "staff_u", legalName = "My Shop"))
+    dao.upsertBusiness(BusinessEntity(id = "b_joined", userId = "owner_u", legalName = "Owner Shop"))
+    dao.upsertJoinedBusiness(
+      JoinedBusinessEntity(
+        id = "jb1",
+        staffUid = "staff_u",
+        ownerUid = "owner_u",
+        businessId = "b_joined",
+        businessName = "Owner Shop",
+        staffId = "s1",
+        staffName = "Ravi",
+        role = StaffRole.MANAGER.code,
+        inviteCode = "LK-123456",
+        active = true,
+        joinedAtMs = 1000L,
+      )
+    )
+    val accessible = dao.observeAccessibleBusinesses("staff_u").first()
+    assertEquals(2, accessible.size)
+
+    dao.deactivateJoinedBusiness("staff_u", "b_joined")
+    assertEquals(1, dao.observeAccessibleBusinesses("staff_u").first().size)
+
+    dao.upsertParty(PartyEntity(id = "p_rem", userId = "staff_u", businessId = "b_owned", name = "Kiran"))
+    dao.markPartyReminded("p_rem", 1_750_000_000_000L, "PENDING_UPSERT", 1_750_000_000_000L)
+    assertEquals(1_750_000_000_000L, dao.getPartyById("p_rem")?.lastRemindedAtMs)
+    memDb.close()
+  }
+
+  @Test
+  fun bulkRemindersScreen_filtersPendingTodayAndMarksReminded() {
+    val biz = BusinessEntity(id = "b1", userId = "u1", legalName = "Surya Wholesale")
+    val now = System.currentTimeMillis()
+    val pPending = PartyWithBalance(
+      party = PartyEntity(id = "p1", userId = "u1", businessId = "b1", name = "Pending Party", phone = "9876543210", lastRemindedAtMs = null),
+      balancePaise = 50_000L,
+      invoiceCount = 2,
+    )
+    val pDoneToday = PartyWithBalance(
+      party = PartyEntity(id = "p2", userId = "u1", businessId = "b1", name = "Done Party", phone = "9876500000", lastRemindedAtMs = now),
+      balancePaise = 25_000L,
+      invoiceCount = 1,
+    )
+    var markedId = ""
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        BulkRemindersScreen(
+          business = biz,
+          partiesWithBalance = listOf(pPending, pDoneToday),
+          onBack = {},
+          onShowMessage = {},
+          onMarkReminded = { markedId = it },
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("bulk_filter_pending_today").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bulk_filter_all_overdue").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("send_next_reminder_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Pending Party").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("Done Party").assertCountEquals(0)
+
+    composeTestRule.onNodeWithTag("bulk_remind_btn_Pending Party").performClick()
+    assertEquals("p1", markedId)
+
+    composeTestRule.onNodeWithTag("bulk_filter_all_overdue").performClick()
+    composeTestRule.onNodeWithText("Done Party").assertIsDisplayed()
+  }
+
+  @Test
+  fun staffAndAuditScreen_joinedDeviceHidesAdminSwitchesAndShowsJoinAction() {
+    val biz = BusinessEntity(id = "b1", userId = "owner_u", legalName = "Mehta Electronics")
+    val staff = StaffMemberEntity(id = "s1", userId = "owner_u", businessId = "b1", name = "Asha", role = StaffRole.CASHIER.code, linkedUid = "staff_u")
+    var joinedCode = ""
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        StaffAndAuditScreen(
+          business = biz,
+          staffMembers = listOf(staff),
+          activeStaffMember = staff,
+          activeStaffRole = StaffRole.CASHIER,
+          auditLogs = emptyList(),
+          onBack = {},
+          onSaveStaff = { _, _, _, _, _ -> },
+          onDeleteStaff = {},
+          onSwitchStaff = { _, _, cb -> cb(true) },
+          isJoinedStaffDevice = true,
+          onJoinByCode = { joinedCode = it },
+        )
+      }
+    }
+    composeTestRule.onAllNodesWithText("Add Staff Member").assertCountEquals(0)
+    composeTestRule.onAllNodesWithText("Owner").assertCountEquals(0)
+    composeTestRule.onNodeWithTag("staff_join_business_btn").performClick()
+    composeTestRule.onNodeWithTag("join_invite_code_input").performTextInput("LK-654321")
+    composeTestRule.onNodeWithTag("confirm_join_business_btn").performClick()
+    assertEquals("LK-654321", joinedCode)
+  }
+
+  @Test
+  fun localization_allFourLanguagesHaveNonBlankWave5AndWave6Strings() {
+    listOf("en", "hi", "gu", "hig").forEach { lang ->
+      val s = AppLocalization.forLang(lang)
+      assertTrue(s.joinBusinessLabel.isNotBlank())
+      assertTrue(s.sendNextReminderLabel.isNotBlank())
+      assertTrue(s.pendingTodayLabel.isNotBlank())
+      assertTrue(s.searchHsnHint.isNotBlank())
+      assertTrue(s.loyaltyProgramSubtitle.isNotBlank())
+      assertTrue(s.attendanceTabLabel.isNotBlank())
+      assertTrue(s.totalCashBankLabel.isNotBlank())
+      assertTrue(s.accountantDetailsPeriodTitle.isNotBlank())
+      assertTrue(s.themeAccentTitle.isNotBlank())
+      assertTrue(s.itemDetailTitle.isNotBlank())
+      assertTrue(s.shareCardPdfLabel.isNotBlank())
+    }
   }
 }

@@ -103,7 +103,7 @@ fun CaExportScreen(
       TopAppBar(
         title = { Text(strings.caExportTitle) },
         navigationIcon = {
-          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel) }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
       )
@@ -184,7 +184,7 @@ fun CaExportScreen(
       item {
         FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Accountant Details & Period", style = MaterialTheme.typography.titleMedium)
+            Text(strings.accountantDetailsPeriodTitle, style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
               value = caName,
               onValueChange = { caName = it },
@@ -201,11 +201,11 @@ fun CaExportScreen(
             )
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               listOf(
-                ReportDateRangePreset.THIS_MONTH to "This Month",
-                ReportDateRangePreset.LAST_MONTH to "Last Month",
-                ReportDateRangePreset.THIS_QUARTER to "This Quarter",
+                ReportDateRangePreset.THIS_MONTH to strings.dateFilterThisMonth,
+                ReportDateRangePreset.LAST_MONTH to strings.dateFilterLastMonth,
+                ReportDateRangePreset.THIS_QUARTER to strings.dateFilterQuarter,
                 ReportDateRangePreset.THIS_FY to "This FY",
-                ReportDateRangePreset.ALL to "All Time",
+                ReportDateRangePreset.ALL to strings.dateFilterAll,
               ).forEach { (p, label) ->
                 FlobizFilterChip(selected = preset == p, onClick = { preset = p }, label = label)
               }
@@ -223,32 +223,32 @@ fun CaExportScreen(
         FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
           ActionTileRow(
             icon = Icons.Filled.Description,
-            title = "GSTR-1 Official JSON",
-            subtitle = "B2B, B2CS, CDNR & HSN JSON schema",
+            title = strings.gstr1JsonTitle,
+            subtitle = strings.gstr1JsonSubtitle,
             checked = includeGstr1,
             onCheckedChange = { includeGstr1 = it },
             showDivider = true,
           )
           ActionTileRow(
             icon = Icons.Filled.TableChart,
-            title = "Financial Reports Excel (.xlsx)",
-            subtitle = "P&L, HSN Summary & Party Ageing sheets",
+            title = strings.excelReportsTitle,
+            subtitle = strings.excelReportsSubtitle,
             checked = includeExcel,
             onCheckedChange = { includeExcel = it },
             showDivider = true,
           )
           ActionTileRow(
             icon = Icons.Filled.Description,
-            title = "Tally Prime Vouchers XML",
-            subtitle = "Direct Tally ERP 9 / Prime import envelope",
+            title = strings.tallyXmlTitle,
+            subtitle = strings.tallyXmlSubtitle,
             checked = includeTally,
             onCheckedChange = { includeTally = it },
             showDivider = true,
           )
           ActionTileRow(
             icon = Icons.Filled.TableChart,
-            title = "Raw CSV Registers",
-            subtitle = "Vouchers, Items & Parties CSV spreadsheets",
+            title = strings.rawCsvTitle,
+            subtitle = strings.rawCsvSubtitle,
             checked = includeCsvs,
             onCheckedChange = { includeCsvs = it },
           )
