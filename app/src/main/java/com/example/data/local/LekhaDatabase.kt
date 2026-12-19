@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
   entities = [
@@ -13,14 +15,235 @@ import androidx.room.RoomDatabase
     InvoiceEntity::class,
     InvoiceLineEntity::class,
     PaymentEntity::class,
+    CategoryEntity::class,
+    GodownEntity::class,
+    ItemGodownStockEntity::class,
+    StockMovementEntity::class,
+    ItemSerialEntity::class,
+    PartyItemPriceEntity::class,
+    BankAccountEntity::class,
+    CashBankTxnEntity::class,
+    ExpenseEntity::class,
+    PartyReminderEntity::class,
+    VoucherSequenceEntity::class,
   ],
-  version = 1,
+  version = 2,
   exportSchema = false,
 )
 abstract class LekhaDatabase : RoomDatabase() {
   abstract fun lekhaDao(): LekhaDao
 
   companion object {
+    val MIGRATION_1_2 =
+      object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE businesses ADD COLUMN logoPath TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN signaturePath TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN fyStartMonth INTEGER NOT NULL DEFAULT 4")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN gstRegType TEXT NOT NULL DEFAULT 'REGULAR'")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN isGodownEnabled INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN selectedThemeId TEXT NOT NULL DEFAULT 'MODERN'")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN themeColorHex TEXT NOT NULL DEFAULT '#1E3A5F'")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN loyaltyEnabled INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE businesses ADD COLUMN loyaltyPointsPer100Rs INTEGER NOT NULL DEFAULT 1")
+
+          db.execSQL("ALTER TABLE parties ADD COLUMN pan TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE parties ADD COLUMN creditPeriodDays INTEGER NOT NULL DEFAULT 15")
+          db.execSQL("ALTER TABLE parties ADD COLUMN categoryId TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE parties ADD COLUMN shippingAddress TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE parties ADD COLUMN loyaltyPoints INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE parties ADD COLUMN dobMs INTEGER")
+          db.execSQL("ALTER TABLE parties ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+
+          db.execSQL("ALTER TABLE items ADD COLUMN categoryId TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE items ADD COLUMN mrpPaise INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE items ADD COLUMN wholesalePricePaise INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE items ADD COLUMN wholesaleMinQtyMilli INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE items ADD COLUMN cessRateBps INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE items ADD COLUMN barcodeValue TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE items ADD COLUMN altUnit TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE items ADD COLUMN altUnitConversionMilli INTEGER NOT NULL DEFAULT 1000")
+          db.execSQL("ALTER TABLE items ADD COLUMN batchNo TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE items ADD COLUMN expiryMs INTEGER")
+          db.execSQL("ALTER TABLE items ADD COLUMN serialTracking INTEGER NOT NULL DEFAULT 0")
+
+          db.execSQL("ALTER TABLE invoices ADD COLUMN voucherType TEXT NOT NULL DEFAULT 'SALES_INVOICE'")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN sourceVoucherId TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN tdsPaise INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN tcsPaise INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN taxSourceName TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN cessPaise INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN currencyCode TEXT NOT NULL DEFAULT 'INR'")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN exchangeRateMicros INTEGER NOT NULL DEFAULT 1000000")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN godownId TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN deletedAtMs INTEGER")
+
+          db.execSQL("ALTER TABLE invoice_lines ADD COLUMN cessPaise INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE invoice_lines ADD COLUMN freeQtyMilli INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE invoice_lines ADD COLUMN batchNo TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoice_lines ADD COLUMN serialNumbersJson TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoice_lines ADD COLUMN godownId TEXT NOT NULL DEFAULT ''")
+
+          db.execSQL("ALTER TABLE payments ADD COLUMN tdsPaise INTEGER NOT NULL DEFAULT 0")
+          db.execSQL("ALTER TABLE payments ADD COLUMN accountId TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE payments ADD COLUMN allocationsJson TEXT NOT NULL DEFAULT ''")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `categories` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `name` TEXT NOT NULL, `categoryType` TEXT NOT NULL,
+              `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_categories_businessId` ON `categories` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_categories_userId` ON `categories` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `godowns` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `name` TEXT NOT NULL, `address` TEXT NOT NULL, `isDefault` INTEGER NOT NULL,
+              `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_godowns_businessId` ON `godowns` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_godowns_userId` ON `godowns` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `item_godown_stock` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `itemId` TEXT NOT NULL, `godownId` TEXT NOT NULL, `qtyMilli` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_godown_stock_businessId` ON `item_godown_stock` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_godown_stock_itemId` ON `item_godown_stock` (`itemId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_godown_stock_godownId` ON `item_godown_stock` (`godownId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `stock_movements` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `itemId` TEXT NOT NULL, `godownId` TEXT NOT NULL, `destGodownId` TEXT NOT NULL,
+              `voucherId` TEXT NOT NULL, `movementType` TEXT NOT NULL, `qtyDeltaMilli` INTEGER NOT NULL,
+              `unitCostPaise` INTEGER NOT NULL, `remarks` TEXT NOT NULL, `occurredAtMs` INTEGER NOT NULL,
+              `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_movements_businessId` ON `stock_movements` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_movements_itemId` ON `stock_movements` (`itemId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_movements_userId` ON `stock_movements` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `item_serials` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `itemId` TEXT NOT NULL, `godownId` TEXT NOT NULL, `serialNo` TEXT NOT NULL,
+              `status` TEXT NOT NULL, `purchaseVoucherId` TEXT NOT NULL, `saleVoucherId` TEXT NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_serials_businessId` ON `item_serials` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_serials_itemId` ON `item_serials` (`itemId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `party_item_prices` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `partyId` TEXT NOT NULL, `itemId` TEXT NOT NULL, `customPricePaise` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_party_item_prices_businessId` ON `party_item_prices` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_party_item_prices_partyId` ON `party_item_prices` (`partyId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_party_item_prices_itemId` ON `party_item_prices` (`itemId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `bank_accounts` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `accountType` TEXT NOT NULL, `aliasName` TEXT NOT NULL, `accountNoMasked` TEXT NOT NULL,
+              `ifsc` TEXT NOT NULL, `bankName` TEXT NOT NULL, `branchName` TEXT NOT NULL,
+              `upiId` TEXT NOT NULL, `openingBalancePaise` INTEGER NOT NULL, `currentBalancePaise` INTEGER NOT NULL,
+              `isDefault` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL,
+              `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_bank_accounts_businessId` ON `bank_accounts` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_bank_accounts_userId` ON `bank_accounts` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `cash_bank_txns` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `accountId` TEXT NOT NULL, `counterAccountId` TEXT NOT NULL, `txnType` TEXT NOT NULL,
+              `amountPaise` INTEGER NOT NULL, `voucherId` TEXT NOT NULL, `notes` TEXT NOT NULL,
+              `txnDateMs` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL,
+              `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_cash_bank_txns_businessId` ON `cash_bank_txns` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_cash_bank_txns_accountId` ON `cash_bank_txns` (`accountId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_cash_bank_txns_userId` ON `cash_bank_txns` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `expenses` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `expenseNumber` TEXT NOT NULL, `categoryId` TEXT NOT NULL, `categoryName` TEXT NOT NULL,
+              `partyId` TEXT NOT NULL, `partyName` TEXT NOT NULL, `paymentMode` TEXT NOT NULL,
+              `accountId` TEXT NOT NULL, `amountPaise` INTEGER NOT NULL, `gstPaise` INTEGER NOT NULL,
+              `gstRateBps` Int NOT NULL DEFAULT 0, `notes` TEXT NOT NULL, `expenseDateMs` INTEGER NOT NULL,
+              `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent().replace("Int NOT NULL", "INTEGER NOT NULL")
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_businessId` ON `expenses` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_userId` ON `expenses` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `party_reminders` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `partyId` TEXT NOT NULL, `partyName` TEXT NOT NULL, `title` TEXT NOT NULL,
+              `notes` TEXT NOT NULL, `remindAtMs` INTEGER NOT NULL, `completed` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_party_reminders_businessId` ON `party_reminders` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_party_reminders_partyId` ON `party_reminders` (`partyId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `voucher_sequences` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `voucherType` TEXT NOT NULL, `fiscalYear` TEXT NOT NULL, `prefix` TEXT NOT NULL,
+              `nextSeq` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_voucher_sequences_businessId` ON `voucher_sequences` (`businessId`)")
+        }
+      }
+
     @Volatile private var instance: LekhaDatabase? = null
 
     fun getInstance(context: Context): LekhaDatabase {
@@ -32,6 +255,7 @@ abstract class LekhaDatabase : RoomDatabase() {
                 LekhaDatabase::class.java,
                 "lekhabill.db",
               )
+              .addMigrations(MIGRATION_1_2)
               .build()
               .also { instance = it }
         }

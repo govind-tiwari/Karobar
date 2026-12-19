@@ -19,14 +19,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.InvoiceWithLines
 import com.example.domain.GstCalculator
+import com.example.domain.VoucherType
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.InvoiceStatusPill
 import com.example.ui.theme.LocalLedgerColors
@@ -53,14 +57,16 @@ fun InvoicesScreen(
   onCreateInvoice: () -> Unit,
   onOpenInvoice: (String) -> Unit,
   contentPadding: PaddingValues,
+  onOpenRecycleBin: () -> Unit = {},
 ) {
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var query by remember { mutableStateOf("") }
   var statusFilter by remember { mutableStateOf("ALL") }
+  var typeFilter by remember { mutableStateOf("ALL") }
 
   val filtered =
-    remember(invoices, query, statusFilter) {
+    remember(invoices, query, statusFilter, typeFilter) {
       invoices.filter { item ->
         val inv = item.invoice
         val matchesQuery =
@@ -68,7 +74,8 @@ fun InvoicesScreen(
             inv.partyName.contains(query, ignoreCase = true) ||
             inv.invoiceNumber.contains(query, ignoreCase = true)
         val matchesStatus = statusFilter == "ALL" || inv.status == statusFilter
-        matchesQuery && matchesStatus
+        val matchesType = typeFilter == "ALL" || inv.voucherType == typeFilter
+        matchesQuery && matchesStatus && matchesType
       }
     }
 
@@ -94,13 +101,18 @@ fun InvoicesScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text("Sales Bills & Invoices", style = MaterialTheme.typography.headlineSmall)
-          FloatingActionButton(
-            onClick = onCreateInvoice,
-            containerColor = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.testTag("create_invoice_fab"),
-          ) {
-            Icon(Icons.Filled.Add, contentDescription = "Create Bill")
+          Text("Bills & Vouchers", style = MaterialTheme.typography.headlineSmall)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(onClick = onOpenRecycleBin) {
+              Icon(Icons.Filled.DeleteSweep, contentDescription = "Recycle Bin")
+            }
+            FloatingActionButton(
+              onClick = onCreateInvoice,
+              containerColor = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.testTag("create_invoice_fab"),
+            ) {
+              Icon(Icons.Filled.Add, contentDescription = "Create Bill")
+            }
           }
         }
 
@@ -113,6 +125,24 @@ fun InvoicesScreen(
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth().testTag("search_invoices_input"),
         )
+
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          FilterChip(
+            selected = typeFilter == "ALL",
+            onClick = { typeFilter = "ALL" },
+            label = { Text("All Types") },
+          )
+          VoucherType.entries.forEach { vt ->
+            FilterChip(
+              selected = typeFilter == vt.code,
+              onClick = { typeFilter = vt.code },
+              label = { Text(vt.shortLabel) },
+            )
+          }
+        }
 
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -159,7 +189,22 @@ fun InvoicesScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text(inv.partyName, style = MaterialTheme.typography.titleMedium)
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(inv.partyName, style = MaterialTheme.typography.titleMedium)
+                if (inv.voucherType != VoucherType.SALES_INVOICE.code) {
+                  Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(6.dp),
+                  ) {
+                    Text(
+                      VoucherType.fromCode(inv.voucherType).shortLabel,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                  }
+                }
+              }
               Spacer(modifier = Modifier.height(2.dp))
               Text(
                 "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))} • ${item.lines.size} item(s)",

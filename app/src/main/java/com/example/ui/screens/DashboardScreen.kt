@@ -20,12 +20,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
@@ -55,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.domain.GstCalculator
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.DailySalePoint
 import com.example.ui.DashboardMetrics
 import com.example.ui.SyncUiState
@@ -85,6 +92,12 @@ fun DashboardScreen(
   onOpenInvoice: (String) -> Unit,
   onOpenLowStockItems: () -> Unit,
   contentPadding: PaddingValues,
+  onOpenCashBank: () -> Unit = {},
+  onOpenExpenses: () -> Unit = {},
+  onOpenReports: () -> Unit = {},
+  onOpenVoiceBill: () -> Unit = {},
+  onOpenOcrScan: () -> Unit = {},
+  strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM", Locale.ENGLISH) }
@@ -183,7 +196,7 @@ fun DashboardScreen(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         PolarityMetricCard(
-          label = "To Collect",
+          label = strings.toCollect,
           amount = GstCalculator.formatInr(metrics.toCollectPaise),
           icon = Icons.Filled.ArrowDownward,
           accentColor = ledgerColors.collect,
@@ -192,7 +205,7 @@ fun DashboardScreen(
           modifier = Modifier.weight(1f),
         )
         PolarityMetricCard(
-          label = "To Pay",
+          label = strings.toPay,
           amount = GstCalculator.formatInr(metrics.toPayPaise),
           icon = Icons.Filled.ArrowUpward,
           accentColor = ledgerColors.pay,
@@ -295,7 +308,7 @@ fun DashboardScreen(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text("Quick Actions", style = MaterialTheme.typography.titleMedium)
+        Text(strings.quickActions, style = MaterialTheme.typography.titleMedium)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -324,6 +337,82 @@ fun DashboardScreen(
             onClick = onQuickAddItem,
             modifier = Modifier.weight(1f).testTag("quick_add_item"),
           )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          QuickActionTile(
+            label = strings.voiceBill,
+            icon = Icons.Filled.Mic,
+            onClick = onOpenVoiceBill,
+            modifier = Modifier.weight(1f),
+          )
+          QuickActionTile(
+            label = strings.scanBill,
+            icon = Icons.Filled.DocumentScanner,
+            onClick = onOpenOcrScan,
+            modifier = Modifier.weight(1f),
+          )
+          QuickActionTile(
+            label = strings.expenses,
+            icon = Icons.Filled.Receipt,
+            onClick = onOpenExpenses,
+            modifier = Modifier.weight(1f),
+          )
+          QuickActionTile(
+            label = strings.reports,
+            icon = Icons.Filled.Assessment,
+            onClick = onOpenReports,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+
+    // Cash & Bank + Month Expenses quick KPI row
+    item {
+      Row(
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Surface(
+          onClick = onOpenCashBank,
+          color = MaterialTheme.colorScheme.surface,
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.weight(1f),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column {
+              Text(strings.cashAndBank, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(GstCalculator.formatInr(metrics.cashAndBankPaise), style = TabularMoneyMedium, maxLines = 1)
+            }
+          }
+        }
+        Surface(
+          onClick = onOpenExpenses,
+          color = MaterialTheme.colorScheme.surface,
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.weight(1f),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Filled.Receipt, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+            Column {
+              Text(strings.expenses, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(GstCalculator.formatInr(metrics.monthExpensesPaise), style = TabularMoneyMedium, maxLines = 1)
+            }
+          }
         }
       }
     }

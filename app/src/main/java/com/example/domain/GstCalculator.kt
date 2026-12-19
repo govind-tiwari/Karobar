@@ -19,6 +19,11 @@ data class InvoiceLineInput(
   val discountPaise: Long,
   val taxRateBps: Int,
   val taxInclusive: Boolean,
+  val cessRateBps: Int = 0,
+  val freeQtyMilli: Long = 0L,
+  val batchNo: String = "",
+  val serialNumbersJson: String = "",
+  val godownId: String = "",
 )
 
 data class ComputedLineItem(
@@ -35,6 +40,11 @@ data class ComputedLineItem(
   val sgstPaise: Long,
   val igstPaise: Long,
   val totalPaise: Long,
+  val cessPaise: Long = 0L,
+  val freeQtyMilli: Long = 0L,
+  val batchNo: String = "",
+  val serialNumbersJson: String = "",
+  val godownId: String = "",
 )
 
 data class InvoiceCalculation(
@@ -48,11 +58,18 @@ data class InvoiceCalculation(
   val igstPaise: Long,
   val roundOffPaise: Long,
   val grandTotalPaise: Long,
+  val cessPaise: Long = 0L,
+  val tdsPaise: Long = 0L,
+  val tcsPaise: Long = 0L,
 )
 
 object GstCalculator {
 
-  val gstSlabsBps = listOf(0, 500, 1200, 1800, 2800)
+  val gstSlabsBps = listOf(0, 25, 150, 300, 500, 600, 1200, 1800, 2800, 4000)
+
+  fun formatTaxRate(bps: Int): String {
+    return if (bps % 100 == 0) "${bps / 100}%" else "${bps / 100.0}%"
+  }
 
   fun determineSupplyType(businessStateCode: String, partyStateCode: String): SupplyType {
     return if (businessStateCode.trim() == partyStateCode.trim()) {
@@ -70,6 +87,8 @@ object GstCalculator {
     invoiceDiscountPaise: Long = 0L,
     additionalChargesPaise: Long = 0L,
     autoRoundOff: Boolean = true,
+    tdsRateBps: Int = 0,
+    tcsRateBps: Int = 0,
   ): InvoiceCalculation {
     val supplyType = determineSupplyType(businessStateCode, partyStateCode)
 
@@ -85,44 +104,64 @@ object GstCalculator {
         val clampedDiscount = line.discountPaise.coerceIn(0L, grossPaise)
         val netAfterDiscount = (grossPaise - clampedDiscount).coerceAtLeast(0L)
 
-        val effectiveBps = if (gstInvoice) line.taxRateBps.coerceIn(0, 2800) else 0
+        val effectiveBps = if (gstInvoice) line.taxRateBps.coerceIn(0, 4000) else 0
+        val effectiveCessBps = if (gstInvoice) line.cessRateBps.coerceIn(0, 10000) else 0
+        val totalTaxBps = effectiveBps + effectiveCessBps
         val taxablePaise: Long
-        val taxPaise: Long
+        val gstTaxPaise: Long
+        val cessPaise: Long
 
-        if (effectiveBps == 0) {
+        if (totalTaxBps == 0) {
           taxablePaise = netAfterDiscount
-          taxPaise = 0L
+          gstTaxPaise = 0L
+          cessPaise = 0L
         } else if (line.taxInclusive) {
-          val divisor = BigDecimal(10000 + effectiveBps)
+          val divisor = BigDecimal(10000 + totalTaxBps)
           taxablePaise =
             BigDecimal(netAfterDiscount)
               .multiply(BigDecimal(10000))
               .divide(divisor, 0, RoundingMode.HALF_UP)
               .toLong()
-          taxPaise = (netAfterDiscount - taxablePaise).coerceAtLeast(0L)
+          val totalTax = (netAfterDiscount - taxablePaise).coerceAtLeast(0L)
+          cessPaise =
+            if (effectiveCessBps > 0) {
+              BigDecimal(taxablePaise)
+                .multiply(BigDecimal(effectiveCessBps))
+                .divide(BigDecimal(10000), 0, RoundingMode.HALF_UP)
+                .toLong()
+                .coerceIn(0L, totalTax)
+            } else 0L
+          gstTaxPaise = (totalTax - cessPaise).coerceAtLeast(0L)
         } else {
           taxablePaise = netAfterDiscount
-          taxPaise =
+          gstTaxPaise =
             BigDecimal(taxablePaise)
               .multiply(BigDecimal(effectiveBps))
               .divide(BigDecimal(10000), 0, RoundingMode.HALF_UP)
               .toLong()
+          cessPaise =
+            if (effectiveCessBps > 0) {
+              BigDecimal(taxablePaise)
+                .multiply(BigDecimal(effectiveCessBps))
+                .divide(BigDecimal(10000), 0, RoundingMode.HALF_UP)
+                .toLong()
+            } else 0L
         }
 
         val cgst: Long
         val sgst: Long
         val igst: Long
         if (supplyType == SupplyType.INTRA_STATE) {
-          cgst = taxPaise / 2L
-          sgst = taxPaise - cgst
+          cgst = gstTaxPaise / 2L
+          sgst = gstTaxPaise - cgst
           igst = 0L
         } else {
           cgst = 0L
           sgst = 0L
-          igst = taxPaise
+          igst = gstTaxPaise
         }
 
-        val lineTotal = taxablePaise + cgst + sgst + igst
+        val lineTotal = taxablePaise + cgst + sgst + igst + cessPaise
         ComputedLineItem(
           itemId = line.itemId,
           name = line.name,
@@ -137,6 +176,11 @@ object GstCalculator {
           sgstPaise = sgst,
           igstPaise = igst,
           totalPaise = lineTotal,
+          cessPaise = cessPaise,
+          freeQtyMilli = line.freeQtyMilli.coerceAtLeast(0L),
+          batchNo = line.batchNo,
+          serialNumbersJson = line.serialNumbersJson,
+          godownId = line.godownId,
         )
       }
 
@@ -146,10 +190,28 @@ object GstCalculator {
     val cgstSum = computedLines.sumOf { it.cgstPaise }
     val sgstSum = computedLines.sumOf { it.sgstPaise }
     val igstSum = computedLines.sumOf { it.igstPaise }
+    val cessSum = computedLines.sumOf { it.cessPaise }
 
-    val preDiscountTotal = subtotalPaise + cgstSum + sgstSum + igstSum + extraCharges
+    val preDiscountTotal = subtotalPaise + cgstSum + sgstSum + igstSum + cessSum + extraCharges
     val appliedInvoiceDiscount = invoiceDiscountPaise.coerceIn(0L, preDiscountTotal)
-    val rawTotal = (preDiscountTotal - appliedInvoiceDiscount).coerceAtLeast(0L)
+    val afterDisc = (preDiscountTotal - appliedInvoiceDiscount).coerceAtLeast(0L)
+
+    val tdsPaise =
+      if (tdsRateBps > 0) {
+        BigDecimal(subtotalPaise)
+          .multiply(BigDecimal(tdsRateBps))
+          .divide(BigDecimal(10000), 0, RoundingMode.HALF_UP)
+          .toLong()
+      } else 0L
+    val tcsPaise =
+      if (tcsRateBps > 0) {
+        BigDecimal(afterDisc)
+          .multiply(BigDecimal(tcsRateBps))
+          .divide(BigDecimal(10000), 0, RoundingMode.HALF_UP)
+          .toLong()
+      } else 0L
+
+    val rawTotal = (afterDisc + tcsPaise - tdsPaise).coerceAtLeast(0L)
 
     val roundOffPaise: Long
     val grandTotalPaise: Long
@@ -173,6 +235,9 @@ object GstCalculator {
       igstPaise = igstSum,
       roundOffPaise = roundOffPaise,
       grandTotalPaise = grandTotalPaise,
+      cessPaise = cessSum,
+      tdsPaise = tdsPaise,
+      tcsPaise = tcsPaise,
     )
   }
 

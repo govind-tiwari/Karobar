@@ -18,13 +18,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AlarmAdd
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,11 +39,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.PartyEntity
+import com.example.data.local.PartyReminderEntity
+import com.example.data.local.PaymentAllocationInput
 import com.example.data.local.PaymentEntity
 import com.example.domain.GstCalculator
 import com.example.pdf.InvoicePdfGenerator
@@ -108,6 +116,19 @@ fun PartyDetailScreen(
     referenceNo: String,
     notes: String,
   ) -> Unit,
+  loyaltyEnabled: Boolean = false,
+  reminders: List<PartyReminderEntity> = emptyList(),
+  onAddReminder: (title: String, dueDateMs: Long) -> Unit = { _, _ -> },
+  onToggleReminder: (reminderId: String, completed: Boolean) -> Unit = { _, _ -> },
+  onRecordMultiPayment: ((
+    party: PartyEntity,
+    direction: String,
+    paymentMode: String,
+    totalAmountPaise: Long,
+    allocations: List<PaymentAllocationInput>,
+    referenceNo: String,
+    notes: String,
+  ) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -116,6 +137,7 @@ fun PartyDetailScreen(
 
   var showEditSheet by remember { mutableStateOf(false) }
   var showPaymentSheet by remember { mutableStateOf(false) }
+  var showReminderDialog by remember { mutableStateOf(false) }
 
   val timeline =
     remember(invoices, payments) {
@@ -202,11 +224,23 @@ fun PartyDetailScreen(
                   listOfNotNull(
                     party.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" },
                     party.gstin.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" },
+                    party.pan.takeIf { it.isNotBlank() }?.let { "PAN: $it" },
                     "${party.stateName} (${party.stateCode})",
                   ).joinToString(" • "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+            }
+
+            if (loyaltyEnabled) {
+              Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(10.dp)) {
+                Text(
+                  "Loyalty Points: ${party.loyaltyPoints} pts",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+              }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -230,6 +264,39 @@ fun PartyDetailScreen(
                   Icon(Icons.Filled.Share, contentDescription = null)
                   Spacer(modifier = Modifier.padding(horizontal = 4.dp))
                   Text("Remind")
+                }
+              }
+            }
+          }
+        }
+      }
+
+      item {
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Text("Follow-up Reminders (${reminders.count { !it.completed }})", style = MaterialTheme.typography.titleSmall)
+              TextButton(onClick = { showReminderDialog = true }) {
+                Icon(Icons.Filled.AlarmAdd, contentDescription = null)
+                Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+                Text("Add")
+              }
+            }
+            if (reminders.isEmpty()) {
+              Text("No reminders set for ${party.name}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+              reminders.forEach { r ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                  Checkbox(checked = r.completed, onCheckedChange = { onToggleReminder(r.id, it) })
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(r.title, style = MaterialTheme.typography.bodyMedium)
+                    Text("Due ${dateFmt.format(Date(r.remindAtMs))}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
                 }
               }
             }
@@ -344,6 +411,40 @@ fun PartyDetailScreen(
         onRecordPayment(party, invoiceId, direction, mode, amountPaise, refNo, notes)
         showPaymentSheet = false
       },
+      onSaveMulti = if (onRecordMultiPayment != null) {
+        { direction, mode, totalPaise, allocs, refNo, notes ->
+          onRecordMultiPayment(party, direction, mode, totalPaise, allocs, refNo, notes)
+          showPaymentSheet = false
+        }
+      } else null,
+    )
+  }
+
+  if (showReminderDialog) {
+    var remTitle by remember { mutableStateOf("Payment Follow-up: ${party.name}") }
+    var daysAhead by remember { mutableStateOf(3) }
+    AlertDialog(
+      onDismissRequest = { showReminderDialog = false },
+      title = { Text("Schedule Follow-up Reminder") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(value = remTitle, onValueChange = { remTitle = it }, label = { Text("Note") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            listOf(1 to "Tomorrow", 3 to "3 Days", 7 to "1 Week").forEachIndexed { idx, (d, label) ->
+              SegmentedButton(selected = daysAhead == d, onClick = { daysAhead = d }, shape = SegmentedButtonDefaults.itemShape(idx, 3)) {
+                Text(label)
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(onClick = {
+          onAddReminder(remTitle.trim().ifBlank { "Payment follow-up" }, System.currentTimeMillis() + daysAhead * 86_400_000L)
+          showReminderDialog = false
+        }) { Text("Save") }
+      },
+      dismissButton = { TextButton(onClick = { showReminderDialog = false }) { Text("Cancel") } },
     )
   }
 }
@@ -362,10 +463,19 @@ fun RecordPaymentBottomSheet(
     referenceNo: String,
     notes: String,
   ) -> Unit,
+  onSaveMulti: ((
+    direction: String,
+    paymentMode: String,
+    totalAmountPaise: Long,
+    allocations: List<PaymentAllocationInput>,
+    referenceNo: String,
+    notes: String,
+  ) -> Unit)? = null,
 ) {
   var direction by remember { mutableStateOf("IN") }
   var mode by remember { mutableStateOf("UPI") }
   var selectedInvoiceId by remember { mutableStateOf(unpaidInvoices.firstOrNull()?.invoice?.id) }
+  val multiSelectedIds = remember { mutableStateListOf<String>() }
   var amountRupees by remember {
     mutableStateOf(
       unpaidInvoices.firstOrNull()?.invoice?.let {
@@ -396,18 +506,35 @@ fun RecordPaymentBottomSheet(
       }
 
       if (direction == "IN" && unpaidInvoices.isNotEmpty()) {
-        Text("Link to Unpaid Bill (Optional)", style = MaterialTheme.typography.labelMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          unpaidInvoices.take(3).forEach { inv ->
+        Text("Link Bills (Tap to toggle multi-bill settlement)", style = MaterialTheme.typography.labelMedium)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          unpaidInvoices.take(5).forEach { inv ->
             val due = (inv.invoice.grandTotalPaise - inv.invoice.paidPaise).coerceAtLeast(0L)
-            OutlinedButton(
-              onClick = {
-                selectedInvoiceId = inv.invoice.id
-                amountRupees = GstCalculator.paiseToPlainRupees(due)
+            val checked = multiSelectedIds.contains(inv.invoice.id) || (multiSelectedIds.isEmpty() && selectedInvoiceId == inv.invoice.id)
+            Row(
+              modifier = Modifier.fillMaxWidth().clickable {
+                if (multiSelectedIds.contains(inv.invoice.id)) multiSelectedIds.remove(inv.invoice.id) else multiSelectedIds.add(inv.invoice.id)
+                selectedInvoiceId = multiSelectedIds.firstOrNull()
+                if (multiSelectedIds.isNotEmpty()) {
+                  val sumDue = unpaidInvoices.filter { multiSelectedIds.contains(it.invoice.id) }.sumOf { (it.invoice.grandTotalPaise - it.invoice.paidPaise).coerceAtLeast(0L) }
+                  amountRupees = GstCalculator.paiseToPlainRupees(sumDue)
+                }
               },
-              shape = RoundedCornerShape(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("${inv.invoice.invoiceNumber} (${GstCalculator.formatInr(due)})")
+              Checkbox(checked = checked, onCheckedChange = { isChecked ->
+                if (isChecked) {
+                  if (!multiSelectedIds.contains(inv.invoice.id)) multiSelectedIds.add(inv.invoice.id)
+                } else {
+                  multiSelectedIds.remove(inv.invoice.id)
+                }
+                selectedInvoiceId = multiSelectedIds.firstOrNull()
+                if (multiSelectedIds.isNotEmpty()) {
+                  val sumDue = unpaidInvoices.filter { multiSelectedIds.contains(it.invoice.id) }.sumOf { (it.invoice.grandTotalPaise - it.invoice.paidPaise).coerceAtLeast(0L) }
+                  amountRupees = GstCalculator.paiseToPlainRupees(sumDue)
+                }
+              })
+              Text("${inv.invoice.invoiceNumber} • Due ${GstCalculator.formatInr(due)}", style = MaterialTheme.typography.bodySmall)
             }
           }
         }
@@ -453,14 +580,30 @@ fun RecordPaymentBottomSheet(
       Button(
         onClick = {
           val paise = GstCalculator.parseRupeesToPaise(amountRupees)
-          onSave(
-            if (direction == "IN") selectedInvoiceId else null,
-            direction,
-            mode,
-            paise,
-            referenceNo,
-            notes,
-          )
+          if (onSaveMulti != null && multiSelectedIds.size > 1 && direction == "IN") {
+            var remaining = paise
+            val allocs = mutableListOf<PaymentAllocationInput>()
+            unpaidInvoices.filter { multiSelectedIds.contains(it.invoice.id) }.forEach { inv ->
+              if (remaining > 0L) {
+                val due = (inv.invoice.grandTotalPaise - inv.invoice.paidPaise).coerceAtLeast(0L)
+                val take = minOf(remaining, due)
+                if (take > 0L) {
+                  allocs += PaymentAllocationInput(inv.invoice.id, take)
+                  remaining -= take
+                }
+              }
+            }
+            onSaveMulti(direction, mode, paise, allocs, referenceNo, notes)
+          } else {
+            onSave(
+              if (direction == "IN") selectedInvoiceId else null,
+              direction,
+              mode,
+              paise,
+              referenceNo,
+              notes,
+            )
+          }
         },
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("save_payment_button"),

@@ -1,7 +1,9 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -16,6 +18,12 @@ class UserPreferences(context: Context) {
   private fun activeBusinessKey(userId: String) = stringPreferencesKey("active_business_$userId")
   private fun lastSyncKey(userId: String) = longPreferencesKey("last_sync_$userId")
   private val themeModeKey = stringPreferencesKey("theme_mode")
+  private val appLanguageKey = stringPreferencesKey("app_language")
+  private val biometricLockKey = booleanPreferencesKey("biometric_lock")
+  private val calcSoundKey = booleanPreferencesKey("calc_sound")
+  private val cachedFxRatesKey = stringPreferencesKey("cached_fx_rates_json")
+  private val printerMacKey = stringPreferencesKey("printer_mac")
+  private val thermalWidthKey = intPreferencesKey("thermal_width_mm")
 
   fun activeBusinessId(userId: String): Flow<String?> =
     appContext.dataStore.data.map { prefs -> prefs[activeBusinessKey(userId)] }
@@ -36,5 +44,47 @@ class UserPreferences(context: Context) {
 
   suspend fun setThemeMode(mode: String) {
     appContext.dataStore.edit { prefs -> prefs[themeModeKey] = mode }
+  }
+
+  val appLanguage: Flow<String> =
+    appContext.dataStore.data.map { prefs -> prefs[appLanguageKey] ?: "en" }
+
+  suspend fun setAppLanguage(lang: String) {
+    appContext.dataStore.edit { prefs -> prefs[appLanguageKey] = lang }
+  }
+
+  val biometricLockEnabled: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[biometricLockKey] ?: false }
+
+  suspend fun setBiometricLockEnabled(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[biometricLockKey] = enabled }
+  }
+
+  val calcSoundEnabled: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[calcSoundKey] ?: true }
+
+  suspend fun setCalcSoundEnabled(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[calcSoundKey] = enabled }
+  }
+
+  val cachedFxRatesJson: Flow<String> =
+    appContext.dataStore.data.map { prefs -> prefs[cachedFxRatesKey] ?: "" }
+
+  suspend fun setCachedFxRatesJson(json: String) {
+    appContext.dataStore.edit { prefs -> prefs[cachedFxRatesKey] = json }
+  }
+
+  val printerMac: Flow<String> =
+    appContext.dataStore.data.map { prefs -> prefs[printerMacKey] ?: "" }
+
+  suspend fun setPrinterMac(mac: String) {
+    appContext.dataStore.edit { prefs -> prefs[printerMacKey] = mac }
+  }
+
+  val thermalWidthMm: Flow<Int> =
+    appContext.dataStore.data.map { prefs -> prefs[thermalWidthKey] ?: 80 }
+
+  suspend fun setThermalWidthMm(mm: Int) {
+    appContext.dataStore.edit { prefs -> prefs[thermalWidthKey] = mm }
   }
 }

@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,43 +26,59 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.data.local.CategoryEntity
 import com.example.data.local.PartyEntity
+import com.example.data.remote.FreePublicApis
 import com.example.domain.GstCalculator
 import com.example.domain.IndianStates
+import com.example.ocr.DeviceContactEntry
+import com.example.ocr.OnDeviceOcrAndVoiceParser
 import com.example.ui.PartyWithBalance
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.IndianStatePicker
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PartiesScreen(
   parties: List<PartyWithBalance>,
@@ -78,11 +99,56 @@ fun PartiesScreen(
     creditLimitPaise: Long,
   ) -> Unit,
   contentPadding: PaddingValues,
+  categories: List<CategoryEntity> = emptyList(),
+  onSavePartyExtended: ((
+    existingId: String?,
+    name: String,
+    partyType: String,
+    phone: String,
+    email: String,
+    gstin: String,
+    stateCode: String,
+    billingAddress: String,
+    openingBalancePaise: Long,
+    creditLimitPaise: Long,
+    pan: String,
+    creditPeriodDays: Int,
+    categoryId: String,
+    shippingAddress: String,
+    notes: String,
+  ) -> Unit)? = null,
+  onImportDeviceContacts: (List<DeviceContactEntry>) -> Unit = {},
+  onImportPartiesCsv: (String) -> Unit = {},
+  onShowMessage: (String) -> Unit = {},
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val ledgerColors = LocalLedgerColors.current
   var query by remember { mutableStateOf("") }
   var filter by remember { mutableStateOf("ALL") }
   var showAddSheet by remember(openAddSheetInitially) { mutableStateOf(openAddSheetInitially) }
+  var showContactsSheet by remember { mutableStateOf(false) }
+  var deviceContacts by remember { mutableStateOf<List<DeviceContactEntry>>(emptyList()) }
+
+  val contactsPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (granted) {
+        scope.launch {
+          deviceContacts = OnDeviceOcrAndVoiceParser.readDeviceContacts(context)
+          showContactsSheet = true
+        }
+      } else {
+        onShowMessage("Contacts permission required to import phonebook parties")
+      }
+    }
+
+  val csvPicker =
+    rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+      if (uri != null) {
+        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        if (!text.isNullOrBlank()) onImportPartiesCsv(text)
+      }
+    }
 
   val filtered =
     remember(parties, query, filter) {
@@ -127,12 +193,33 @@ fun PartiesScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text("Parties & Khata", style = MaterialTheme.typography.headlineSmall)
-          FloatingActionButton(
-            onClick = { showAddSheet = true },
-            containerColor = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.testTag("add_party_fab"),
-          ) {
-            Icon(Icons.Filled.Add, contentDescription = "Add Party")
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            IconButton(
+              onClick = {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+                  PackageManager.PERMISSION_GRANTED
+                ) {
+                  scope.launch {
+                    deviceContacts = OnDeviceOcrAndVoiceParser.readDeviceContacts(context)
+                    showContactsSheet = true
+                  }
+                } else {
+                  contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                }
+              }
+            ) {
+              Icon(Icons.Filled.Contacts, contentDescription = "Import from Contacts")
+            }
+            IconButton(onClick = { csvPicker.launch("text/*") }) {
+              Icon(Icons.Filled.UploadFile, contentDescription = "Import Parties CSV")
+            }
+            FloatingActionButton(
+              onClick = { showAddSheet = true },
+              containerColor = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.testTag("add_party_fab"),
+            ) {
+              Icon(Icons.Filled.Add, contentDescription = "Add Party")
+            }
           }
         }
 
@@ -253,6 +340,7 @@ fun PartiesScreen(
     PartyEditorBottomSheet(
       existing = null,
       defaultStateCode = defaultStateCode,
+      categories = categories,
       onDismiss = {
         showAddSheet = false
         onConsumeInitialAddSheet()
@@ -262,7 +350,67 @@ fun PartiesScreen(
         showAddSheet = false
         onConsumeInitialAddSheet()
       },
+      onSaveExtended = if (onSavePartyExtended != null) {
+        { name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit, pan, days, catId, shipAddr, notes ->
+          onSavePartyExtended(null, name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit, pan, days, catId, shipAddr, notes)
+          showAddSheet = false
+          onConsumeInitialAddSheet()
+        }
+      } else null,
     )
+  }
+
+  if (showContactsSheet) {
+    val selected = remember(deviceContacts) { mutableStateListOf<DeviceContactEntry>() }
+    ModalBottomSheet(onDismissRequest = { showContactsSheet = false }) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text("Import Phone Contacts (${deviceContacts.size})", style = MaterialTheme.typography.titleLarge)
+        if (deviceContacts.isEmpty()) {
+          Text("No phone contacts with numbers found.")
+        } else {
+          LazyColumn(modifier = Modifier.height(280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(deviceContacts) { contact ->
+              val checked = selected.contains(contact)
+              Row(
+                modifier = Modifier.fillMaxWidth().clickable {
+                  if (checked) selected.remove(contact) else selected.add(contact)
+                },
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Checkbox(checked = checked, onCheckedChange = {
+                  if (it) selected.add(contact) else selected.remove(contact)
+                })
+                Column {
+                  Text(contact.name, style = MaterialTheme.typography.titleSmall)
+                  Text(contact.phone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+              }
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+              onClick = {
+                selected.clear()
+                selected.addAll(deviceContacts.take(50))
+              },
+              modifier = Modifier.weight(1f),
+            ) { Text("Select 50") }
+            Button(
+              onClick = {
+                onImportDeviceContacts(selected.toList())
+                showContactsSheet = false
+              },
+              enabled = selected.isNotEmpty(),
+              modifier = Modifier.weight(1f),
+            ) { Text("Import (${selected.size})") }
+          }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+      }
+    }
   }
 }
 
@@ -282,9 +430,27 @@ fun PartyEditorBottomSheet(
     billingAddress: String,
     openingBalancePaise: Long,
     creditLimitPaise: Long,
-  ) -> Unit,
+  ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+  categories: List<CategoryEntity> = emptyList(),
+  onSaveExtended: ((
+    name: String,
+    partyType: String,
+    phone: String,
+    email: String,
+    gstin: String,
+    stateCode: String,
+    billingAddress: String,
+    openingBalancePaise: Long,
+    creditLimitPaise: Long,
+    pan: String,
+    creditPeriodDays: Int,
+    categoryId: String,
+    shippingAddress: String,
+    notes: String,
+  ) -> Unit)? = null,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val scope = rememberCoroutineScope()
   var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
   var partyType by remember(existing) { mutableStateOf(existing?.partyType ?: "CUSTOMER") }
   var phone by remember(existing) { mutableStateOf(existing?.phone ?: "") }
@@ -293,7 +459,16 @@ fun PartyEditorBottomSheet(
   var stateCode by remember(existing) {
     mutableStateOf(existing?.stateCode ?: defaultStateCode)
   }
+  var pincode by remember { mutableStateOf("") }
+  var pinStatus by remember { mutableStateOf<String?>(null) }
   var address by remember(existing) { mutableStateOf(existing?.billingAddress ?: "") }
+  var shippingAddress by remember(existing) { mutableStateOf(existing?.shippingAddress ?: "") }
+  var pan by remember(existing) { mutableStateOf(existing?.pan ?: "") }
+  var creditPeriodText by remember(existing) {
+    mutableStateOf(existing?.creditPeriodDays?.takeIf { it > 0 }?.toString() ?: "")
+  }
+  var categoryId by remember(existing) { mutableStateOf(existing?.categoryId ?: "") }
+  var notes by remember(existing) { mutableStateOf(existing?.notes ?: "") }
   var openingBalanceDirection by remember(existing) {
     mutableStateOf(if ((existing?.openingBalancePaise ?: 0L) < 0L) "PAY" else "COLLECT")
   }
@@ -383,6 +558,36 @@ fun PartyEditorBottomSheet(
         onStateSelected = { stateCode = it.code },
       )
 
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+          value = pincode,
+          onValueChange = { pincode = it.filter { ch -> ch.isDigit() }.take(6) },
+          label = { Text("PIN Code (Auto-fill City & State)") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+        )
+        TextButton(
+          enabled = pincode.length == 6,
+          onClick = {
+            pinStatus = "Looking up..."
+            scope.launch {
+              FreePublicApis.lookupPincode(pincode).fold(
+                onSuccess = { res ->
+                  if (res.stateCode != null) stateCode = res.stateCode
+                  if (address.isBlank()) {
+                    address = listOf(res.postOffice, res.district, res.stateName, res.pincode).filter { it.isNotBlank() }.joinToString(", ")
+                  }
+                  pinStatus = "${res.district}, ${res.stateName}"
+                },
+                onFailure = { pinStatus = it.message ?: "Lookup failed" },
+              )
+            }
+          },
+        ) { Text("Lookup") }
+      }
+      pinStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+
       OutlinedTextField(
         value = address,
         onValueChange = { address = it },
@@ -390,6 +595,39 @@ fun PartyEditorBottomSheet(
         maxLines = 2,
         modifier = Modifier.fillMaxWidth(),
       )
+
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+          value = pan,
+          onValueChange = { pan = it.uppercase().take(10) },
+          label = { Text("PAN (Optional)") },
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+          value = creditPeriodText,
+          onValueChange = { creditPeriodText = it.filter { c -> c.isDigit() }.take(3) },
+          label = { Text("Credit Days") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+        )
+      }
+
+      if (categories.isNotEmpty()) {
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          categories.filter { it.categoryType == "PARTY" }.forEach { cat ->
+            FilterChip(
+              selected = categoryId == cat.id,
+              onClick = { categoryId = if (categoryId == cat.id) "" else cat.id },
+              label = { Text(cat.name) },
+            )
+          }
+        }
+      }
 
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
@@ -427,7 +665,26 @@ fun PartyEditorBottomSheet(
           val openMag = GstCalculator.parseRupeesToPaise(openingRupees)
           val signedOpen = if (openingBalanceDirection == "PAY") -openMag else openMag
           val creditPaise = GstCalculator.parseRupeesToPaise(creditLimitRupees)
-          onSave(name, partyType, phone, email, gstin, stateCode, address, signedOpen, creditPaise)
+          if (onSaveExtended != null) {
+            onSaveExtended(
+              name,
+              partyType,
+              phone,
+              email,
+              gstin,
+              stateCode,
+              address,
+              signedOpen,
+              creditPaise,
+              pan,
+              creditPeriodText.toIntOrNull() ?: 0,
+              categoryId,
+              shippingAddress,
+              notes,
+            )
+          } else {
+            onSave(name, partyType, phone, email, gstin, stateCode, address, signedOpen, creditPaise)
+          }
         },
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("save_party_button"),

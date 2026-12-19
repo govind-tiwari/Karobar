@@ -1,5 +1,41 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model (Karobar / LekhaBill)
+// ===============================================================
+//
+// All documents are strictly owner-scoped under /users/{userId}.
+//
+// Collection: /users/{userId}
+//   - userId: string (required, == userId, immutable)
+//   - email: string (optional, <= 200)
+//   - displayName: string (optional, <= 120)
+//   - activeBusinessId: string (optional, <= 128)
+//   - createdAt: timestamp (required, <= request.time, immutable)
+//   - updatedAt: timestamp (required, <= request.time)
+//
+// Collection: /users/{userId}/businesses/{businessId}
+//   - Required: userId, legalName, gstRegistered, stateCode, stateName,
+//     invoicePrefix, nextInvoiceNumber, deleted, clientUpdatedAtMs, createdAt, updatedAt
+//   - Optional: tradeName, phone, email, gstin, address, upiId, termsAndConditions,
+//     fyStartMonth (1..12), gstRegType (<= 20), isGodownEnabled (bool),
+//     selectedThemeId (<= 30), themeColorHex (<= 16), loyaltyEnabled (bool),
+//     loyaltyPointsPer100Rs (int >= 0)
+//
+// Subcollections under /users/{userId}/businesses/{businessId} (all require parent existsAfter):
+//   - parties/{partyId}
+//   - items/{itemId}
+//   - invoices/{invoiceId} (CANCELLED invoices are locked; voucherType is immutable)
+//   - payments/{paymentId}
+//   - categories/{categoryId}
+//   - godowns/{godownId}
+//   - bankAccounts/{accountId}
+//   - cashBankTxns/{txnId}
+//   - expenses/{expenseId}
+//   - stockMovements/{movementId}
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
     // Global default-deny safety net
@@ -39,6 +75,14 @@ service cloud.firestore {
       return !(key in data) || (data[key] is int && data[key] >= minVal);
     }
 
+    function isOptIntRange(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
     function isValidUserProfile(data, userId) {
       return data.userId is string &&
              data.userId == userId &&
@@ -63,6 +107,13 @@ service cloud.firestore {
              data.nextInvoiceNumber is int && data.nextInvoiceNumber >= 1 &&
              isOptStr(data, 'upiId', 100) &&
              isOptStr(data, 'termsAndConditions', 500) &&
+             isOptIntRange(data, 'fyStartMonth', 1, 12) &&
+             isOptStr(data, 'gstRegType', 20) &&
+             isOptBool(data, 'isGodownEnabled') &&
+             isOptStr(data, 'selectedThemeId', 30) &&
+             isOptStr(data, 'themeColorHex', 16) &&
+             isOptBool(data, 'loyaltyEnabled') &&
+             isOptIntMin(data, 'loyaltyPointsPer100Rs', 0) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -82,6 +133,13 @@ service cloud.firestore {
              isOptStr(data, 'billingAddress', 300) &&
              data.openingBalancePaise is int &&
              data.creditLimitPaise is int && data.creditLimitPaise >= 0 &&
+             isOptStr(data, 'pan', 10) &&
+             isOptIntMin(data, 'creditPeriodDays', 0) &&
+             isOptStr(data, 'categoryId', 128) &&
+             isOptStr(data, 'shippingAddress', 300) &&
+             isOptIntMin(data, 'loyaltyPoints', 0) &&
+             isOptIntMin(data, 'dobMs', 0) &&
+             isOptStr(data, 'notes', 500) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -102,6 +160,17 @@ service cloud.firestore {
              data.taxInclusive is bool &&
              data.stockQtyMilli is int &&
              data.lowStockAlertMilli is int && data.lowStockAlertMilli >= 0 &&
+             isOptStr(data, 'categoryId', 128) &&
+             isOptIntMin(data, 'mrpPaise', 0) &&
+             isOptIntMin(data, 'wholesalePricePaise', 0) &&
+             isOptIntMin(data, 'wholesaleMinQtyMilli', 0) &&
+             isOptIntRange(data, 'cessRateBps', 0, 10000) &&
+             isOptStr(data, 'barcodeValue', 64) &&
+             isOptStr(data, 'altUnit', 20) &&
+             isOptIntMin(data, 'altUnitConversionMilli', 0) &&
+             isOptStr(data, 'batchNo', 64) &&
+             isOptIntMin(data, 'expiryMs', 0) &&
+             isOptBool(data, 'serialTracking') &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -134,6 +203,16 @@ service cloud.firestore {
              isOptStr(data, 'notes', 500) &&
              data.lineItems is list && data.lineItems.size() >= 1 && data.lineItems.size() <= 100 &&
              (data.lineItems.size() == 0 || data.lineItems[0] is map) &&
+             (!('voucherType' in data) || (data.voucherType is string && data.voucherType in ['SALES_INVOICE', 'QUOTATION', 'PROFORMA', 'SALES_ORDER', 'DELIVERY_CHALLAN', 'CREDIT_NOTE', 'DEBIT_NOTE', 'PURCHASE', 'PURCHASE_ORDER', 'EXPENSE'])) &&
+             isOptStr(data, 'sourceVoucherId', 128) &&
+             isOptIntMin(data, 'tdsPaise', 0) &&
+             isOptIntMin(data, 'tcsPaise', 0) &&
+             isOptStr(data, 'taxSourceName', 64) &&
+             isOptIntMin(data, 'cessPaise', 0) &&
+             isOptStr(data, 'currencyCode', 8) &&
+             isOptIntMin(data, 'exchangeRateMicros', 1) &&
+             isOptStr(data, 'godownId', 128) &&
+             isOptIntMin(data, 'deletedAtMs', 0) &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -152,6 +231,106 @@ service cloud.firestore {
              data.paymentDateMs is int && data.paymentDateMs >= 0 &&
              isOptStr(data, 'referenceNo', 64) &&
              isOptStr(data, 'notes', 300) &&
+             isOptIntMin(data, 'tdsPaise', 0) &&
+             isOptStr(data, 'accountId', 128) &&
+             isOptStr(data, 'allocationsJson', 4000) &&
+             data.deleted is bool &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
+    }
+
+    function isValidCategory(data, userId, businessId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.businessId is string &&
+             data.businessId == businessId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.categoryType is string && data.categoryType in ['ITEM', 'PARTY', 'EXPENSE'] &&
+             data.deleted is bool &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
+    }
+
+    function isValidGodown(data, userId, businessId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.businessId is string &&
+             data.businessId == businessId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             isOptStr(data, 'address', 300) &&
+             data.isDefault is bool &&
+             data.deleted is bool &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
+    }
+
+    function isValidBankAccount(data, userId, businessId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.businessId is string &&
+             data.businessId == businessId &&
+             data.accountType is string && data.accountType in ['CASH', 'BANK', 'UPI'] &&
+             data.aliasName is string && data.aliasName.size() >= 1 && data.aliasName.size() <= 120 &&
+             isOptStr(data, 'accountNoMasked', 32) &&
+             isOptStr(data, 'ifsc', 16) &&
+             isOptStr(data, 'bankName', 120) &&
+             isOptStr(data, 'branchName', 120) &&
+             isOptStr(data, 'upiId', 100) &&
+             data.openingBalancePaise is int &&
+             data.currentBalancePaise is int &&
+             data.isDefault is bool &&
+             data.deleted is bool &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
+    }
+
+    function isValidCashBankTxn(data, userId, businessId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.businessId is string &&
+             data.businessId == businessId &&
+             data.accountId is string && isValidId(data.accountId) &&
+             data.txnType is string && data.txnType in ['ADD', 'REDUCE', 'TRANSFER', 'PAYMENT_IN', 'PAYMENT_OUT', 'EXPENSE'] &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.txnDateMs is int && data.txnDateMs >= 0 &&
+             isOptStr(data, 'counterAccountId', 128) &&
+             isOptStr(data, 'voucherId', 128) &&
+             isOptStr(data, 'notes', 300) &&
+             data.deleted is bool &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
+    }
+
+    function isValidExpense(data, userId, businessId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.businessId is string &&
+             data.businessId == businessId &&
+             data.expenseNumber is string && data.expenseNumber.size() >= 1 && data.expenseNumber.size() <= 32 &&
+             isOptStr(data, 'categoryId', 128) &&
+             data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 120 &&
+             isOptStr(data, 'partyId', 128) &&
+             isOptStr(data, 'partyName', 120) &&
+             data.paymentMode is string && data.paymentMode in ['CASH', 'UPI', 'BANK', 'CHEQUE', 'CARD'] &&
+             isOptStr(data, 'accountId', 128) &&
+             data.amountPaise is int && data.amountPaise >= 0 &&
+             data.gstPaise is int && data.gstPaise >= 0 &&
+             data.gstRateBps is int && data.gstRateBps >= 0 && data.gstRateBps <= 2800 &&
+             data.expenseDateMs is int && data.expenseDateMs >= 0 &&
+             isOptStr(data, 'notes', 500) &&
+             data.deleted is bool &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
+    }
+
+    function isValidStockMovement(data, userId, businessId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.businessId is string &&
+             data.businessId == businessId &&
+             data.itemId is string && isValidId(data.itemId) &&
+             isOptStr(data, 'godownId', 128) &&
+             isOptStr(data, 'destGodownId', 128) &&
+             data.movementType is string && data.movementType.size() >= 1 && data.movementType.size() <= 32 &&
+             data.qtyDeltaMilli is int &&
+             data.unitCostPaise is int && data.unitCostPaise >= 0 &&
+             isOptStr(data, 'voucherId', 128) &&
+             isOptStr(data, 'remarks', 300) &&
+             data.occurredAtMs is int && data.occurredAtMs >= 0 &&
              data.deleted is bool &&
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
@@ -181,7 +360,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(businessId) &&
                          incoming().keys().hasAll(['userId', 'legalName', 'gstRegistered', 'stateCode', 'stateName', 'invoicePrefix', 'nextInvoiceNumber', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidTs(incoming().createdAt) &&
                          isValidTs(incoming().updatedAt) &&
                          isValidBusiness(incoming(), userId);
@@ -191,7 +370,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidTs(incoming().updatedAt) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(businessId);
 
         match /parties/{partyId} {
@@ -201,7 +380,7 @@ service cloud.firestore {
                            isValidId(businessId) &&
                            isValidId(partyId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'name', 'partyType', 'stateCode', 'stateName', 'openingBalancePaise', 'creditLimitPaise', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidParty(incoming(), userId, businessId) &&
@@ -214,7 +393,7 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(partyId);
         }
 
@@ -225,7 +404,7 @@ service cloud.firestore {
                            isValidId(businessId) &&
                            isValidId(itemId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'name', 'itemType', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidItem(incoming(), userId, businessId) &&
@@ -238,7 +417,7 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(itemId);
         }
 
@@ -249,7 +428,7 @@ service cloud.firestore {
                            isValidId(businessId) &&
                            isValidId(invoiceId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'partyId', 'partyName', 'partyStateCode', 'invoiceNumber', 'invoiceSeq', 'invoiceDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'lineItems', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'partyGstin', 'partyStateCode', 'invoiceNumber', 'invoiceSeq', 'invoiceDateMs', 'dueDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'notes', 'lineItems', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'partyGstin', 'partyStateCode', 'invoiceNumber', 'invoiceSeq', 'invoiceDateMs', 'dueDateMs', 'supplyType', 'gstInvoice', 'subtotalPaise', 'discountPaise', 'additionalChargesPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise', 'paidPaise', 'status', 'notes', 'lineItems', 'voucherType', 'sourceVoucherId', 'tdsPaise', 'tcsPaise', 'taxSourceName', 'cessPaise', 'currencyCode', 'exchangeRateMicros', 'godownId', 'deletedAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidInvoice(incoming(), userId, businessId) &&
@@ -263,7 +442,7 @@ service cloud.firestore {
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
                            existing().status != 'CANCELLED' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['paidPaise', 'status', 'notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['paidPaise', 'status', 'notes', 'deleted', 'deletedAtMs', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(invoiceId);
         }
 
@@ -274,7 +453,7 @@ service cloud.firestore {
                            isValidId(businessId) &&
                            isValidId(paymentId) &&
                            incoming().keys().hasAll(['userId', 'businessId', 'partyId', 'partyName', 'direction', 'paymentMode', 'amountPaise', 'paymentDateMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'invoiceId', 'direction', 'paymentMode', 'amountPaise', 'paymentDateMs', 'referenceNo', 'notes', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'partyId', 'partyName', 'invoiceId', 'direction', 'paymentMode', 'amountPaise', 'paymentDateMs', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidPayment(incoming(), userId, businessId) &&
@@ -287,8 +466,152 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['paymentMode', 'referenceNo', 'notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['paymentMode', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(paymentId);
+        }
+
+        match /categories/{categoryId} {
+          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(categoryId);
+          allow list: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(categoryId) &&
+                           incoming().keys().hasAll(['userId', 'businessId', 'name', 'categoryType', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'categoryType', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           isValidTs(incoming().createdAt) &&
+                           isValidTs(incoming().updatedAt) &&
+                           isValidCategory(incoming(), userId, businessId) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(categoryId) &&
+                           isValidCategory(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTs(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'categoryType', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(categoryId);
+        }
+
+        match /godowns/{godownId} {
+          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(godownId);
+          allow list: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(godownId) &&
+                           incoming().keys().hasAll(['userId', 'businessId', 'name', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'name', 'address', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           isValidTs(incoming().createdAt) &&
+                           isValidTs(incoming().updatedAt) &&
+                           isValidGodown(incoming(), userId, businessId) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(godownId) &&
+                           isValidGodown(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTs(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(godownId);
+        }
+
+        match /bankAccounts/{accountId} {
+          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(accountId);
+          allow list: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(accountId) &&
+                           incoming().keys().hasAll(['userId', 'businessId', 'accountType', 'aliasName', 'openingBalancePaise', 'currentBalancePaise', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'accountType', 'aliasName', 'accountNoMasked', 'ifsc', 'bankName', 'branchName', 'upiId', 'openingBalancePaise', 'currentBalancePaise', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           isValidTs(incoming().createdAt) &&
+                           isValidTs(incoming().updatedAt) &&
+                           isValidBankAccount(incoming(), userId, businessId) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(accountId) &&
+                           isValidBankAccount(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTs(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['accountType', 'aliasName', 'accountNoMasked', 'ifsc', 'bankName', 'branchName', 'upiId', 'openingBalancePaise', 'currentBalancePaise', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(accountId);
+        }
+
+        match /cashBankTxns/{txnId} {
+          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(txnId);
+          allow list: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(txnId) &&
+                           incoming().keys().hasAll(['userId', 'businessId', 'accountId', 'txnType', 'amountPaise', 'txnDateMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'accountId', 'txnType', 'amountPaise', 'txnDateMs', 'counterAccountId', 'voucherId', 'notes', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           isValidTs(incoming().createdAt) &&
+                           isValidTs(incoming().updatedAt) &&
+                           isValidCashBankTxn(incoming(), userId, businessId) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(txnId) &&
+                           isValidCashBankTxn(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTs(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(txnId);
+        }
+
+        match /expenses/{expenseId} {
+          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(expenseId);
+          allow list: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(expenseId) &&
+                           incoming().keys().hasAll(['userId', 'businessId', 'expenseNumber', 'categoryName', 'paymentMode', 'amountPaise', 'gstPaise', 'gstRateBps', 'expenseDateMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'expenseNumber', 'categoryId', 'categoryName', 'partyId', 'partyName', 'paymentMode', 'accountId', 'amountPaise', 'gstPaise', 'gstRateBps', 'expenseDateMs', 'notes', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           isValidTs(incoming().createdAt) &&
+                           isValidTs(incoming().updatedAt) &&
+                           isValidExpense(incoming(), userId, businessId) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(expenseId) &&
+                           isValidExpense(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTs(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'categoryName', 'partyId', 'partyName', 'paymentMode', 'accountId', 'amountPaise', 'gstPaise', 'gstRateBps', 'expenseDateMs', 'notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(expenseId);
+        }
+
+        match /stockMovements/{movementId} {
+          allow get: if isOwner(userId) && isValidId(businessId) && isValidId(movementId);
+          allow list: if isOwner(userId) && isValidId(businessId);
+          allow create: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(movementId) &&
+                           incoming().keys().hasAll(['userId', 'businessId', 'itemId', 'movementType', 'qtyDeltaMilli', 'unitCostPaise', 'occurredAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'businessId', 'itemId', 'godownId', 'destGodownId', 'movementType', 'qtyDeltaMilli', 'unitCostPaise', 'voucherId', 'remarks', 'occurredAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                           isValidTs(incoming().createdAt) &&
+                           isValidTs(incoming().updatedAt) &&
+                           isValidStockMovement(incoming(), userId, businessId) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if isOwner(userId) &&
+                           isValidId(businessId) &&
+                           isValidId(movementId) &&
+                           isValidStockMovement(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().businessId == existing().businessId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTs(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['remarks', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(movementId);
         }
       }
     }

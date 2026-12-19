@@ -21,7 +21,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,11 +59,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
+import com.example.data.local.GodownEntity
 import com.example.data.local.ItemEntity
 import com.example.data.local.PartyEntity
+import com.example.data.local.PartyItemPriceEntity
 import com.example.domain.GstCalculator
 import com.example.domain.InvoiceLineInput
+import com.example.domain.PreSeededTaxRules
+import com.example.domain.SourceTaxRule
 import com.example.domain.SupplyType
+import com.example.domain.SupportedCurrencies
+import com.example.domain.VoucherType
+import com.example.ocr.ParsedBillDraft
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
@@ -96,9 +105,35 @@ fun CreateInvoiceScreen(
     paidAtCreationPaise: Long,
     paymentMode: String,
     notes: String,
-  ) -> Unit,
+  ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+  initialVoucherType: String = VoucherType.SALES_INVOICE.code,
+  initialDraft: ParsedBillDraft? = null,
+  godowns: List<GodownEntity> = emptyList(),
+  partyItemPrices: List<PartyItemPriceEntity> = emptyList(),
+  fxRates: Map<String, Double> = emptyMap(),
+  onRefreshFxRates: () -> Unit = {},
+  onShowMessage: (String) -> Unit = {},
+  onSaveVoucher: ((
+    voucherType: String,
+    party: PartyEntity,
+    lines: List<InvoiceLineInput>,
+    gstInvoice: Boolean,
+    invoiceDiscountPaise: Long,
+    additionalChargesPaise: Long,
+    autoRoundOff: Boolean,
+    paidAtCreationPaise: Long,
+    paymentMode: String,
+    notes: String,
+    tdsRateBps: Int,
+    tcsRateBps: Int,
+    taxSourceName: String,
+    currencyCode: String,
+    exchangeRate: Double,
+    godownId: String,
+  ) -> Unit)? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
+  var voucherType by remember(initialVoucherType) { mutableStateOf(VoucherType.fromCode(initialVoucherType)) }
   var selectedParty by remember(parties) { mutableStateOf(parties.firstOrNull()) }
   var gstInvoice by remember(business) { mutableStateOf(business.gstRegistered) }
   val lines = remember { mutableStateListOf<InvoiceLineInput>() }
@@ -109,39 +144,88 @@ fun CreateInvoiceScreen(
   var paidRupees by remember { mutableStateOf("") }
   var paymentMode by remember { mutableStateOf("CASH") }
   var notes by remember { mutableStateOf("") }
+  var selectedTaxRule by remember { mutableStateOf<SourceTaxRule?>(null) }
+  var currencyCode by remember { mutableStateOf("INR") }
+  var selectedGodownId by remember(godowns) { mutableStateOf(godowns.firstOrNull { it.isDefault }?.id ?: godowns.firstOrNull()?.id.orEmpty()) }
 
   var showPartyPicker by remember { mutableStateOf(false) }
   var showQuickAddParty by remember { mutableStateOf(false) }
   var showAddLineSheet by remember { mutableStateOf(false) }
+  var showBarcodeScanner by remember { mutableStateOf(false) }
+
+  androidx.compose.runtime.LaunchedEffect(initialDraft) {
+    if (initialDraft != null) {
+      val matchParty =
+        parties.firstOrNull {
+          (initialDraft.detectedGstin.isNotBlank() && it.gstin.equals(initialDraft.detectedGstin, true)) ||
+            (initialDraft.detectedPartyName.isNotBlank() && it.name.contains(initialDraft.detectedPartyName, true))
+        }
+      if (matchParty != null) selectedParty = matchParty
+      if (initialDraft.detectedInvoiceNumber.isNotBlank()) {
+        notes = "Ref: ${initialDraft.detectedInvoiceNumber}"
+      }
+      if (lines.isEmpty() && initialDraft.detectedLines.isNotEmpty()) {
+        initialDraft.detectedLines.forEach { dLine ->
+          val catItem = items.firstOrNull { it.name.contains(dLine.name, true) }
+          lines.add(
+            InvoiceLineInput(
+              itemId = catItem?.id.orEmpty(),
+              name = catItem?.name ?: dLine.name,
+              hsnSac = catItem?.hsnSac.orEmpty(),
+              unit = catItem?.unit ?: "PCS",
+              qtyMilli = dLine.qtyMilli,
+              ratePaise = if (dLine.ratePaise > 0L) dLine.ratePaise else (catItem?.salePricePaise ?: 0L),
+              discountPaise = 0L,
+              taxRateBps = catItem?.taxRateBps ?: 1800,
+              taxInclusive = catItem?.taxInclusive ?: false,
+              godownId = selectedGodownId,
+            )
+          )
+        }
+      }
+    }
+  }
 
   val partyStateCode = selectedParty?.stateCode ?: business.stateCode
+  val tdsRateBps = if (selectedTaxRule?.taxType == "TDS") selectedTaxRule?.rateBps ?: 0 else 0
+  val tcsRateBps = if (selectedTaxRule?.taxType == "TCS") selectedTaxRule?.rateBps ?: 0 else 0
+  val effectiveGstFlag = gstInvoice && voucherType.isGstDocument
   val calculation =
     remember(
       lines.toList(),
       business.stateCode,
       partyStateCode,
-      gstInvoice,
+      effectiveGstFlag,
       discountRupees,
       extraChargesRupees,
       autoRoundOff,
+      tdsRateBps,
+      tcsRateBps,
     ) {
       GstCalculator.calculateInvoice(
         lines = lines.toList(),
         businessStateCode = business.stateCode,
         partyStateCode = partyStateCode,
-        gstInvoice = gstInvoice,
+        gstInvoice = effectiveGstFlag,
         invoiceDiscountPaise = GstCalculator.parseRupeesToPaise(discountRupees),
         additionalChargesPaise = GstCalculator.parseRupeesToPaise(extraChargesRupees),
         autoRoundOff = autoRoundOff,
+        tdsRateBps = tdsRateBps,
+        tcsRateBps = tcsRateBps,
       )
     }
 
-  val nextInvNum = "${business.invoicePrefix}${business.nextInvoiceNumber.toString().padStart(4, '0')}"
+  val nextInvNum =
+    if (voucherType == VoucherType.SALES_INVOICE) {
+      "${business.invoicePrefix}${business.nextInvoiceNumber.toString().padStart(4, '0')}"
+    } else {
+      "${voucherType.defaultPrefix}AUTO"
+    }
 
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("New Bill • $nextInvNum") },
+        title = { Text("New ${voucherType.shortLabel} • $nextInvNum") },
         navigationIcon = {
           IconButton(onClick = onBack, modifier = Modifier.testTag("create_invoice_back")) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -163,6 +247,20 @@ fun CreateInvoiceScreen(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
+        // Voucher Type Selector
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          VoucherType.entries.forEach { vt ->
+            FilterChip(
+              selected = voucherType == vt,
+              onClick = { voucherType = vt },
+              label = { Text(vt.shortLabel) },
+            )
+          }
+        }
+
         // Party & GST Type Card
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -246,13 +344,21 @@ fun CreateInvoiceScreen(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text("Items (${lines.size})", style = MaterialTheme.typography.titleMedium)
-              Button(
-                onClick = { showAddLineSheet = true },
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("add_line_item_button"),
-              ) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Text("Add Item")
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                  onClick = { showBarcodeScanner = true },
+                  shape = RoundedCornerShape(10.dp),
+                ) {
+                  Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan Barcode")
+                }
+                Button(
+                  onClick = { showAddLineSheet = true },
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.testTag("add_line_item_button"),
+                ) {
+                  Icon(Icons.Filled.Add, contentDescription = null)
+                  Text("Add Item")
+                }
               }
             }
 
@@ -272,7 +378,7 @@ fun CreateInvoiceScreen(
                   Column(modifier = Modifier.weight(1f)) {
                     Text(computed.name, style = MaterialTheme.typography.titleSmall)
                     Text(
-                      "${GstCalculator.formatQty(computed.qtyMilli)} ${computed.unit} × ${GstCalculator.formatInr(computed.ratePaise)} • GST ${computed.taxRateBps / 100}%",
+                      "${GstCalculator.formatQty(computed.qtyMilli)} ${computed.unit}${if (computed.freeQtyMilli > 0L) " (+${GstCalculator.formatQty(computed.freeQtyMilli)} free)" else ""} × ${GstCalculator.formatInr(computed.ratePaise)} • GST ${GstCalculator.formatTaxRate(computed.taxRateBps)}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -382,6 +488,67 @@ fun CreateInvoiceScreen(
               singleLine = true,
               modifier = Modifier.fillMaxWidth(),
             )
+
+            Text("TDS / TCS (Optional)", style = MaterialTheme.typography.labelMedium)
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              FilterChip(
+                selected = selectedTaxRule == null,
+                onClick = { selectedTaxRule = null },
+                label = { Text("None") },
+              )
+              PreSeededTaxRules.all.forEach { rule ->
+                FilterChip(
+                  selected = selectedTaxRule?.id == rule.id,
+                  onClick = { selectedTaxRule = rule },
+                  label = { Text("${rule.taxType} ${rule.section} (${GstCalculator.formatTaxRate(rule.rateBps)})") },
+                )
+              }
+            }
+
+            if (business.isGodownEnabled && godowns.isNotEmpty()) {
+              Text("Godown / Warehouse", style = MaterialTheme.typography.labelMedium)
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                godowns.forEach { g ->
+                  FilterChip(
+                    selected = selectedGodownId == g.id,
+                    onClick = { selectedGodownId = g.id },
+                    label = { Text(g.name) },
+                  )
+                }
+              }
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text("Currency ($currencyCode)", style = MaterialTheme.typography.labelMedium)
+              OutlinedButton(onClick = onRefreshFxRates, shape = RoundedCornerShape(10.dp)) {
+                Icon(Icons.Filled.CurrencyExchange, contentDescription = null)
+                Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+                Text("Live FX")
+              }
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              SupportedCurrencies.all.forEach { cur ->
+                val rate = fxRates[cur.code] ?: cur.defaultInrRate
+                FilterChip(
+                  selected = currencyCode == cur.code,
+                  onClick = { currencyCode = cur.code },
+                  label = { Text(if (cur.code == "INR") "INR ₹" else "${cur.code} (${String.format("%.1f", rate)})") },
+                )
+              }
+            }
           }
         }
 
@@ -401,6 +568,15 @@ fun CreateInvoiceScreen(
             }
             if (calculation.igstPaise > 0L) {
               SummaryLine("IGST", GstCalculator.formatInr(calculation.igstPaise))
+            }
+            if (calculation.cessPaise > 0L) {
+              SummaryLine("Cess", GstCalculator.formatInr(calculation.cessPaise))
+            }
+            if (calculation.tdsPaise > 0L) {
+              SummaryLine("TDS Deducted", "-${GstCalculator.formatInr(calculation.tdsPaise)}")
+            }
+            if (calculation.tcsPaise > 0L) {
+              SummaryLine("TCS Collected", GstCalculator.formatInr(calculation.tcsPaise))
             }
             if (calculation.roundOffPaise != 0L) {
               SummaryLine(
@@ -431,24 +607,47 @@ fun CreateInvoiceScreen(
         Button(
           onClick = {
             val party = selectedParty ?: return@Button
-            onSaveInvoice(
-              party,
-              lines.toList(),
-              gstInvoice,
-              GstCalculator.parseRupeesToPaise(discountRupees),
-              GstCalculator.parseRupeesToPaise(extraChargesRupees),
-              autoRoundOff,
-              GstCalculator.parseRupeesToPaise(paidRupees),
-              paymentMode,
-              notes,
-            )
+            val fxRate = fxRates[currencyCode] ?: SupportedCurrencies.find(currencyCode).defaultInrRate
+            val handler = onSaveVoucher
+            if (handler != null) {
+              handler(
+                voucherType.code,
+                party,
+                lines.toList(),
+                effectiveGstFlag,
+                GstCalculator.parseRupeesToPaise(discountRupees),
+                GstCalculator.parseRupeesToPaise(extraChargesRupees),
+                autoRoundOff,
+                if (voucherType.partyBalanceSign == 0) 0L else GstCalculator.parseRupeesToPaise(paidRupees),
+                paymentMode,
+                notes,
+                tdsRateBps,
+                tcsRateBps,
+                selectedTaxRule?.name.orEmpty(),
+                currencyCode,
+                fxRate,
+                selectedGodownId,
+              )
+            } else {
+              onSaveInvoice(
+                party,
+                lines.toList(),
+                effectiveGstFlag,
+                GstCalculator.parseRupeesToPaise(discountRupees),
+                GstCalculator.parseRupeesToPaise(extraChargesRupees),
+                autoRoundOff,
+                GstCalculator.parseRupeesToPaise(paidRupees),
+                paymentMode,
+                notes,
+              )
+            }
           },
           enabled = selectedParty != null && lines.isNotEmpty(),
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth().height(54.dp).testTag("save_invoice_button"),
         ) {
           Text(
-            "Save GST Bill",
+            "Save ${voucherType.shortLabel}",
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
           )
         }
@@ -524,10 +723,55 @@ fun CreateInvoiceScreen(
   if (showAddLineSheet) {
     AddInvoiceLineBottomSheet(
       catalogueItems = items,
+      selectedPartyId = selectedParty?.id.orEmpty(),
+      isPurchaseVoucher = voucherType == VoucherType.PURCHASE || voucherType == VoucherType.PURCHASE_ORDER || voucherType == VoucherType.DEBIT_NOTE,
+      partyItemPrices = partyItemPrices,
+      godownId = selectedGodownId,
       onDismiss = { showAddLineSheet = false },
       onAddLine = { line ->
         lines.add(line)
         showAddLineSheet = false
+      },
+    )
+  }
+
+  if (showBarcodeScanner) {
+    BarcodeScannerSheet(
+      title = "Scan Item Barcode",
+      onDismiss = { showBarcodeScanner = false },
+      onBarcodeDetected = { code ->
+        showBarcodeScanner = false
+        val matched = items.firstOrNull { it.barcodeValue.equals(code, true) || it.sku.equals(code, true) }
+        if (matched != null) {
+          val customRate =
+            partyItemPrices.firstOrNull { it.partyId == selectedParty?.id && it.itemId == matched.id }?.customPricePaise
+          val baseRate =
+            customRate
+              ?: if (voucherType == VoucherType.PURCHASE || voucherType == VoucherType.PURCHASE_ORDER) {
+                matched.purchasePricePaise
+              } else {
+                matched.salePricePaise
+              }
+          lines.add(
+            InvoiceLineInput(
+              itemId = matched.id,
+              name = matched.name,
+              hsnSac = matched.hsnSac,
+              unit = matched.unit,
+              qtyMilli = 1000L,
+              ratePaise = baseRate,
+              discountPaise = 0L,
+              taxRateBps = matched.taxRateBps,
+              taxInclusive = matched.taxInclusive,
+              cessRateBps = matched.cessRateBps,
+              batchNo = matched.batchNo,
+              godownId = selectedGodownId,
+            )
+          )
+          onShowMessage("Added ${matched.name}")
+        } else {
+          onShowMessage("No catalogue item matches barcode: $code")
+        }
       },
     )
   }
@@ -556,6 +800,10 @@ private fun SummaryLine(label: String, value: String) {
 @Composable
 private fun AddInvoiceLineBottomSheet(
   catalogueItems: List<ItemEntity>,
+  selectedPartyId: String = "",
+  isPurchaseVoucher: Boolean = false,
+  partyItemPrices: List<PartyItemPriceEntity> = emptyList(),
+  godownId: String = "",
   onDismiss: () -> Unit,
   onAddLine: (InvoiceLineInput) -> Unit,
 ) {
@@ -565,8 +813,11 @@ private fun AddInvoiceLineBottomSheet(
   var hsn by remember { mutableStateOf("") }
   var unit by remember { mutableStateOf("PCS") }
   var qtyText by remember { mutableStateOf("1") }
+  var freeQtyText by remember { mutableStateOf("") }
   var rateText by remember { mutableStateOf("") }
   var discountText by remember { mutableStateOf("") }
+  var batchNo by remember { mutableStateOf("") }
+  var cessText by remember { mutableStateOf("") }
   var taxBps by remember { mutableIntStateOf(1800) }
   var taxInclusive by remember { mutableStateOf(false) }
 
@@ -586,7 +837,7 @@ private fun AddInvoiceLineBottomSheet(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          catalogueItems.take(6).forEach { cat ->
+          catalogueItems.take(8).forEach { cat ->
             FilterChip(
               selected = selectedItemId == cat.id,
               onClick = {
@@ -594,9 +845,18 @@ private fun AddInvoiceLineBottomSheet(
                 name = cat.name
                 hsn = cat.hsnSac
                 unit = cat.unit
-                rateText = GstCalculator.paiseToPlainRupees(cat.salePricePaise)
+                val customRate = partyItemPrices.firstOrNull { it.partyId == selectedPartyId && it.itemId == cat.id }?.customPricePaise
+                val pickedPaise =
+                  when {
+                    isPurchaseVoucher && cat.purchasePricePaise > 0L -> cat.purchasePricePaise
+                    customRate != null -> customRate
+                    else -> cat.salePricePaise
+                  }
+                rateText = GstCalculator.paiseToPlainRupees(pickedPaise)
                 taxBps = cat.taxRateBps
                 taxInclusive = cat.taxInclusive
+                batchNo = cat.batchNo
+                cessText = if (cat.cessRateBps > 0) "${cat.cessRateBps / 100.0}" else ""
               },
               label = { Text(cat.name) },
             )
@@ -649,6 +909,32 @@ private fun AddInvoiceLineBottomSheet(
         )
       }
 
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+          value = freeQtyText,
+          onValueChange = { freeQtyText = it },
+          label = { Text("Free Qty") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+          value = cessText,
+          onValueChange = { cessText = it },
+          label = { Text("Cess %") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+          value = batchNo,
+          onValueChange = { batchNo = it },
+          label = { Text("Batch #") },
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+        )
+      }
+
       Text("GST Slab", style = MaterialTheme.typography.labelMedium)
       Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -658,7 +944,7 @@ private fun AddInvoiceLineBottomSheet(
           FilterChip(
             selected = taxBps == slab,
             onClick = { taxBps = slab },
-            label = { Text("${slab / 100}%") },
+            label = { Text(GstCalculator.formatTaxRate(slab)) },
           )
         }
       }
@@ -675,8 +961,10 @@ private fun AddInvoiceLineBottomSheet(
       Button(
         onClick = {
           val qtyMilli = GstCalculator.parseQtyToMilli(qtyText).coerceAtLeast(1L)
+          val freeQtyMilli = GstCalculator.parseQtyToMilli(freeQtyText).coerceAtLeast(0L)
           val ratePaise = GstCalculator.parseRupeesToPaise(rateText)
           val discPaise = GstCalculator.parseRupeesToPaise(discountText)
+          val cessBps = ((cessText.toDoubleOrNull() ?: 0.0) * 100).toInt().coerceIn(0, 10000)
           if (name.trim().isNotEmpty()) {
             onAddLine(
               InvoiceLineInput(
@@ -689,6 +977,10 @@ private fun AddInvoiceLineBottomSheet(
                 discountPaise = discPaise,
                 taxRateBps = taxBps,
                 taxInclusive = taxInclusive,
+                cessRateBps = cessBps,
+                freeQtyMilli = freeQtyMilli,
+                batchNo = batchNo.trim(),
+                godownId = godownId,
               )
             )
           }

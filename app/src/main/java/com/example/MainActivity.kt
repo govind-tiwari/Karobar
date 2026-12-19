@@ -1,9 +1,12 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.People
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,6 +81,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.auth.AuthScreen
+import com.example.auth.BiometricLockHelper
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
 import com.example.data.local.LekhaDatabase
@@ -83,17 +89,30 @@ import com.example.data.local.PartyEntity
 import com.example.data.local.UserPreferences
 import com.example.data.remote.FirestoreSyncRepository
 import com.example.domain.GstCalculator
+import com.example.domain.ReportsAndComplianceEngine
+import com.example.domain.VoucherType
+import com.example.ocr.ParsedBillDraft
+import com.example.ui.AppLocalization
 import com.example.ui.LekhaViewModel
 import com.example.ui.screens.BusinessSetupScreen
+import com.example.ui.screens.CashBankScreen
 import com.example.ui.screens.CreateInvoiceScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.ExpensesScreen
+import com.example.ui.screens.GodownsScreen
 import com.example.ui.screens.InvoiceDetailScreen
 import com.example.ui.screens.InvoicesScreen
 import com.example.ui.screens.ItemsScreen
+import com.example.ui.screens.OcrBillScannerSheet
 import com.example.ui.screens.PartiesScreen
 import com.example.ui.screens.PartyDetailScreen
 import com.example.ui.screens.RecordPaymentBottomSheet
+import com.example.ui.screens.RecycleBinScreen
+import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SmartCalculatorScreen
+import com.example.ui.screens.ToolsHubScreen
+import com.example.ui.screens.VoiceInvoiceSheet
 import com.example.ui.theme.LekhaBillTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -109,6 +128,13 @@ const val ROUTE_CREATE_INVOICE = "create_invoice"
 const val ROUTE_INVOICE_DETAIL = "invoice_detail"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_BUSINESS_SETUP = "business_setup"
+const val ROUTE_TOOLS = "tools"
+const val ROUTE_REPORTS = "reports"
+const val ROUTE_CASH_BANK = "cash_bank"
+const val ROUTE_EXPENSES = "expenses"
+const val ROUTE_GODOWNS = "godowns"
+const val ROUTE_CALCULATOR = "calculator"
+const val ROUTE_RECYCLE_BIN = "recycle_bin"
 
 private data class TopTabItem(
   val route: String,
@@ -118,19 +144,50 @@ private data class TopTabItem(
   val testTag: String,
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+  private val sharedImageUriState = mutableStateOf<Uri?>(null)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    extractSharedImageUri(intent)?.let { sharedImageUriState.value = it }
     enableEdgeToEdge()
-    setContent { LekhaRoot() }
+    setContent {
+      LekhaRoot(
+        sharedImageUri = sharedImageUriState.value,
+        onConsumeSharedImageUri = { sharedImageUriState.value = null },
+      )
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    extractSharedImageUri(intent)?.let { sharedImageUriState.value = it }
+  }
+
+  private fun extractSharedImageUri(intent: Intent?): Uri? {
+    if (intent?.action != Intent.ACTION_SEND) return null
+    return if (Build.VERSION.SDK_INT >= 33) {
+      intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      intent.getParcelableExtra(Intent.EXTRA_STREAM)
+    }
   }
 }
 
 @Composable
-fun LekhaRoot() {
+fun LekhaRoot(
+  sharedImageUri: Uri? = null,
+  onConsumeSharedImageUri: () -> Unit = {},
+) {
   val context = LocalContext.current
   val prefs = remember(context) { UserPreferences(context.applicationContext) }
   val themeMode by prefs.themeMode.collectAsStateWithLifecycle(initialValue = "SYSTEM")
+  val appLanguage by prefs.appLanguage.collectAsStateWithLifecycle(initialValue = "en")
+  val biometricEnabled by prefs.biometricLockEnabled.collectAsStateWithLifecycle(initialValue = false)
+  val strings = remember(appLanguage) { AppLocalization.forLang(appLanguage) }
+  var biometricUnlocked by remember { mutableStateOf(false) }
+
   val darkTheme =
     when (themeMode) {
       "LIGHT" -> false
@@ -142,6 +199,40 @@ fun LekhaRoot() {
   val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
   LekhaBillTheme(darkTheme = darkTheme) {
+    val activity = context as? FragmentActivity
+    val needsBioGate =
+      biometricEnabled && !biometricUnlocked && BiometricLockHelper.isBiometricAvailable(context) && activity != null
+
+    if (needsBioGate && activity != null) {
+      LaunchedEffect(Unit) {
+        BiometricLockHelper.promptUnlock(
+          activity = activity,
+          onSuccess = { biometricUnlocked = true },
+          onError = {},
+        )
+      }
+      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+          modifier = Modifier.padding(24.dp),
+        ) {
+          Icon(Icons.Filled.Fingerprint, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Text("LekhaBill is Locked", style = MaterialTheme.typography.headlineSmall)
+          Button(
+            onClick = {
+              BiometricLockHelper.promptUnlock(
+                activity = activity,
+                onSuccess = { biometricUnlocked = true },
+                onError = {},
+              )
+            }
+          ) { Text("Unlock with Biometrics") }
+        }
+      }
+      return@LekhaBillTheme
+    }
+
     val user = currentUser
     if (user == null) {
       AuthScreen(onAuthSuccess = {})
@@ -171,6 +262,11 @@ fun LekhaRoot() {
           viewModel = viewModel,
           userEmail = user.email,
           themeMode = themeMode,
+          appLanguage = appLanguage,
+          biometricEnabled = biometricEnabled,
+          strings = strings,
+          sharedImageUri = sharedImageUri,
+          onConsumeSharedImageUri = onConsumeSharedImageUri,
           prefs = prefs,
         )
       }
@@ -184,6 +280,11 @@ private fun LekhaAuthenticatedShell(
   viewModel: LekhaViewModel,
   userEmail: String?,
   themeMode: String,
+  appLanguage: String,
+  biometricEnabled: Boolean,
+  strings: com.example.ui.AppStrings,
+  sharedImageUri: Uri?,
+  onConsumeSharedImageUri: () -> Unit,
   prefs: UserPreferences,
 ) {
   val context = LocalContext.current
@@ -195,7 +296,19 @@ private fun LekhaAuthenticatedShell(
   val partiesWithBalance by viewModel.partiesWithBalance.collectAsStateWithLifecycle()
   val items by viewModel.items.collectAsStateWithLifecycle()
   val invoices by viewModel.invoices.collectAsStateWithLifecycle()
+  val deletedInvoices by viewModel.deletedInvoices.collectAsStateWithLifecycle()
   val payments by viewModel.payments.collectAsStateWithLifecycle()
+  val categories by viewModel.categories.collectAsStateWithLifecycle()
+  val godowns by viewModel.godowns.collectAsStateWithLifecycle()
+  val itemGodownStocks by viewModel.itemGodownStocks.collectAsStateWithLifecycle()
+  val stockMovements by viewModel.stockMovements.collectAsStateWithLifecycle()
+  val partyItemPrices by viewModel.partyItemPrices.collectAsStateWithLifecycle()
+  val bankAccounts by viewModel.bankAccounts.collectAsStateWithLifecycle()
+  val cashBankTxns by viewModel.cashBankTxns.collectAsStateWithLifecycle()
+  val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+  val partyReminders by viewModel.partyReminders.collectAsStateWithLifecycle()
+  val fxRates by viewModel.fxRates.collectAsStateWithLifecycle()
+  val thermalWidthMm by prefs.thermalWidthMm.collectAsStateWithLifecycle(initialValue = 80)
   val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
   val syncState by viewModel.syncState.collectAsStateWithLifecycle()
   val lastSyncMs by viewModel.lastSyncMs.collectAsStateWithLifecycle()
@@ -252,21 +365,33 @@ private fun LekhaAuthenticatedShell(
   var editingBusinessId by remember { mutableStateOf<String?>(null) }
   var quickPaymentParty by remember { mutableStateOf<PartyEntity?>(null) }
   var showQuickPaymentPartyPicker by remember { mutableStateOf(false) }
+  var showVoiceSheet by remember { mutableStateOf(false) }
+  var showOcrSheet by remember { mutableStateOf(false) }
+  var pendingOcrImageUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingBillDraft by remember { mutableStateOf<ParsedBillDraft?>(null) }
+
+  LaunchedEffect(sharedImageUri) {
+    if (sharedImageUri != null) {
+      pendingOcrImageUri = sharedImageUri
+      showOcrSheet = true
+      onConsumeSharedImageUri()
+    }
+  }
 
   val topTabs =
-    remember {
+    remember(strings) {
       listOf(
-        TopTabItem(ROUTE_DASHBOARD, "Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
-        TopTabItem(ROUTE_PARTIES, "Parties", Icons.Filled.People, Icons.Outlined.People, "nav_parties"),
-        TopTabItem(ROUTE_ITEMS, "Items", Icons.Filled.Inventory2, Icons.Outlined.Inventory2, "nav_items"),
+        TopTabItem(ROUTE_DASHBOARD, strings.navHome, Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+        TopTabItem(ROUTE_PARTIES, strings.navParties, Icons.Filled.People, Icons.Outlined.People, "nav_parties"),
+        TopTabItem(ROUTE_ITEMS, strings.navItems, Icons.Filled.Inventory2, Icons.Outlined.Inventory2, "nav_items"),
         TopTabItem(
           ROUTE_INVOICES,
-          "Bills",
+          strings.navBills,
           Icons.AutoMirrored.Filled.ReceiptLong,
           Icons.AutoMirrored.Outlined.ReceiptLong,
           "nav_bills",
         ),
-        TopTabItem(ROUTE_SETTINGS, "More", Icons.Filled.Tune, Icons.Outlined.Tune, "nav_more"),
+        TopTabItem(ROUTE_TOOLS, strings.navTools, Icons.Filled.Tune, Icons.Outlined.Tune, "nav_more"),
       )
     }
 
@@ -389,6 +514,12 @@ private fun LekhaAuthenticatedShell(
                 navigateTab(ROUTE_ITEMS)
               },
               contentPadding = innerPadding,
+              onOpenCashBank = { navController.navigate(ROUTE_CASH_BANK) },
+              onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) },
+              onOpenReports = { navController.navigate(ROUTE_REPORTS) },
+              onOpenVoiceBill = { showVoiceSheet = true },
+              onOpenOcrScan = { pendingOcrImageUri = null; showOcrSheet = true },
+              strings = strings,
             )
           }
 
@@ -414,6 +545,29 @@ private fun LekhaAuthenticatedShell(
                 )
               },
               contentPadding = innerPadding,
+              categories = categories,
+              onSavePartyExtended = { existingId, name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit, pan, days, catId, shipAddr, notes ->
+                viewModel.saveParty(
+                  existingId = existingId,
+                  name = name,
+                  partyType = type,
+                  phone = phone,
+                  email = email,
+                  gstin = gstin,
+                  stateCode = stateCode,
+                  billingAddress = addr,
+                  openingBalancePaise = openBal,
+                  creditLimitPaise = creditLimit,
+                  pan = pan,
+                  creditPeriodDays = days,
+                  categoryId = catId,
+                  shippingAddress = shipAddr,
+                  notes = notes,
+                )
+              },
+              onImportDeviceContacts = { contacts -> viewModel.importDeviceContacts(contacts) },
+              onImportPartiesCsv = { csv -> viewModel.importPartiesCsv(csv) },
+              onShowMessage = { msg -> viewModel.postMessage(msg) },
             )
           }
 
@@ -449,6 +603,18 @@ private fun LekhaAuthenticatedShell(
                 onRecordPayment = { party, invoiceId, direction, mode, amountPaise, refNo, notes ->
                   viewModel.recordPayment(party, invoiceId, direction, mode, amountPaise, refNo, notes)
                 },
+                loyaltyEnabled = activeBiz.loyaltyEnabled,
+                reminders = partyReminders.filter { it.partyId == partyId },
+                onAddReminder = { title, dueDateMs ->
+                  val daysAhead = ((dueDateMs - System.currentTimeMillis()) / 86_400_000L).toInt().coerceAtLeast(0)
+                  viewModel.savePartyReminder(pwb.party, title, "", daysAhead)
+                },
+                onToggleReminder = { reminderId, _ ->
+                  partyReminders.firstOrNull { it.id == reminderId }?.let { viewModel.toggleReminderCompleted(it) }
+                },
+                onRecordMultiPayment = { party, direction, mode, totalPaise, allocs, refNo, notes ->
+                  viewModel.recordMultiInvoicePayment(party, direction, mode, totalPaise, allocs, refNo, notes)
+                },
               )
             }
           }
@@ -481,15 +647,51 @@ private fun LekhaAuthenticatedShell(
               onAdjustStock = { item, deltaMilli -> viewModel.adjustItemStock(item, deltaMilli) },
               onDeleteItem = { item -> viewModel.deleteItem(item) },
               contentPadding = innerPadding,
+              business = activeBiz,
+              categories = categories,
+              stockMovements = stockMovements,
+              onSaveItemExtended = { existingId, name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack ->
+                viewModel.saveItem(
+                  existingId = existingId,
+                  name = name,
+                  itemType = type,
+                  sku = sku,
+                  hsnSac = hsn,
+                  unit = unit,
+                  salePricePaise = saleP,
+                  purchasePricePaise = purchP,
+                  taxRateBps = taxBps,
+                  taxInclusive = inclusive,
+                  stockQtyMilli = stockM,
+                  lowStockAlertMilli = alertM,
+                  categoryId = catId,
+                  mrpPaise = mrpP,
+                  wholesalePricePaise = wholeP,
+                  wholesaleMinQtyMilli = wholeMinM,
+                  cessRateBps = cessBps,
+                  barcodeValue = barcodeVal,
+                  altUnit = altUnit,
+                  altUnitConversionMilli = altConvM,
+                  batchNo = batch,
+                  serialTracking = serialTrack,
+                )
+              },
+              onBulkUpdateGst = { ids, rateBps -> viewModel.bulkUpdateItemsGstRate(ids.toSet(), rateBps) },
+              onImportItemsCsv = { csv -> viewModel.importItemsCsv(csv) },
+              onShowMessage = { msg -> viewModel.postMessage(msg) },
             )
           }
 
           composable(ROUTE_INVOICES) {
             InvoicesScreen(
               invoices = invoices,
-              onCreateInvoice = { navController.navigate(ROUTE_CREATE_INVOICE) },
+              onCreateInvoice = {
+                pendingBillDraft = null
+                navController.navigate(ROUTE_CREATE_INVOICE)
+              },
               onOpenInvoice = { invId -> navController.navigate("$ROUTE_INVOICE_DETAIL/$invId") },
               contentPadding = innerPadding,
+              onOpenRecycleBin = { navController.navigate(ROUTE_RECYCLE_BIN) },
             )
           }
 
@@ -498,7 +700,10 @@ private fun LekhaAuthenticatedShell(
               business = activeBiz,
               parties = partiesWithBalance.map { it.party },
               items = items,
-              onBack = { navController.popBackStack() },
+              onBack = {
+                pendingBillDraft = null
+                navController.popBackStack()
+              },
               onQuickCreateParty = { name, type, phone, email, gstin, stateCode, addr, openBal, creditLimit, onCreated ->
                 viewModel.saveParty(
                   existingId = null,
@@ -514,8 +719,16 @@ private fun LekhaAuthenticatedShell(
                   onDone = onCreated,
                 )
               },
-              onSaveInvoice = { party, lines, gstInvoice, invDisc, extraCharges, autoRound, paidPaise, mode, notes ->
-                viewModel.createInvoice(
+              initialDraft = pendingBillDraft,
+              godowns = godowns,
+              partyItemPrices = partyItemPrices,
+              fxRates = fxRates,
+              onRefreshFxRates = { viewModel.refreshFxRates() },
+              onShowMessage = { msg -> viewModel.postMessage(msg) },
+              onSaveVoucher = { vTypeCode, party, lines, gstInvoice, invDisc, extraCharges, autoRound, paidPaise, mode, notes, tdsBps, tcsBps, taxSrc, curCode, exRate, godownId ->
+                pendingBillDraft = null
+                viewModel.createVoucher(
+                  voucherType = VoucherType.fromCode(vTypeCode),
                   party = party,
                   lines = lines,
                   gstInvoice = gstInvoice,
@@ -525,6 +738,12 @@ private fun LekhaAuthenticatedShell(
                   paidAtCreationPaise = paidPaise,
                   paymentMode = mode,
                   notes = notes,
+                  tdsRateBps = tdsBps,
+                  tcsRateBps = tcsBps,
+                  taxSourceName = taxSrc,
+                  currencyCode = curCode,
+                  exchangeRate = exRate,
+                  godownId = godownId,
                 ) { createdInvId ->
                   navController.navigate("$ROUTE_INVOICE_DETAIL/$createdInvId") {
                     popUpTo(ROUTE_CREATE_INVOICE) { inclusive = true }
@@ -553,8 +772,98 @@ private fun LekhaAuthenticatedShell(
                 },
                 onCancelInvoice = { id -> viewModel.cancelInvoice(id) },
                 onShowMessage = { msg -> viewModel.postMessage(msg) },
+                onConvertVoucher = { srcId, targetCode ->
+                  viewModel.convertVoucherToTarget(srcId, VoucherType.fromCode(targetCode)) { newId ->
+                    navController.navigate("$ROUTE_INVOICE_DETAIL/$newId")
+                  }
+                },
+                onMoveToRecycleBin = { id -> viewModel.moveToRecycleBin(id) },
+                printerPaperWidthMm = thermalWidthMm,
               )
             }
+          }
+
+          composable(ROUTE_TOOLS) {
+            ToolsHubScreen(
+              deletedCount = deletedInvoices.size,
+              onOpenReports = { navController.navigate(ROUTE_REPORTS) },
+              onOpenCashBank = { navController.navigate(ROUTE_CASH_BANK) },
+              onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) },
+              onOpenGodowns = { navController.navigate(ROUTE_GODOWNS) },
+              onOpenCalculator = { navController.navigate(ROUTE_CALCULATOR) },
+              onOpenRecycleBin = { navController.navigate(ROUTE_RECYCLE_BIN) },
+              onOpenVoiceBill = { showVoiceSheet = true },
+              onOpenOcrScan = { pendingOcrImageUri = null; showOcrSheet = true },
+              onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+              contentPadding = innerPadding,
+            )
+          }
+
+          composable(ROUTE_REPORTS) {
+            ReportsScreen(
+              business = activeBiz,
+              parties = partiesWithBalance,
+              items = items,
+              invoices = invoices,
+              payments = payments,
+              expenses = expenses,
+              bankAccounts = bankAccounts,
+              onBack = { navController.popBackStack() },
+              onShowMessage = { msg -> viewModel.postMessage(msg) },
+            )
+          }
+
+          composable(ROUTE_CASH_BANK) {
+            CashBankScreen(
+              accounts = bankAccounts,
+              txns = cashBankTxns,
+              onBack = { navController.popBackStack() },
+              onSaveAccount = { accType, alias, masked, ifsc, bank, branch, upi, openBal ->
+                viewModel.saveBankAccount(accType, alias, masked, ifsc, bank, branch, upi, openBal)
+              },
+              onRecordTxn = { accId, counterId, txnType, amtPaise, notes ->
+                viewModel.recordCashBankTxn(accId, counterId, txnType, amtPaise, notes)
+              },
+            )
+          }
+
+          composable(ROUTE_EXPENSES) {
+            ExpensesScreen(
+              expenses = expenses,
+              accounts = bankAccounts,
+              onBack = { navController.popBackStack() },
+              onSaveExpense = { cat, partyName, mode, accId, amtPaise, gstBps, notes ->
+                viewModel.saveExpense(cat, partyName, mode, accId, amtPaise, gstBps, notes)
+              },
+              onDeleteExpense = { exp -> viewModel.deleteExpense(exp) },
+            )
+          }
+
+          composable(ROUTE_GODOWNS) {
+            GodownsScreen(
+              godowns = godowns,
+              items = items,
+              godownStocks = itemGodownStocks,
+              movements = stockMovements,
+              onBack = { navController.popBackStack() },
+              onSaveGodown = { name, addr -> viewModel.saveGodown(name, addr) },
+              onTransferStock = { itemId, fromId, toId, qtyM, remarks ->
+                viewModel.transferGodownStock(itemId, fromId, toId, qtyM, remarks)
+              },
+            )
+          }
+
+          composable(ROUTE_CALCULATOR) {
+            SmartCalculatorScreen(onBack = { navController.popBackStack() })
+          }
+
+          composable(ROUTE_RECYCLE_BIN) {
+            RecycleBinScreen(
+              deletedInvoices = deletedInvoices,
+              onBack = { navController.popBackStack() },
+              onRecover = { id -> viewModel.recoverFromRecycleBin(id) },
+              onPurge = { id -> viewModel.purgeFromRecycleBin(id) },
+            )
           }
 
           composable(ROUTE_SETTINGS) {
@@ -578,6 +887,28 @@ private fun LekhaAuthenticatedShell(
               onBuildBackupJson = { viewModel.buildJsonBackup() },
               onSignOut = { signOut(credentialManager = credentialManager, scope = scope) },
               contentPadding = innerPadding,
+              appLanguage = appLanguage,
+              onSetLanguage = { lang -> scope.launch { prefs.setAppLanguage(lang) } },
+              biometricEnabled = biometricEnabled,
+              onSetBiometric = { enabled -> scope.launch { prefs.setBiometricLockEnabled(enabled) } },
+              onUpdateBranding = { logo, sig, themeId, colorHex, loyaltyOn, loyaltyRate, godownOn, gstType ->
+                viewModel.updateBusinessBranding(
+                  logoPath = logo,
+                  signaturePath = sig,
+                  selectedThemeId = themeId,
+                  themeColorHex = colorHex,
+                  isGodownEnabled = godownOn,
+                  loyaltyEnabled = loyaltyOn,
+                  loyaltyPointsPer100Rs = loyaltyRate,
+                  gstRegType = gstType,
+                )
+              },
+              onCloseFiscalYear = { prefix -> viewModel.closeFinancialYear(prefix) },
+              onRestoreJsonBackup = { json -> viewModel.restoreFromJsonBackup(json) },
+              onBuildItemsCsv = { ReportsAndComplianceEngine.buildItemsCsv(items) },
+              onBuildPartiesCsv = {
+                ReportsAndComplianceEngine.buildPartiesCsv(partiesWithBalance.map { it.party })
+              },
             )
           }
 
@@ -663,6 +994,30 @@ private fun LekhaAuthenticatedShell(
       onSave = { invoiceId, direction, mode, amountPaise, refNo, notes ->
         viewModel.recordPayment(selected, invoiceId, direction, mode, amountPaise, refNo, notes)
         quickPaymentParty = null
+      },
+    )
+  }
+
+  if (showOcrSheet) {
+    OcrBillScannerSheet(
+      initialImageUri = pendingOcrImageUri,
+      onDismiss = { showOcrSheet = false; pendingOcrImageUri = null },
+      onApplyDraft = { draft ->
+        showOcrSheet = false
+        pendingOcrImageUri = null
+        pendingBillDraft = draft
+        navController.navigate(ROUTE_CREATE_INVOICE)
+      },
+    )
+  }
+
+  if (showVoiceSheet) {
+    VoiceInvoiceSheet(
+      onDismiss = { showVoiceSheet = false },
+      onApplyDraft = { draft ->
+        showVoiceSheet = false
+        pendingBillDraft = draft
+        navController.navigate(ROUTE_CREATE_INVOICE)
       },
     )
   }

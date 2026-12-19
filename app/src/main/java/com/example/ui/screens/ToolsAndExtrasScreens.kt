@@ -1,0 +1,478 @@
+package com.example.ui.screens
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warehouse
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.data.local.InvoiceWithLines
+import com.example.domain.GstCalculator
+import com.example.domain.InvoiceTheme
+import com.example.ui.theme.TabularMoneyLarge
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+
+@Composable
+fun ToolsHubScreen(
+  deletedCount: Int,
+  onOpenReports: () -> Unit,
+  onOpenCashBank: () -> Unit,
+  onOpenExpenses: () -> Unit,
+  onOpenGodowns: () -> Unit,
+  onOpenCalculator: () -> Unit,
+  onOpenRecycleBin: () -> Unit,
+  onOpenVoiceBill: () -> Unit,
+  onOpenOcrScan: () -> Unit,
+  onOpenSettings: () -> Unit,
+  contentPadding: PaddingValues,
+) {
+  val cards =
+    listOf(
+      ToolEntry("Reports & GST JSON", "P&L, Balance Sheet, GSTR-1/2/3B, Tally XML", Icons.Filled.Assessment, onOpenReports),
+      ToolEntry("Cash & Bank", "Accounts, IFSC lookup, Add/Reduce/Transfer", Icons.Filled.AccountBalance, onOpenCashBank),
+      ToolEntry("Business Expenses", "Categorized expenses with GST & account link", Icons.Filled.Receipt, onOpenExpenses),
+      ToolEntry("Godowns & Stock Log", "Multi-warehouse stock & movement timeline", Icons.Filled.Warehouse, onOpenGodowns),
+      ToolEntry("Voice-to-Invoice", "Speak party, items & rates hands-free", Icons.Filled.Mic, onOpenVoiceBill),
+      ToolEntry("Scan Bill (OCR)", "Extract GSTIN, bill # & items from photo", Icons.Filled.DocumentScanner, onOpenOcrScan),
+      ToolEntry("Smart GST Calculator", "Quick billing & +GST / -GST calculator", Icons.Filled.Calculate, onOpenCalculator),
+      ToolEntry("Recycle Bin ($deletedCount)", "Recover or purge deleted bills & vouchers", Icons.Filled.RestoreFromTrash, onOpenRecycleBin),
+      ToolEntry("Business & Backup Settings", "Themes, Signature, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings),
+    )
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(
+      top = contentPadding.calculateTopPadding() + 12.dp,
+      bottom = contentPadding.calculateBottomPadding() + 92.dp,
+      start = 16.dp,
+      end = 16.dp,
+    ),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    item {
+      Text("Business Tools & Accounting", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth())
+    }
+    items(cards) { entry ->
+      Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { entry.onClick() },
+      ) {
+        Row(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+          Icon(entry.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text(entry.title, style = MaterialTheme.typography.titleMedium)
+            Text(entry.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+      }
+    }
+  }
+}
+
+private data class ToolEntry(
+  val title: String,
+  val subtitle: String,
+  val icon: ImageVector,
+  val onClick: () -> Unit,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SmartCalculatorScreen(onBack: () -> Unit) {
+  var display by remember { mutableStateOf("0") }
+  var pendingOp by remember { mutableStateOf<String?>(null) }
+  var operand by remember { mutableStateOf<Double?>(null) }
+  var resetNext by remember { mutableStateOf(false) }
+
+  fun currentNum(): Double = display.toDoubleOrNull() ?: 0.0
+  fun formatNum(v: Double): String {
+    val l = v.toLong()
+    return if (v == l.toDouble()) l.toString() else String.format(Locale.ENGLISH, "%.2f", v).trimEnd('0').trimEnd('.')
+  }
+
+  fun pressDigit(d: String) {
+    if (resetNext || display == "0") {
+      display = if (d == ".") "0." else d
+      resetNext = false
+    } else if (d != "." || !display.contains(".")) {
+      display += d
+    }
+  }
+
+  fun pressOp(op: String) {
+    val cur = currentNum()
+    if (operand != null && pendingOp != null && !resetNext) {
+      val res =
+        when (pendingOp) {
+          "+" -> operand!! + cur
+          "-" -> operand!! - cur
+          "×" -> operand!! * cur
+          "÷" -> if (cur != 0.0) operand!! / cur else 0.0
+          else -> cur
+        }
+      operand = res
+      display = formatNum(res)
+    } else {
+      operand = cur
+    }
+    pendingOp = op
+    resetNext = true
+  }
+
+  fun applyGst(pct: Double, add: Boolean) {
+    val cur = currentNum()
+    val res = if (add) cur * (1.0 + pct / 100.0) else cur / (1.0 + pct / 100.0)
+    display = formatNum(res)
+    resetNext = true
+  }
+
+  Scaffold(
+    topBar = {
+      TopAppBar(
+        title = { Text("Smart GST Calculator") },
+        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+      )
+    }
+  ) { innerPadding ->
+    Column(
+      modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(18.dp), horizontalAlignment = Alignment.End) {
+          Text(
+            text = if (operand != null && pendingOp != null) "${formatNum(operand!!)} $pendingOp" else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(display, style = TabularMoneyLarge, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
+        }
+      }
+
+      Row(modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(5, 12, 18, 28).forEach { pct ->
+          OutlinedButton(onClick = { applyGst(pct.toDouble(), add = true) }, modifier = Modifier.weight(1f)) {
+            Text("+${pct}%", maxLines = 1)
+          }
+        }
+      }
+      Row(modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(5, 12, 18, 28).forEach { pct ->
+          OutlinedButton(onClick = { applyGst(pct.toDouble(), add = false) }, modifier = Modifier.weight(1f)) {
+            Text("-${pct}%", maxLines = 1)
+          }
+        }
+      }
+
+      val rows =
+        listOf(
+          listOf("C", "⌫", "%", "÷"),
+          listOf("7", "8", "9", "×"),
+          listOf("4", "5", "6", "-"),
+          listOf("1", "2", "3", "+"),
+          listOf("00", "0", ".", "="),
+        )
+      rows.forEach { r ->
+        Row(modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          r.forEach { key ->
+            val isAction = key in listOf("C", "⌫", "%", "÷", "×", "-", "+", "=")
+            Button(
+              onClick = {
+                when (key) {
+                  "C" -> { display = "0"; operand = null; pendingOp = null }
+                  "⌫" -> display = if (display.length > 1) display.dropLast(1) else "0"
+                  "%" -> display = formatNum(currentNum() / 100.0)
+                  "÷", "×", "-", "+" -> pressOp(key)
+                  "=" -> { pressOp("="); pendingOp = null }
+                  else -> pressDigit(key)
+                }
+              },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.weight(1f).height(54.dp),
+            ) {
+              Text(key, style = MaterialTheme.typography.titleMedium.copy(fontWeight = if (isAction) FontWeight.Bold else FontWeight.Medium))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RecycleBinScreen(
+  deletedInvoices: List<InvoiceWithLines>,
+  onBack: () -> Unit,
+  onRecover: (String) -> Unit,
+  onPurge: (String) -> Unit,
+) {
+  Scaffold(
+    topBar = {
+      TopAppBar(
+        title = { Text("Recycle Bin (${deletedInvoices.size})") },
+        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+      )
+    }
+  ) { innerPadding ->
+    LazyColumn(
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(
+        top = innerPadding.calculateTopPadding() + 12.dp,
+        bottom = innerPadding.calculateBottomPadding() + 24.dp,
+        start = 16.dp,
+        end = 16.dp,
+      ),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      if (deletedInvoices.isEmpty()) {
+        item {
+          Text("Recycle Bin is empty.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      } else {
+        items(deletedInvoices, key = { it.invoice.id }) { item ->
+          val inv = item.invoice
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          ) {
+            Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("${inv.invoiceNumber} • ${inv.partyName}", style = MaterialTheme.typography.titleSmall)
+                Text("${inv.voucherType} • ${GstCalculator.formatInr(inv.grandTotalPaise)}", style = MaterialTheme.typography.bodySmall)
+              }
+              IconButton(onClick = { onRecover(inv.id) }) {
+                Icon(Icons.Filled.RestoreFromTrash, contentDescription = "Recover")
+              }
+              IconButton(onClick = { onPurge(inv.id) }) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = "Delete Forever")
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SignaturePadSheet(
+  outputFile: File,
+  onDismiss: () -> Unit,
+  onSaved: (String) -> Unit,
+) {
+  val strokes = remember { mutableStateListOf<List<Offset>>() }
+  var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
+
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Text("Draw Business Signature", style = MaterialTheme.typography.titleLarge)
+      Box(
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(200.dp)
+            .background(Color.White, RoundedCornerShape(14.dp))
+      ) {
+        Canvas(
+          modifier =
+            Modifier.fillMaxSize().pointerInput(Unit) {
+              detectDragGestures(
+                onDragStart = { offset -> currentStroke = listOf(offset) },
+                onDrag = { change, _ ->
+                  change.consume()
+                  currentStroke = currentStroke + change.position
+                },
+                onDragEnd = {
+                  if (currentStroke.isNotEmpty()) strokes.add(currentStroke)
+                  currentStroke = emptyList()
+                },
+              )
+            }
+        ) {
+          fun drawPoly(pts: List<Offset>) {
+            if (pts.size < 2) return
+            val p = Path().apply {
+              moveTo(pts.first().x, pts.first().y)
+              for (pt in pts.drop(1)) lineTo(pt.x, pt.y)
+            }
+            drawPath(p, color = Color.Black, style = Stroke(width = 6f, cap = StrokeCap.Round))
+          }
+          strokes.forEach { drawPoly(it) }
+          drawPoly(currentStroke)
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { strokes.clear(); currentStroke = emptyList() }, modifier = Modifier.weight(1f)) { Text("Clear") }
+        Button(
+          onClick = {
+            outputFile.parentFile?.mkdirs()
+            val bmp = Bitmap.createBitmap(600, 220, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            canvas.drawColor(android.graphics.Color.TRANSPARENT)
+            val paint = android.graphics.Paint().apply {
+              color = android.graphics.Color.BLACK
+              strokeWidth = 6f
+              style = android.graphics.Paint.Style.STROKE
+              strokeCap = android.graphics.Paint.Cap.ROUND
+            }
+            for (s in strokes) {
+              if (s.size >= 2) {
+                val path = android.graphics.Path().apply {
+                  moveTo(s.first().x * 0.6f, s.first().y * 0.6f)
+                  s.drop(1).forEach { lineTo(it.x * 0.6f, it.y * 0.6f) }
+                }
+                canvas.drawPath(path, paint)
+              }
+            }
+            FileOutputStream(outputFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            onSaved(outputFile.absolutePath)
+          },
+          enabled = strokes.isNotEmpty(),
+          modifier = Modifier.weight(1f),
+        ) { Text("Save Signature") }
+      }
+      Spacer(modifier = Modifier.height(12.dp))
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InvoiceThemePickerSheet(
+  currentThemeId: String,
+  currentColorHex: String,
+  onDismiss: () -> Unit,
+  onSelect: (themeId: String, colorHex: String) -> Unit,
+) {
+  var selectedTheme by remember { mutableStateOf(currentThemeId) }
+  var selectedColor by remember { mutableStateOf(currentColorHex) }
+  val colors = listOf("#1E3A5F", "#0F766E", "#7C2D12", "#4338CA", "#9D174D", "#111827")
+
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Text("Invoice Theme & Accent Color", style = MaterialTheme.typography.titleLarge)
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        colors.forEach { hex ->
+          val c = Color(android.graphics.Color.parseColor(hex))
+          Box(
+            modifier =
+              Modifier.size(34.dp)
+                .clip(CircleShape)
+                .background(c)
+                .clickable { selectedColor = hex }
+                .padding(2.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (selectedColor == hex) {
+              Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(Color.White))
+            }
+          }
+        }
+      }
+      LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(InvoiceTheme.entries) { theme ->
+          Card(
+            colors = CardDefaults.cardColors(
+              containerColor = if (selectedTheme == theme.id) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth().clickable { selectedTheme = theme.id },
+          ) {
+            Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+              Text(theme.displayName, style = MaterialTheme.typography.titleSmall)
+              Text(
+                when {
+                  theme.isThermal -> "80mm Roll"
+                  theme.isA5 -> "A5 Compact"
+                  else -> "A4"
+                },
+                style = MaterialTheme.typography.labelSmall,
+              )
+            }
+          }
+        }
+      }
+      Button(onClick = { onSelect(selectedTheme, selectedColor) }, modifier = Modifier.fillMaxWidth()) {
+        Text("Apply Theme")
+      }
+      Spacer(modifier = Modifier.height(12.dp))
+    }
+  }
+}
