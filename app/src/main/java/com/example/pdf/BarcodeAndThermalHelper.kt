@@ -91,46 +91,73 @@ object BarcodeLabelGenerator {
     context: Context,
     business: BusinessEntity,
     items: List<ItemEntity>,
+  ): Result<Uri> =
+    generateAndShareBatchStickerSheetPdf(
+      context = context,
+      business = business,
+      itemsWithQty = items.filter { !it.deleted }.map { it to 1 },
+      cols = 4,
+      rowsPerPage = 8,
+    )
+
+  /**
+   * Generates an A4 adhesive sticker label sheet supporting multiple copies per SKU
+   * (e.g., 3x7 = 21 stickers per page or 4x8 = 32 compact labels per page).
+   */
+  fun generateAndShareBatchStickerSheetPdf(
+    context: Context,
+    business: BusinessEntity,
+    itemsWithQty: List<Pair<ItemEntity, Int>>,
+    cols: Int = 3,
+    rowsPerPage: Int = 7,
   ): Result<Uri> {
     return try {
-      val printable = items.filter { !it.deleted && (it.barcodeValue.isNotBlank() || it.sku.isNotBlank() || it.id.isNotBlank()) }
+      val expanded = mutableListOf<ItemEntity>()
+      itemsWithQty.forEach { (item, qty) ->
+        if (!item.deleted && qty > 0) {
+          val safeQty = qty.coerceIn(1, 200)
+          repeat(safeQty) { expanded += item }
+        }
+      }
       val doc = PdfDocument()
       val pageWidth = 595
       val pageHeight = 842
-      val cols = 4
-      val rowsPerPage = 8
-      val cellW = (pageWidth - 40f) / cols
-      val cellH = (pageHeight - 60f) / rowsPerPage
+      val safeCols = cols.coerceIn(2, 4)
+      val safeRows = rowsPerPage.coerceIn(5, 8)
+      val cellW = (pageWidth - 40f) / safeCols
+      val cellH = (pageHeight - 60f) / safeRows
 
-      val namePaint = Paint().apply { color = Color.BLACK; textSize = 8f; isFakeBoldText = true }
-      val pricePaint = Paint().apply { color = Color.DKGRAY; textSize = 8f }
+      val namePaint = Paint().apply { color = Color.BLACK; textSize = if (safeCols <= 3) 9f else 8f; isFakeBoldText = true }
+      val pricePaint = Paint().apply { color = Color.DKGRAY; textSize = if (safeCols <= 3) 8.5f else 7.5f }
       val borderPaint = Paint().apply { color = Color.LTGRAY; style = Paint.Style.STROKE; strokeWidth = 0.7f }
 
-      val chunks = printable.chunked(cols * rowsPerPage).ifEmpty { listOf(emptyList()) }
+      val chunks = expanded.chunked(safeCols * safeRows).ifEmpty { listOf(emptyList()) }
       chunks.forEachIndexed { pageIdx, chunk ->
         val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx + 1).create())
         val canvas: Canvas = page.canvas
         chunk.forEachIndexed { idx, item ->
-          val r = idx / cols
-          val c = idx % cols
+          val r = idx / safeCols
+          val c = idx % safeCols
           val x = 20f + c * cellW
           val y = 30f + r * cellH
           canvas.drawRect(x + 2f, y + 2f, x + cellW - 2f, y + cellH - 2f, borderPaint)
-          canvas.drawText(item.name.take(20), x + 6f, y + 14f, namePaint)
+          canvas.drawText(item.name.take(if (safeCols <= 3) 26 else 20), x + 6f, y + 14f, namePaint)
           val code = item.barcodeValue.ifBlank { item.sku.ifBlank { item.id.take(10) } }
-          val bmp = QrAndBarcodeHelper.generateCode128Bitmap(code, 180, 44)
+          val bmp = QrAndBarcodeHelper.generateCode128Bitmap(code, 220, 46)
           if (bmp != null) {
-            canvas.drawBitmap(bmp, null, android.graphics.RectF(x + 8f, y + 20f, x + cellW - 8f, y + 60f), null)
+            val barBottom = (y + cellH - 28f).coerceAtLeast(y + 42f)
+            canvas.drawBitmap(bmp, null, android.graphics.RectF(x + 8f, y + 20f, x + cellW - 8f, barBottom), null)
           }
-          canvas.drawText(code.take(18), x + 8f, y + 71f, pricePaint)
+          canvas.drawText(code.take(22), x + 8f, y + cellH - 16f, pricePaint)
           val mrpOrSale = if (item.mrpPaise > 0L) item.mrpPaise else item.salePricePaise
-          canvas.drawText("${business.legalName.take(10)} • ${GstCalculator.formatInr(mrpOrSale)}", x + 8f, y + 83f, pricePaint)
+          val tagLabel = if (item.mrpPaise > 0L) "MRP ${GstCalculator.formatInr(mrpOrSale)}" else GstCalculator.formatInr(mrpOrSale)
+          canvas.drawText("${business.legalName.take(12)} • $tagLabel", x + 8f, y + cellH - 5f, pricePaint)
         }
         doc.finishPage(page)
       }
 
       val outDir = File(context.filesDir, "barcodes").apply { mkdirs() }
-      val file = File(outDir, "barcode_labels.pdf")
+      val file = File(outDir, "barcode_labels_${safeCols}x${safeRows}.pdf")
       FileOutputStream(file).use { doc.writeTo(it) }
       doc.close()
 
@@ -141,7 +168,7 @@ object BarcodeLabelGenerator {
           putExtra(Intent.EXTRA_STREAM, uri)
           addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-      context.startActivity(Intent.createChooser(intent, "Share Barcode Labels PDF"))
+      context.startActivity(Intent.createChooser(intent, "Share Barcode Sticker Sheet PDF"))
       Result.success(uri)
     } catch (e: Exception) {
       Result.failure(e)
@@ -163,12 +190,59 @@ object EscPosThermalPrinter {
     }
   }
 
+  /**
+   * Converts an Android [Bitmap] into an ESC/POS `GS v 0` monochrome raster command
+   * compatible with 58mm and 80mm thermal printers.
+   */
+  fun bitmapToEscPosRaster(source: Bitmap, maxWidthPx: Int = 256): ByteArray {
+    val targetW = if (source.width > maxWidthPx) maxWidthPx else source.width
+    val targetH = ((source.height.toFloat() / source.width.coerceAtLeast(1)) * targetW).toInt().coerceAtLeast(1)
+    val scaled = if (targetW != source.width || targetH != source.height) {
+      Bitmap.createScaledBitmap(source, targetW, targetH, false)
+    } else {
+      source
+    }
+    val widthBytes = (scaled.width + 7) / 8
+    val out = ByteArrayOutputStream()
+    out.write(0x1D) // GS
+    out.write(0x76) // 'v'
+    out.write(0x30) // '0'
+    out.write(0x00) // normal mode
+    out.write(widthBytes and 0xFF)
+    out.write((widthBytes shr 8) and 0xFF)
+    out.write(scaled.height and 0xFF)
+    out.write((scaled.height shr 8) and 0xFF)
+    for (y in 0 until scaled.height) {
+      for (xByte in 0 until widthBytes) {
+        var slice = 0
+        for (bit in 0 until 8) {
+          val x = xByte * 8 + bit
+          if (x < scaled.width) {
+            val px = scaled.getPixel(x, y)
+            val alpha = (px ushr 24) and 0xFF
+            val r = (px ushr 16) and 0xFF
+            val g = (px ushr 8) and 0xFF
+            val b = px and 0xFF
+            val luma = (299 * r + 587 * g + 114 * b) / 1000
+            if (alpha > 128 && luma < 140) {
+              slice = slice or (1 shl (7 - bit))
+            }
+          }
+        }
+        out.write(slice)
+      }
+    }
+    return out.toByteArray()
+  }
+
   fun buildReceiptBytes(
     business: BusinessEntity,
     data: InvoiceWithLines,
     paperWidthMm: Int = 80,
+    includeRasterImages: Boolean = true,
   ): ByteArray {
     val cols = if (paperWidthMm <= 58) 32 else 48
+    val maxImgW = if (paperWidthMm <= 58) 192 else 256
     val sep = "-".repeat(cols)
     val inv = data.invoice
     val df = SimpleDateFormat("dd-MM-yyyy hh:mm a", Locale.ENGLISH)
@@ -191,6 +265,17 @@ object EscPosThermalPrinter {
 
     writeCmd(0x1B, 0x40) // ESC @ initialize
     writeCmd(0x1B, 0x61, 0x01) // Center
+    if (includeRasterImages && business.logoPath.isNotBlank()) {
+      runCatching {
+        val f = File(business.logoPath)
+        if (f.exists()) {
+          android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.let { logoBmp ->
+            out.write(bitmapToEscPosRaster(logoBmp, maxImgW))
+            line("")
+          }
+        }
+      }
+    }
     writeCmd(0x1B, 0x45, 0x01) // Bold on
     line(business.legalName.take(cols))
     writeCmd(0x1B, 0x45, 0x00) // Bold off
@@ -224,6 +309,14 @@ object EscPosThermalPrinter {
     twoCol("Balance", GstCalculator.paiseToPlainRupees((inv.grandTotalPaise - inv.paidPaise).coerceAtLeast(0L)))
     line(sep)
     writeCmd(0x1B, 0x61, 0x01)
+    val duePaise = (inv.grandTotalPaise - inv.paidPaise).coerceAtLeast(0L)
+    if (includeRasterImages && business.upiId.isNotBlank() && duePaise > 0L) {
+      val upiUri = QrAndBarcodeHelper.buildUpiPaymentUri(business.upiId, business.legalName, duePaise, inv.invoiceNumber)
+      QrAndBarcodeHelper.generateQrBitmap(upiUri, maxImgW.coerceAtMost(200))?.let { qrBmp ->
+        out.write(bitmapToEscPosRaster(qrBmp, maxImgW.coerceAtMost(200)))
+        line("Scan UPI QR to Pay")
+      }
+    }
     line("Thank you for your business!")
     line("\n\n\n")
     writeCmd(0x1D, 0x56, 0x41, 0x10) // Partial cut

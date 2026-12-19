@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -63,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -133,6 +136,8 @@ fun DashboardScreen(
   strings: AppStrings = AppLocalization.forLang("en"),
   onOpenCaExport: () -> Unit = {},
   canViewFinancials: Boolean = true,
+  dueChequesTodayCount: Int = 0,
+  dueRemindersCount: Int = 0,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -141,6 +146,8 @@ fun DashboardScreen(
   var metricsExpanded by remember { mutableStateOf(false) }
   var quickActionsExpanded by remember { mutableStateOf(true) }
   var showAlertsDialog by remember { mutableStateOf(false) }
+  var showQuickTour by remember { mutableStateOf(false) }
+  var tourStep by remember { mutableIntStateOf(0) }
 
   val nowMs = remember(recentInvoices) { System.currentTimeMillis() }
   val overdueCount =
@@ -239,8 +246,17 @@ fun DashboardScreen(
           }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-          val totalAlerts = overdueCount + metrics.lowStockCount
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+          IconButton(
+            onClick = {
+              tourStep = 0
+              showQuickTour = true
+            },
+            modifier = Modifier.testTag("dashboard_quick_tour_btn"),
+          ) {
+            Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = strings.quickTourLabel)
+          }
+          val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount
           IconButton(
             onClick = { showAlertsDialog = true },
             modifier = Modifier.testTag("dashboard_alerts_bell_btn"),
@@ -762,13 +778,14 @@ fun DashboardScreen(
   }
 
   if (showAlertsDialog) {
+    val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount
     AlertDialog(
       onDismissRequest = { showAlertsDialog = false },
-      title = { Text("Business Alerts") },
+      title = { Text(strings.alertsInboxTitle) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          if (overdueCount == 0 && metrics.lowStockCount == 0) {
-            Text("All caught up — zero overdue bills and no low-stock alerts.", style = MaterialTheme.typography.bodyMedium)
+          if (totalAlerts == 0) {
+            Text("All caught up — zero overdue bills, due cheques, reminders, or low-stock alerts.", style = MaterialTheme.typography.bodyMedium)
           } else {
             if (overdueCount > 0) {
               Text("• $overdueCount bill(s) past due date", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.pay)
@@ -782,11 +799,49 @@ fun DashboardScreen(
                 Text("View Low Stock Items ->")
               }
             }
+            if (dueChequesTodayCount > 0) {
+              Text("• $dueChequesTodayCount pending cheque(s) due today or earlier", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+              TextButton(onClick = { showAlertsDialog = false; onOpenCashBank() }) {
+                Text("Open Cheque Tracker ->")
+              }
+            }
+            if (dueRemindersCount > 0) {
+              Text("• $dueRemindersCount party follow-up reminder(s) due", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+              TextButton(onClick = { showAlertsDialog = false; onOpenPartiesFiltered("ALL") }) {
+                Text("Open Party Follow-ups ->")
+              }
+            }
           }
         }
       },
       confirmButton = {
         TextButton(onClick = { showAlertsDialog = false }) { Text("Close") }
+      },
+    )
+  }
+
+  if (showQuickTour) {
+    val tourSlides = listOf(
+      "1/4 • Fast GST Billing & POS Counter" to "Tap 'Create Bill' for Tax Invoices, Quotations, Challans & Credit Notes, or open POS Counter for 1-tap retail checkout with Cash Change calculation.",
+      "2/4 • Party Khata, UPI QR & Reminders" to "Track receivables & payables per customer/supplier, send WhatsApp UPI reminders, log PDC cheques, and schedule payment follow-ups.",
+      "3/4 • Inventory, Godowns & Sticker Sheets" to "Manage batches, expiry dates, IMEI/serial numbers, multiple godowns, and print A4 3×7 or 4×8 barcode sticker label sheets.",
+      "4/4 • Reports, GSTR-1/2B/3B & Offline ZIP" to "Export CA Packs, GSTR-1 JSON, check GSTR-2B CSV matches offline, and keep 100% control over local backups with zero paid dependencies.",
+    )
+    val (slideTitle, slideBody) = tourSlides[tourStep.coerceIn(0, tourSlides.lastIndex)]
+    AlertDialog(
+      onDismissRequest = { showQuickTour = false },
+      title = { Text(slideTitle) },
+      text = { Text(slideBody, style = MaterialTheme.typography.bodyMedium) },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (tourStep < tourSlides.lastIndex) tourStep += 1 else showQuickTour = false
+          },
+          modifier = Modifier.testTag("quick_tour_next_btn"),
+        ) { Text(if (tourStep < tourSlides.lastIndex) "Next" else "Finish") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showQuickTour = false }) { Text("Skip") }
       },
     )
   }

@@ -202,9 +202,9 @@ fun RecurringBillsScreen(
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 StatusPill(
-                  text = "Every ${tpl.intervalCount} ${tpl.frequency.lowercase()} • Next ${dateFmt.format(Date(tpl.nextRunMs))}",
-                  containerColor = MaterialTheme.colorScheme.primaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  text = if (tpl.active) "Every ${tpl.intervalCount} ${tpl.frequency.lowercase()} • Next ${dateFmt.format(Date(tpl.nextRunMs))}" else "PAUSED • ${tpl.frequency.lowercase()}",
+                  containerColor = if (tpl.active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                  contentColor = if (tpl.active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row {
                   if (onUpdateTemplate != null) {

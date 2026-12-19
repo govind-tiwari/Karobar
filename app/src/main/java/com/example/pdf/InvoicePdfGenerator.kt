@@ -167,6 +167,7 @@ object InvoicePdfGenerator {
   fun resolvePageDimensions(theme: InvoiceTheme, thermalWidthMm: Int): Pair<Int, Int> =
     when {
       theme.isThermal -> (if (thermalWidthMm <= 58) 164 else 226) to 640
+      theme == InvoiceTheme.A5_LANDSCAPE -> 595 to 420
       theme.isA5 -> 420 to 595
       else -> 595 to 842
     }
@@ -503,7 +504,13 @@ object InvoicePdfGenerator {
     val margin = if (theme.isThermal) (if (pageW < 200) 8f else 12f) else if (theme.isA5) 22f else 32f
     val rightX = pageW - margin
     val accent = parseAccentColor(business.themeColorHex, theme)
-    val scale = if (theme.isThermal) (if (pageW < 200) 0.62f else 0.72f) else if (theme.isA5) 0.85f else 1f
+    val scale =
+      when {
+        theme.isThermal -> if (pageW < 200) 0.62f else 0.72f
+        theme == InvoiceTheme.A5_LANDSCAPE -> 0.74f
+        theme.isA5 -> 0.85f
+        else -> 1f
+      }
 
     val titlePaint =
       Paint().apply {
@@ -881,6 +888,36 @@ object InvoicePdfGenerator {
       subtitle = "From: $fromGodownName -> To: $toGodownName",
       headers = listOf("Item", "Quantity", "Remarks"),
       rows = rows.map { listOf(it.first, it.second, it.third) },
+    )
+  }
+
+  fun generateAndShareAccountPassbookPdf(
+    context: Context,
+    business: BusinessEntity,
+    account: com.example.data.local.BankAccountEntity,
+    txns: List<com.example.data.local.CashBankTxnEntity>,
+  ): Result<Uri> {
+    val df = SimpleDateFormat("dd MMM yy", Locale.ENGLISH)
+    val rows =
+      txns
+        .filter { !it.deleted }
+        .sortedBy { it.txnDateMs }
+        .map { t ->
+          val sign = if (t.txnType == "ADD" || t.txnType == "PAYMENT_IN") "+" else "-"
+          listOf(
+            df.format(Date(t.txnDateMs)),
+            t.txnType,
+            t.notes.ifBlank { "-" }.take(24),
+            "$sign${GstCalculator.formatInr(t.amountPaise)}",
+          )
+        }
+    return generateAndShareTabularReportPdf(
+      context = context,
+      fileName = "passbook_${account.aliasName.replace(Regex("[^A-Za-z0-9]"), "_").take(16)}.pdf",
+      title = "ACCOUNT PASSBOOK • ${account.aliasName}",
+      subtitle = "${business.legalName} | Type: ${account.accountType} | Opening: ${GstCalculator.formatInr(account.openingBalancePaise)} | Closing: ${GstCalculator.formatInr(account.currentBalancePaise)}",
+      headers = listOf("Date", "Type", "Particulars", "Amount"),
+      rows = rows,
     )
   }
 

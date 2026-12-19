@@ -343,6 +343,8 @@ fun CreateInvoiceScreen(
   var showAddChargeDialog by remember { mutableStateOf(false) }
   var autoRoundOff by remember { mutableStateOf(true) }
   var paidRupees by remember { mutableStateOf("") }
+  var posCashTenderedText by remember { mutableStateOf("") }
+  var posGridQuery by remember { mutableStateOf("") }
   var paymentMode by remember { mutableStateOf("CASH") }
   var selectedAccountId by remember(bankAccounts) {
     mutableStateOf(bankAccounts.firstOrNull { it.accountType == "CASH" }?.id ?: bankAccounts.firstOrNull()?.id.orEmpty())
@@ -1192,41 +1194,98 @@ fun CreateInvoiceScreen(
             }
 
             if (isPosMode && items.isNotEmpty()) {
-              Text("Quick POS Items", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-              Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              Text("POS Retail Counter Grid (Tap to +1 Qty)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+              OutlinedTextField(
+                value = posGridQuery,
+                onValueChange = { posGridQuery = it },
+                placeholder = { Text("Search POS item or SKU...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("pos_grid_search_input"),
+              )
+              val posFiltered =
+                remember(items, posGridQuery) {
+                  val q = posGridQuery.trim()
+                  if (q.isEmpty()) items.take(12)
+                  else items.filter { it.name.contains(q, ignoreCase = true) || it.sku.contains(q, ignoreCase = true) || it.barcodeValue.contains(q, ignoreCase = true) }.take(12)
+                }
+              Column(
+                modifier = Modifier.fillMaxWidth().testTag("pos_retail_grid"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
               ) {
-                items.take(12).forEach { cat ->
-                  FilterChip(
-                    selected = false,
-                    onClick = {
-                      val customRate =
-                        partyItemPrices.firstOrNull { it.partyId == selectedParty?.id && it.itemId == cat.id }?.customPricePaise
-                      val rate =
-                        customRate
-                          ?: if (cat.wholesalePricePaise > 0L && cat.wholesaleMinQtyMilli in 1L..1000L) cat.wholesalePricePaise
-                          else cat.salePricePaise
-                      lines.add(
-                        InvoiceLineInput(
-                          itemId = cat.id,
-                          name = cat.name,
-                          hsnSac = cat.hsnSac,
-                          unit = cat.unit,
-                          qtyMilli = 1000L,
-                          ratePaise = rate,
-                          discountPaise = 0L,
-                          taxRateBps = cat.taxRateBps,
-                          taxInclusive = cat.taxInclusive,
-                          cessRateBps = cat.cessRateBps,
-                          batchNo = cat.batchNo,
-                          godownId = selectedGodownId,
-                        )
-                      )
-                    },
-                    label = { Text("${cat.name} (${GstCalculator.formatInr(cat.salePricePaise)})") },
-                    modifier = Modifier.testTag("pos_quick_item_${cat.name}"),
-                  )
+                posFiltered.chunked(2).forEach { pair ->
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    pair.forEach { cat ->
+                      val inCartQtyMilli = lines.filter { it.itemId == cat.id }.sumOf { it.qtyMilli }
+                      Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                          1.dp,
+                          if (inCartQtyMilli > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        color = if (inCartQtyMilli > 0L) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        modifier =
+                          Modifier.weight(1f)
+                            .clickable {
+                              val existingIdx = lines.indexOfFirst { it.itemId == cat.id && it.variantId.isBlank() }
+                              if (existingIdx >= 0) {
+                                val old = lines[existingIdx]
+                                val newQty = old.qtyMilli + 1000L
+                                val tierRate =
+                                  if (cat.wholesalePricePaise > 0L && cat.wholesaleMinQtyMilli > 0L && newQty >= cat.wholesaleMinQtyMilli) {
+                                    cat.wholesalePricePaise
+                                  } else old.ratePaise
+                                lines[existingIdx] = old.copy(qtyMilli = newQty, ratePaise = tierRate)
+                              } else {
+                                val customRate =
+                                  partyItemPrices.firstOrNull { it.partyId == selectedParty?.id && it.itemId == cat.id }?.customPricePaise
+                                val rate =
+                                  customRate
+                                    ?: if (cat.wholesalePricePaise > 0L && cat.wholesaleMinQtyMilli in 1L..1000L) cat.wholesalePricePaise
+                                    else cat.salePricePaise
+                                lines.add(
+                                  InvoiceLineInput(
+                                    itemId = cat.id,
+                                    name = cat.name,
+                                    hsnSac = cat.hsnSac,
+                                    unit = cat.unit,
+                                    qtyMilli = 1000L,
+                                    ratePaise = rate,
+                                    discountPaise = 0L,
+                                    taxRateBps = cat.taxRateBps,
+                                    taxInclusive = cat.taxInclusive,
+                                    cessRateBps = cat.cessRateBps,
+                                    batchNo = cat.batchNo,
+                                    godownId = selectedGodownId,
+                                  )
+                                )
+                              }
+                            }
+                            .testTag("pos_quick_item_${cat.name}"),
+                      ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(cat.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f))
+                            if (inCartQtyMilli > 0L) {
+                              Text("×${GstCalculator.formatQty(inCartQtyMilli)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            }
+                          }
+                          Text(
+                            "${GstCalculator.formatInr(cat.salePricePaise)} • Stock ${GstCalculator.formatQty(cat.stockQtyMilli)} ${cat.unit}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
+                        }
+                      }
+                    }
+                    if (pair.size == 1) {
+                      Spacer(modifier = Modifier.weight(1f))
+                    }
+                  }
                 }
               }
             }
@@ -1416,6 +1475,51 @@ fun CreateInvoiceScreen(
                   modifier = Modifier.testTag("mark_full_paid_btn"),
                 ) {
                   Text("Full Paid")
+                }
+              }
+
+              if (isPosMode && paymentMode == "CASH") {
+                val tenderedPaise = GstCalculator.parseRupeesToPaise(posCashTenderedText)
+                val changePaise = (tenderedPaise - inrTotalPaise).coerceAtLeast(0L)
+                val shortPaise = (inrTotalPaise - tenderedPaise).coerceAtLeast(0L)
+                Surface(
+                  color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("pos_cash_tender_card"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    OutlinedTextField(
+                      value = posCashTenderedText,
+                      onValueChange = { raw ->
+                        posCashTenderedText = raw
+                        val parsed = GstCalculator.parseRupeesToPaise(raw)
+                        if (parsed > 0L) {
+                          paidRupees = GstCalculator.paiseToPlainRupees(minOf(parsed, inrTotalPaise))
+                        }
+                      },
+                      label = { Text(strings.posCashTenderLabel + " (₹)") },
+                      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                      singleLine = true,
+                      modifier = Modifier.weight(1f).testTag("pos_cash_tender_input"),
+                    )
+                    Column(horizontalAlignment = Alignment.End) {
+                      Text(
+                        if (tenderedPaise >= inrTotalPaise && inrTotalPaise > 0L) strings.posChangeLabel else "Balance Due",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      )
+                      Text(
+                        GstCalculator.formatInr(if (tenderedPaise >= inrTotalPaise) changePaise else shortPaise),
+                        style = TabularMoneyMedium,
+                        color = if (tenderedPaise >= inrTotalPaise) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("pos_return_change_text"),
+                      )
+                    }
+                  }
                 }
               }
 
@@ -1647,6 +1751,39 @@ fun CreateInvoiceScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
               )
+            }
+          }
+        }
+
+        val gstComplianceWarnings =
+          buildList {
+            if (gstInvoice && calculation.lines.any { it.hsnSac.isBlank() }) {
+              add("HSN/SAC missing on item(s) — mandatory on GST Tax Invoices (4-digit up to ₹5Cr turnover, 6-digit above ₹5Cr).")
+            }
+            if (gstInvoice && calculation.lines.any { it.hsnSac.isNotBlank() && it.hsnSac.length < 4 }) {
+              add("Some HSN/SAC codes have fewer than 4 digits — verify before GSTR-1 export.")
+            }
+            if (voucherType == VoucherType.SALES_INVOICE && inrTotalPaise >= 5_000_000L && ewayBillNo.isBlank()) {
+              add("Invoice value ≥ ₹50,000: E-Way Bill number may be required for goods movement.")
+            }
+            if (gstInvoice && selectedParty?.gstin?.isNotBlank() == true && selectedParty!!.gstin.length != 15) {
+              add("Customer GSTIN '${selectedParty!!.gstin}' is not 15 characters.")
+            }
+          }
+        if (gstComplianceWarnings.isNotEmpty() && lines.isNotEmpty()) {
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("gst_compliance_warnings_card"),
+          ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                Text(strings.gstWarningsLabel, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+              }
+              gstComplianceWarnings.forEach { warn ->
+                Text("• $warn", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+              }
             }
           }
         }

@@ -38,6 +38,7 @@ import com.example.data.remote.FreePublicApis
 import com.example.data.remote.SyncSummary
 import com.example.domain.BackupAndImportManager
 import com.example.domain.BankStatementRow
+import com.example.domain.BusinessConfigCodec
 import com.example.domain.GstCalculator
 import com.example.domain.IndianStates
 import com.example.domain.InvoiceLineInput
@@ -513,6 +514,9 @@ class LekhaViewModel(
     referredByCode: String = "",
     allowNegativeStock: Boolean = false,
     initialStarterTemplates: List<com.example.domain.StarterProductTemplate> = emptyList(),
+    businessType: String = "",
+    logoPath: String = "",
+    signaturePath: String = "",
     onDone: () -> Unit = {},
   ) {
     val cleanName = legalName.trim()
@@ -533,6 +537,13 @@ class LekhaViewModel(
       val refCode =
         existing?.referralCode?.takeIf { it.isNotBlank() }
           ?: "LB-${id.replace("-", "").take(6).uppercase()}"
+      val parsedCfg = BusinessConfigCodec.parseCustomConfig(existing?.customFieldsConfigJson.orEmpty())
+      val updatedCfgJson =
+        if (businessType.isNotBlank()) {
+          BusinessConfigCodec.encodeCustomConfig(parsedCfg.copy(businessType = businessType.trim()))
+        } else {
+          existing?.customFieldsConfigJson.orEmpty()
+        }
       val entity =
         (existing ?: BusinessEntity(id = id, userId = currentUserId, legalName = cleanName)).copy(
           id = id,
@@ -553,6 +564,9 @@ class LekhaViewModel(
           allowNegativeStock = existing?.allowNegativeStock ?: allowNegativeStock,
           referralCode = refCode,
           referredByCode = referredByCode.trim().uppercase().take(24).ifBlank { existing?.referredByCode ?: "" },
+          logoPath = logoPath.ifBlank { existing?.logoPath.orEmpty() },
+          signaturePath = signaturePath.ifBlank { existing?.signaturePath.orEmpty() },
+          customFieldsConfigJson = updatedCfgJson,
           deleted = false,
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = now,
@@ -1503,6 +1517,95 @@ class LekhaViewModel(
     }
   }
 
+  fun convertVoucherPartial(
+    sourceId: String,
+    targetType: VoucherType,
+    selectedLines: List<InvoiceLineInput>,
+    returnReason: String = "",
+    onConverted: (String) -> Unit,
+  ) {
+    if (selectedLines.isEmpty()) {
+      _snackbarMessage.value = "Select at least one item with positive quantity"
+      return
+    }
+    viewModelScope.launch {
+      val src = dao.getInvoiceWithLines(sourceId) ?: return@launch
+      val party = dao.getPartyById(src.invoice.partyId) ?: return@launch
+      val reasonPrefix = if (returnReason.isNotBlank()) "Reason: $returnReason | " else ""
+      createVoucher(
+        voucherType = targetType,
+        party = party,
+        lines = selectedLines,
+        gstInvoice = src.invoice.gstInvoice,
+        invoiceDiscountPaise = 0L,
+        additionalChargesPaise = 0L,
+        autoRoundOff = true,
+        paidAtCreationPaise = 0L,
+        paymentMode = "CASH",
+        notes = "${reasonPrefix}Based on ${src.invoice.invoiceNumber}".take(400),
+        godownId = src.invoice.godownId,
+        shippingAddress = src.invoice.shippingAddress,
+        poNumber = src.invoice.poNumber,
+        sourceVoucherId = src.invoice.id,
+        onCreated = onConverted,
+      )
+    }
+  }
+
+  fun mergeChallansToInvoice(
+    challanIds: List<String>,
+    onCreated: (String) -> Unit,
+  ) {
+    if (challanIds.isEmpty()) return
+    viewModelScope.launch {
+      val sources = challanIds.mapNotNull { dao.getInvoiceWithLines(it) }
+      val first = sources.firstOrNull() ?: return@launch
+      val partyId = first.invoice.partyId
+      if (sources.any { it.invoice.partyId != partyId }) {
+        _snackbarMessage.value = "Select challans belonging to the same party"
+        return@launch
+      }
+      val party = dao.getPartyById(partyId) ?: return@launch
+      val mergedLines =
+        sources.flatMap { src ->
+          src.lines.map { l ->
+            InvoiceLineInput(
+              itemId = l.itemId,
+              name = l.name,
+              hsnSac = l.hsnSac,
+              unit = l.unit,
+              qtyMilli = l.qtyMilli,
+              ratePaise = l.ratePaise,
+              discountPaise = l.discountPaise,
+              taxRateBps = l.taxRateBps,
+              taxInclusive = false,
+              freeQtyMilli = l.freeQtyMilli,
+              batchNo = l.batchNo,
+              godownId = l.godownId,
+            )
+          }
+        }
+      val refs = sources.joinToString(", ") { it.invoice.invoiceNumber }
+      createVoucher(
+        voucherType = VoucherType.SALES_INVOICE,
+        party = party,
+        lines = mergedLines,
+        gstInvoice = first.invoice.gstInvoice,
+        invoiceDiscountPaise = 0L,
+        additionalChargesPaise = 0L,
+        autoRoundOff = true,
+        paidAtCreationPaise = 0L,
+        paymentMode = "CASH",
+        notes = "Merged Challans: $refs".take(450),
+        godownId = first.invoice.godownId,
+        shippingAddress = first.invoice.shippingAddress,
+        poNumber = first.invoice.poNumber,
+        sourceVoucherId = first.invoice.id,
+        onCreated = onCreated,
+      )
+    }
+  }
+
   fun recordPayment(
     party: PartyEntity,
     invoiceId: String?,
@@ -1692,6 +1795,36 @@ class LekhaViewModel(
     }
   }
 
+  fun renameCategory(category: CategoryEntity, newName: String) {
+    val clean = newName.trim().take(60)
+    if (clean.isEmpty()) return
+    viewModelScope.launch {
+      dao.upsertCategory(
+        category.copy(
+          name = clean,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Category renamed to '$clean'"
+    }
+  }
+
+  fun deleteCategory(category: CategoryEntity) {
+    viewModelScope.launch {
+      dao.upsertCategory(
+        category.copy(
+          deleted = true,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Category '${category.name}' removed"
+    }
+  }
+
   fun saveGodown(name: String, address: String, isDefault: Boolean = false) {
     val biz = activeBusiness.value ?: return
     val clean = name.trim()
@@ -1810,6 +1943,95 @@ class LekhaViewModel(
       dao.deleteCashBankTxnAtomically(txnId)
       syncNow(silent = true)
       _snackbarMessage.value = "Cash/Bank entry reversed"
+    }
+  }
+
+  fun updateCashBankTxn(oldTxn: CashBankTxnEntity, newAmountPaise: Long, newNotes: String) {
+    if (!activeStaffRole.value.canDeleteOrReset) {
+      _snackbarMessage.value = "Only Admin or Manager can edit cash/bank entries"
+      return
+    }
+    if (newAmountPaise <= 0L) {
+      _snackbarMessage.value = "Enter a valid positive amount"
+      return
+    }
+    viewModelScope.launch {
+      dao.updateCashBankTxnAtomically(oldTxn, newAmountPaise, newNotes)
+      syncNow(silent = true)
+      _snackbarMessage.value = "Cash/Bank entry updated"
+    }
+  }
+
+  fun recordLoanEmiPayment(
+    loanAccount: BankAccountEntity,
+    sourceAccountId: String,
+    principalPaise: Long,
+    interestPaise: Long,
+    notes: String,
+  ) {
+    val biz = activeBusiness.value ?: return
+    val totalEmiPaise = principalPaise.coerceAtLeast(0L) + interestPaise.coerceAtLeast(0L)
+    if (totalEmiPaise <= 0L) {
+      _snackbarMessage.value = "Enter principal or interest amount"
+      return
+    }
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val noteClean = notes.trim().ifBlank { "Loan EMI (${loanAccount.aliasName})" }
+      // Principal component reduces outstanding loan balance
+      if (principalPaise > 0L) {
+        dao.recordCashBankTxnAtomically(
+          CashBankTxnEntity(
+            id = LekhaDao.newId(),
+            userId = currentUserId,
+            businessId = biz.id,
+            accountId = loanAccount.id,
+            counterAccountId = sourceAccountId,
+            txnType = "REDUCE",
+            amountPaise = principalPaise,
+            notes = "$noteClean [Principal]".take(250),
+            txnDateMs = now,
+          )
+        )
+      }
+      // Pay total EMI from source bank/cash account if selected, and log interest as expense
+      if (interestPaise > 0L) {
+        val expNum = "EXP-${(expenses.value.size + 1).toString().padStart(4, '0')}"
+        dao.recordExpenseAtomically(
+          ExpenseEntity(
+            id = LekhaDao.newId(),
+            userId = currentUserId,
+            businessId = biz.id,
+            expenseNumber = expNum,
+            categoryName = "Bank & Loan Interest",
+            paymentMode = if (sourceAccountId.isBlank()) "BANK" else "BANK",
+            accountId = sourceAccountId,
+            amountPaise = interestPaise,
+            gstPaise = 0L,
+            gstRateBps = 0,
+            notes = "$noteClean [Interest]".take(250),
+            expenseDateMs = now,
+          )
+        )
+      }
+      if (principalPaise > 0L && sourceAccountId.isNotBlank()) {
+        dao.recordCashBankTxnAtomically(
+          CashBankTxnEntity(
+            id = LekhaDao.newId(),
+            userId = currentUserId,
+            businessId = biz.id,
+            accountId = sourceAccountId,
+            counterAccountId = loanAccount.id,
+            txnType = "REDUCE",
+            amountPaise = principalPaise,
+            notes = "$noteClean [Principal Paid]".take(250),
+            txnDateMs = now,
+          )
+        )
+      }
+      recordAuditInternal(biz.id, "RECORD_LOAN_EMI", "BankAccount", loanAccount.id, "$noteClean: P=${GstCalculator.formatInr(principalPaise)}, I=${GstCalculator.formatInr(interestPaise)}")
+      syncNow(silent = true)
+      _snackbarMessage.value = "Loan EMI recorded (${GstCalculator.formatInr(totalEmiPaise)})"
     }
   }
 

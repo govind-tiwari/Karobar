@@ -21,35 +21,44 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.MergeType
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.local.BusinessEntity
 import com.example.data.local.ExpenseEntity
 import com.example.data.local.InvoiceWithLines
+import com.example.data.local.PartyEntity
 import com.example.data.local.PaymentEntity
 import com.example.data.local.StaffMemberEntity
 import com.example.domain.GstCalculator
 import com.example.domain.VoucherType
+import com.example.pdf.InvoicePdfGenerator
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.components.EmptyLedgerCard
@@ -73,7 +82,11 @@ fun InvoicesScreen(
   staffMembers: List<StaffMemberEntity> = emptyList(),
   onOpenExpenses: (() -> Unit)? = null,
   onOpenPartyDetail: ((String) -> Unit)? = null,
+  business: BusinessEntity? = null,
+  parties: List<PartyEntity> = emptyList(),
+  onMergeChallans: ((List<String>) -> Unit)? = null,
 ) {
+  val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var query by remember { mutableStateOf("") }
@@ -82,6 +95,12 @@ fun InvoicesScreen(
   var ledgerMode by remember { mutableStateOf("VOUCHERS") }
   var selectedStaffId by remember { mutableStateOf("ALL") }
   var selectedUnifiedPay by remember { mutableStateOf<PaymentEntity?>(null) }
+  var showMergeChallansDialog by remember { mutableStateOf(false) }
+
+  val openChallans =
+    remember(invoices) {
+      invoices.filter { it.invoice.voucherType == VoucherType.DELIVERY_CHALLAN.code && it.invoice.status != "CANCELLED" }
+    }
 
   val filtered =
     remember(invoices, query, statusFilter, typeFilter, selectedStaffId) {
@@ -155,6 +174,17 @@ fun InvoicesScreen(
         ) {
           Text(strings.billsTitle, style = MaterialTheme.typography.headlineSmall)
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onMergeChallans != null && openChallans.size >= 2) {
+              OutlinedButton(
+                onClick = { showMergeChallansDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.testTag("merge_challans_btn"),
+              ) {
+                Icon(Icons.Filled.MergeType, contentDescription = null)
+                Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+                Text("Merge (${openChallans.size})")
+              }
+            }
             IconButton(onClick = onOpenRecycleBin) {
               Icon(Icons.Filled.DeleteSweep, contentDescription = strings.recycleBin)
             }
@@ -470,13 +500,25 @@ fun InvoicesScreen(
         }
       },
       confirmButton = {
-        if (onOpenPartyDetail != null) {
-          Button(onClick = {
-            selectedUnifiedPay = null
-            onOpenPartyDetail(pay.partyId)
-          }) { Text("Open Party Ledger") }
-        } else {
-          TextButton(onClick = { selectedUnifiedPay = null }) { Text("Close") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (business != null) {
+            OutlinedButton(onClick = {
+              val pEntity = parties.firstOrNull { it.id == pay.partyId }
+              InvoicePdfGenerator.generateAndSharePaymentReceiptPdf(context, business, pay, pEntity)
+            }) {
+              Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
+              Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+              Text("Receipt")
+            }
+          }
+          if (onOpenPartyDetail != null) {
+            Button(onClick = {
+              selectedUnifiedPay = null
+              onOpenPartyDetail(pay.partyId)
+            }) { Text("Open Party Ledger") }
+          } else {
+            TextButton(onClick = { selectedUnifiedPay = null }) { Text("Close") }
+          }
         }
       },
       dismissButton = {
@@ -484,6 +526,58 @@ fun InvoicesScreen(
           TextButton(onClick = { selectedUnifiedPay = null }) { Text("Close") }
         }
       },
+    )
+  }
+
+  if (showMergeChallansDialog && onMergeChallans != null) {
+    val selectedIds = remember { mutableStateListOf<String>() }
+    val firstPartyId = openChallans.firstOrNull { it.invoice.id in selectedIds }?.invoice?.partyId
+    AlertDialog(
+      onDismissRequest = { showMergeChallansDialog = false },
+      title = { Text(strings.mergeChallansLabel) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text("Pick delivery challans for the same party to combine into one GST Tax Invoice:", style = MaterialTheme.typography.bodySmall)
+          openChallans.forEach { ch ->
+            val checked = ch.invoice.id in selectedIds
+            val allowed = firstPartyId == null || firstPartyId == ch.invoice.partyId
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clickable(enabled = allowed) {
+                    if (checked) selectedIds.remove(ch.invoice.id)
+                    else selectedIds.add(ch.invoice.id)
+                  }
+                  .padding(vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Checkbox(
+                checked = checked,
+                enabled = allowed,
+                onCheckedChange = { on ->
+                  if (on && allowed) selectedIds.add(ch.invoice.id) else selectedIds.remove(ch.invoice.id)
+                },
+                modifier = Modifier.testTag("merge_challan_cb_${ch.invoice.id}"),
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text("${ch.invoice.invoiceNumber} • ${ch.invoice.partyName}", style = MaterialTheme.typography.titleSmall)
+                Text("${ch.lines.size} item(s) • ${GstCalculator.formatInr(ch.invoice.grandTotalPaise)}", style = MaterialTheme.typography.bodySmall)
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          enabled = selectedIds.isNotEmpty(),
+          onClick = {
+            onMergeChallans(selectedIds.toList())
+            showMergeChallansDialog = false
+          },
+          modifier = Modifier.testTag("confirm_merge_challans_btn"),
+        ) { Text("Create Merged Invoice (${selectedIds.size})") }
+      },
+      dismissButton = { TextButton(onClick = { showMergeChallansDialog = false }) { Text("Cancel") } },
     )
   }
 }

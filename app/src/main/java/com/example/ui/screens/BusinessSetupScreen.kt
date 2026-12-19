@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,15 +48,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
+import com.example.domain.BusinessConfigCodec
 import com.example.domain.IndianStates
 import com.example.domain.OfflineProductLibrary
 import com.example.domain.StarterProductTemplate
+import com.example.ui.AppLocalization
+import com.example.ui.AppStrings
 import com.example.ui.components.IndianStatePicker
+import java.io.File
+import java.io.FileOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,7 +100,27 @@ fun BusinessSetupScreen(
     referredByCode: String,
   ) -> Unit)? = null,
   onImportStarterCatalog: ((List<StarterProductTemplate>) -> Unit)? = null,
+  strings: AppStrings = AppLocalization.forLang("en"),
+  onSaveFullSetup: ((
+    legalName: String,
+    tradeName: String,
+    phone: String,
+    email: String,
+    gstin: String,
+    gstRegistered: Boolean,
+    stateCode: String,
+    address: String,
+    invoicePrefix: String,
+    nextInvoiceNumber: Long,
+    upiId: String,
+    terms: String,
+    referredByCode: String,
+    businessType: String,
+    logoPath: String,
+    signaturePath: String,
+  ) -> Unit)? = null,
 ) {
+  val context = LocalContext.current
   var currentStep by rememberSaveable { mutableIntStateOf(0) }
   var legalName by remember(existingBusiness) { mutableStateOf(existingBusiness?.legalName ?: "") }
   var tradeName by remember(existingBusiness) { mutableStateOf(existingBusiness?.tradeName ?: "") }
@@ -121,7 +152,25 @@ fun BusinessSetupScreen(
   }
   var selectedIndustry by remember { mutableStateOf("") }
   var seedStarterCatalog by remember { mutableStateOf(true) }
+  var businessType by remember(existingBusiness) {
+    mutableStateOf(BusinessConfigCodec.parseCustomConfig(existingBusiness?.customFieldsConfigJson.orEmpty()).businessType)
+  }
+  var logoPath by remember(existingBusiness) { mutableStateOf(existingBusiness?.logoPath.orEmpty()) }
+  var signaturePath by remember(existingBusiness) { mutableStateOf(existingBusiness?.signaturePath.orEmpty()) }
+  var showSignaturePad by remember { mutableStateOf(false) }
   var showValidationError by remember { mutableStateOf(false) }
+
+  val logoPicker =
+    rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+      if (uri != null) {
+        val dir = File(context.filesDir, "branding").apply { mkdirs() }
+        val out = File(dir, "logo_draft_${existingBusiness?.id ?: "new"}.png")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+          FileOutputStream(out).use { output -> input.copyTo(output) }
+        }
+        logoPath = out.absolutePath
+      }
+    }
 
   val gstinInvalid = gstRegistered && gstin.isNotBlank() && !IndianStates.isValidGstin(gstin)
   val emailInvalid = email.isNotBlank() && (!email.contains("@") || !email.contains("."))
@@ -146,7 +195,26 @@ fun BusinessSetupScreen(
         onImportStarterCatalog?.invoke(templates)
       }
     }
-    if (onSaveWithReferral != null) {
+    if (onSaveFullSetup != null) {
+      onSaveFullSetup(
+        legalName,
+        tradeName,
+        phone,
+        email,
+        gstin,
+        gstRegistered,
+        stateCode,
+        address,
+        invoicePrefix,
+        nextNum,
+        upiId,
+        terms,
+        referredByCode,
+        businessType,
+        logoPath,
+        signaturePath,
+      )
+    } else if (onSaveWithReferral != null) {
       onSaveWithReferral(
         legalName,
         tradeName,
@@ -284,6 +352,21 @@ fun BusinessSetupScreen(
                   singleLine = true,
                   modifier = Modifier.fillMaxWidth(),
                 )
+
+                Text(strings.setupBusinessTypeLabel, style = MaterialTheme.typography.titleSmall)
+                Row(
+                  modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  listOf("Retailer", "Wholesaler", "Distributor", "Manufacturer", "Service Provider").forEach { bt ->
+                    FilterChip(
+                      selected = businessType == bt,
+                      onClick = { businessType = bt },
+                      label = { Text(bt) },
+                      modifier = Modifier.testTag("biz_type_$bt"),
+                    )
+                  }
+                }
 
                 Row(
                   modifier = Modifier.fillMaxWidth(),
@@ -440,6 +523,26 @@ fun BusinessSetupScreen(
                   modifier = Modifier.fillMaxWidth(),
                 )
 
+                Text("Business Logo & Signature (Optional)", style = MaterialTheme.typography.titleSmall)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  OutlinedButton(
+                    onClick = { logoPicker.launch("image/*") },
+                    modifier = Modifier.weight(1f).testTag("setup_pick_logo_btn"),
+                  ) {
+                    Icon(Icons.Filled.Image, contentDescription = null)
+                    Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                    Text(if (logoPath.isNotBlank()) "Logo Added" else "Upload Logo")
+                  }
+                  OutlinedButton(
+                    onClick = { showSignaturePad = true },
+                    modifier = Modifier.weight(1f).testTag("setup_draw_sig_btn"),
+                  ) {
+                    Icon(Icons.Filled.Draw, contentDescription = null)
+                    Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                    Text(if (signaturePath.isNotBlank()) "Sign Added" else "Draw Sign")
+                  }
+                }
+
                 if (existingBusiness == null && onImportStarterCatalog != null) {
                   Text("Business Category / Starter Catalogue (Optional)", style = MaterialTheme.typography.titleSmall)
                   Row(
@@ -528,5 +631,19 @@ fun BusinessSetupScreen(
         Spacer(modifier = Modifier.height(24.dp))
       }
     }
+  }
+
+  if (showSignaturePad) {
+    val sigFile = remember(existingBusiness?.id) {
+      File(context.filesDir, "branding/sig_draft_${existingBusiness?.id ?: "new"}.png")
+    }
+    SignaturePadSheet(
+      outputFile = sigFile,
+      onDismiss = { showSignaturePad = false },
+      onSaved = { path ->
+        signaturePath = path
+        showSignaturePad = false
+      },
+    )
   }
 }

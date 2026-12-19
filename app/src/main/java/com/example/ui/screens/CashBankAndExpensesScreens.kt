@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.UploadFile
@@ -136,6 +137,8 @@ fun CashBankScreen(
   onAdjustBalance: ((BankAccountEntity, Long, String) -> Unit)? = null,
   onLinkPaymentsToAccount: ((List<String>, String) -> Unit)? = null,
   onDeleteCashBankTxn: ((String) -> Unit)? = null,
+  onUpdateCashBankTxn: ((CashBankTxnEntity, Long, String) -> Unit)? = null,
+  onRecordLoanEmi: ((loanAccount: BankAccountEntity, sourceAccountId: String, principalPaise: Long, interestPaise: Long, notes: String) -> Unit)? = null,
   onShowMessage: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -144,7 +147,9 @@ fun CashBankScreen(
   var showAddAccount by remember { mutableStateOf(false) }
   var editingAccount by remember { mutableStateOf<BankAccountEntity?>(null) }
   var adjustingAccount by remember { mutableStateOf<BankAccountEntity?>(null) }
+  var emiLoanAccount by remember { mutableStateOf<BankAccountEntity?>(null) }
   var detailTxn by remember { mutableStateOf<CashBankTxnEntity?>(null) }
+  var editingTxn by remember { mutableStateOf<CashBankTxnEntity?>(null) }
   var showUnlinkedSheet by remember { mutableStateOf(false) }
   var showTxnSheet by remember { mutableStateOf(false) }
   var reconRows by remember { mutableStateOf<List<BankStatementRow>?>(null) }
@@ -290,7 +295,27 @@ fun CashBankScreen(
             }
             Column(horizontalAlignment = Alignment.End) {
               Text(GstCalculator.formatInr(acc.currentBalancePaise), style = TabularMoneyMedium)
-              Row {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                if (business != null) {
+                  IconButton(
+                    onClick = {
+                      val accTxns = txns.filter { it.accountId == acc.id || it.counterAccountId == acc.id }
+                      InvoicePdfGenerator.generateAndShareAccountPassbookPdf(context, business, acc, accTxns)
+                        .onFailure { onShowMessage("Passbook PDF error: ${it.message}") }
+                    },
+                    modifier = Modifier.testTag("passbook_pdf_${acc.aliasName}"),
+                  ) {
+                    Icon(Icons.Filled.PictureAsPdf, contentDescription = strings.passbookStatementLabel)
+                  }
+                }
+                if (acc.accountType == "LOAN" && onRecordLoanEmi != null) {
+                  TextButton(
+                    onClick = { emiLoanAccount = acc },
+                    modifier = Modifier.testTag("loan_emi_btn_${acc.aliasName}"),
+                  ) {
+                    Text("EMI")
+                  }
+                }
                 if (onAdjustBalance != null) {
                   TextButton(onClick = { adjustingAccount = acc }, modifier = Modifier.testTag("adjust_bal_${acc.aliasName}")) {
                     Text("Adjust")
@@ -306,6 +331,28 @@ fun CashBankScreen(
                     Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete ${acc.aliasName}")
                   }
                 }
+              }
+              if (business != null) {
+                TextButton(
+                  onClick = {
+                    val accTxns = txns.filter { it.accountId == acc.id || it.counterAccountId == acc.id }.sortedBy { it.txnDateMs }
+                    val csv = buildString {
+                      appendLine("Date,Type,Notes,AmountRupees")
+                      accTxns.forEach { t ->
+                        val sign = if (t.txnType == "ADD" || t.txnType == "PAYMENT_IN") "" else "-"
+                        appendLine("${dateFmt.format(Date(t.txnDateMs))},${t.txnType},\"${t.notes.replace("\"", "\"\"")}\",$sign${GstCalculator.paiseToPlainRupees(t.amountPaise)}")
+                      }
+                    }
+                    InvoicePdfGenerator.shareExportFile(
+                      context = context,
+                      fileName = "passbook_${acc.aliasName.replace(Regex("[^A-Za-z0-9]"), "_").take(16)}.csv",
+                      mimeType = "text/csv",
+                      content = csv,
+                      chooserTitle = "Export ${acc.aliasName} Passbook CSV",
+                    )
+                  },
+                  modifier = Modifier.testTag("passbook_csv_${acc.aliasName}"),
+                ) { Text("Export CSV") }
               }
             }
           }
@@ -439,18 +486,171 @@ fun CashBankScreen(
         }
       },
       confirmButton = {
-        if (canReverse) {
-          Button(onClick = {
-            onDeleteCashBankTxn?.invoke(txn.id)
-            detailTxn = null
-          }) { Text("Reverse Entry", color = MaterialTheme.colorScheme.error) }
-        } else {
-          TextButton(onClick = { detailTxn = null }) { Text("Close") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (canReverse && onUpdateCashBankTxn != null) {
+            OutlinedButton(
+              onClick = {
+                editingTxn = txn
+                detailTxn = null
+              },
+              modifier = Modifier.testTag("edit_cashbank_txn_btn"),
+            ) { Text("Edit") }
+          }
+          if (canReverse) {
+            Button(onClick = {
+              onDeleteCashBankTxn?.invoke(txn.id)
+              detailTxn = null
+            }) { Text("Reverse", color = MaterialTheme.colorScheme.error) }
+          } else {
+            TextButton(onClick = { detailTxn = null }) { Text("Close") }
+          }
         }
       },
       dismissButton = {
         if (canReverse) TextButton(onClick = { detailTxn = null }) { Text("Close") }
       },
+    )
+  }
+
+  editingTxn?.let { txn ->
+    var amtText by remember(txn.id) { mutableStateOf(GstCalculator.paiseToPlainRupees(txn.amountPaise)) }
+    var noteText by remember(txn.id) { mutableStateOf(txn.notes) }
+    AlertDialog(
+      onDismissRequest = { editingTxn = null },
+      title = { Text("Edit ${txn.txnType} Entry") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = amtText,
+            onValueChange = { amtText = it },
+            label = { Text("Amount (₹)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("edit_cashbank_amt_input"),
+          )
+          OutlinedTextField(
+            value = noteText,
+            onValueChange = { noteText = it },
+            label = { Text("Notes") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("edit_cashbank_note_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val newAmt = GstCalculator.parseRupeesToPaise(amtText)
+            if (newAmt > 0L) {
+              onUpdateCashBankTxn?.invoke(txn, newAmt, noteText)
+              editingTxn = null
+            }
+          },
+          modifier = Modifier.testTag("save_cashbank_txn_edit_btn"),
+        ) { Text("Save") }
+      },
+      dismissButton = { TextButton(onClick = { editingTxn = null }) { Text("Cancel") } },
+    )
+  }
+
+  emiLoanAccount?.let { loanAcc ->
+    var rateText by remember(loanAcc.id) { mutableStateOf("10.5") }
+    var tenureMonthsText by remember(loanAcc.id) { mutableStateOf("24") }
+    val principalBalance = kotlin.math.abs(loanAcc.currentBalancePaise).coerceAtLeast(100_00L)
+    val annualRate = rateText.toDoubleOrNull()?.coerceIn(0.0, 60.0) ?: 10.5
+    val months = tenureMonthsText.toIntOrNull()?.coerceIn(1, 360) ?: 24
+    val monthlyRate = annualRate / 12.0 / 100.0
+    val pRupees = principalBalance / 100.0
+    val emiRupees =
+      if (monthlyRate <= 0.0) pRupees / months
+      else {
+        val factor = Math.pow(1.0 + monthlyRate, months.toDouble())
+        (pRupees * monthlyRate * factor) / (factor - 1.0)
+      }
+    val estInterestPaise = kotlin.math.round(pRupees * monthlyRate * 100.0).toLong().coerceAtLeast(0L)
+    val estEmiPaise = kotlin.math.round(emiRupees * 100.0).toLong().coerceAtLeast(estInterestPaise)
+    val estPrincipalPaise = (estEmiPaise - estInterestPaise).coerceAtLeast(0L)
+
+    var principalInput by remember(loanAcc.id, months, annualRate) { mutableStateOf(GstCalculator.paiseToPlainRupees(estPrincipalPaise)) }
+    var interestInput by remember(loanAcc.id, months, annualRate) { mutableStateOf(GstCalculator.paiseToPlainRupees(estInterestPaise)) }
+    val sourceOptions = remember(accounts, loanAcc.id) { accounts.filter { it.id != loanAcc.id && it.accountType != "LOAN" } }
+    var selectedSourceId by remember(loanAcc.id) { mutableStateOf(sourceOptions.firstOrNull()?.id.orEmpty()) }
+    var emiNotes by remember(loanAcc.id) { mutableStateOf("Monthly EMI") }
+
+    AlertDialog(
+      onDismissRequest = { emiLoanAccount = null },
+      title = { Text("${strings.recordEmiLabel} • ${loanAcc.aliasName}") },
+      text = {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("Loan Balance: ${GstCalculator.formatInr(loanAcc.currentBalancePaise)}", style = MaterialTheme.typography.labelLarge)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = rateText,
+              onValueChange = { rateText = it },
+              label = { Text("Rate % p.a.") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = tenureMonthsText,
+              onValueChange = { tenureMonthsText = it.filter { c -> c.isDigit() } },
+              label = { Text("Tenure (mo)") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          Text(
+            "Suggested EMI: ${GstCalculator.formatInr(estEmiPaise)} (Principal ${GstCalculator.formatInr(estPrincipalPaise)} + Interest ${GstCalculator.formatInr(estInterestPaise)})",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = principalInput,
+              onValueChange = { principalInput = it },
+              label = { Text("Principal (₹)") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              modifier = Modifier.weight(1f).testTag("emi_principal_input"),
+            )
+            OutlinedTextField(
+              value = interestInput,
+              onValueChange = { interestInput = it },
+              label = { Text("Interest (₹)") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              modifier = Modifier.weight(1f).testTag("emi_interest_input"),
+            )
+          }
+          if (sourceOptions.isNotEmpty()) {
+            Text("Pay From Account", style = MaterialTheme.typography.labelMedium)
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              sourceOptions.forEach { s ->
+                FilterChip(selected = selectedSourceId == s.id, onClick = { selectedSourceId = s.id }, label = { Text(s.aliasName) })
+              }
+            }
+          }
+          OutlinedTextField(value = emiNotes, onValueChange = { emiNotes = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onRecordLoanEmi?.invoke(
+              loanAcc,
+              selectedSourceId,
+              GstCalculator.parseRupeesToPaise(principalInput),
+              GstCalculator.parseRupeesToPaise(interestInput),
+              emiNotes,
+            )
+            emiLoanAccount = null
+          },
+          modifier = Modifier.testTag("confirm_record_emi_btn"),
+        ) { Text("Record EMI") }
+      },
+      dismissButton = { TextButton(onClick = { emiLoanAccount = null }) { Text("Cancel") } },
     )
   }
 

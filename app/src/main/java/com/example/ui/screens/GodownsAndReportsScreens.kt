@@ -1356,10 +1356,39 @@ fun ReportsScreen(
                   maxLines = 6,
                   modifier = Modifier.fillMaxWidth().testTag("gstr2b_csv_input"),
                 )
-                OutlinedButton(
-                  onClick = { gstr2bCsvPicker.launch("text/*") },
-                  modifier = Modifier.fillMaxWidth().testTag("gstr2b_pick_csv_btn"),
-                ) { Text("Pick GSTR-2B .CSV File") }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  OutlinedButton(
+                    onClick = { gstr2bCsvPicker.launch("text/*") },
+                    modifier = Modifier.weight(1f).testTag("gstr2b_pick_csv_btn"),
+                  ) { Text("Pick GSTR-2B .CSV File") }
+                  OutlinedButton(
+                    onClick = {
+                      val mismatched = gstr2bRows.filter { it.status != "MATCHED" }
+                      val exportList = mismatched.ifEmpty { gstr2bRows }
+                      if (exportList.isEmpty()) {
+                        onShowMessage("Paste or pick GSTR-2B CSV rows first")
+                      } else {
+                        val csv = buildString {
+                          appendLine("InvoiceNumber,SupplierName,Status,BooksRupees,Portal2BRupees,DiffRupees")
+                          exportList.forEach { r ->
+                            val diff = r.booksTotalPaise - r.portalTotalPaise
+                            appendLine(
+                              "\"${r.invoiceNumber}\",\"${r.supplierName.replace("\"", "\"\"")}\",${r.status},${GstCalculator.paiseToPlainRupees(r.booksTotalPaise)},${GstCalculator.paiseToPlainRupees(r.portalTotalPaise)},${GstCalculator.paiseToPlainRupees(diff)}"
+                            )
+                          }
+                        }
+                        InvoicePdfGenerator.shareExportFile(
+                          context = context,
+                          fileName = "gstr2b_discrepancies_${System.currentTimeMillis() % 100000}.csv",
+                          mimeType = "text/csv",
+                          content = csv,
+                          chooserTitle = "Export GSTR-2B Discrepancies CSV",
+                        )
+                      }
+                    },
+                    modifier = Modifier.weight(1f).testTag("gstr2b_export_discrepancies_btn"),
+                  ) { Text("Export Discrepancies .CSV") }
+                }
               }
             }
           }

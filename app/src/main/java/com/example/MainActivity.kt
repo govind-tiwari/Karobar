@@ -396,8 +396,9 @@ private fun LekhaAuthenticatedShell(
           existingBusiness = null,
           canNavigateBack = false,
           onNavigateBack = {},
+          strings = strings,
           onImportStarterCatalog = { templates -> pendingTemplates = templates },
-          onSaveWithReferral = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy ->
+          onSaveFullSetup = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy, bizType, logoPath, sigPath ->
             viewModel.saveBusiness(
               existingId = null,
               legalName = legalName,
@@ -414,6 +415,9 @@ private fun LekhaAuthenticatedShell(
               terms = terms,
               referredByCode = refBy,
               initialStarterTemplates = pendingTemplates,
+              businessType = bizType,
+              logoPath = logoPath,
+              signaturePath = sigPath,
             )
             pendingTemplates = emptyList()
           },
@@ -722,6 +726,8 @@ private fun LekhaAuthenticatedShell(
               strings = strings,
               onOpenCaExport = { navController.navigate(ROUTE_CA_EXPORT) },
               canViewFinancials = activeStaffRole.canViewFinancialReports,
+              dueChequesTodayCount = payments.count { !it.deleted && it.paymentMode == "CHEQUE" && it.chequeStatus == "PENDING" && (it.chequeDateMs ?: Long.MAX_VALUE) <= System.currentTimeMillis() },
+              dueRemindersCount = partyReminders.count { !it.deleted && !it.completed && it.remindAtMs <= System.currentTimeMillis() },
             )
           }
 
@@ -1064,6 +1070,13 @@ private fun LekhaAuthenticatedShell(
               staffMembers = staffMembers,
               onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) },
               onOpenPartyDetail = { pid -> navController.navigate("$ROUTE_PARTY_DETAIL/$pid") },
+              business = activeBiz,
+              parties = partiesWithBalance.map { it.party },
+              onMergeChallans = { challanIds ->
+                viewModel.mergeChallansToInvoice(challanIds) { newId ->
+                  navController.navigate("$ROUTE_INVOICE_DETAIL/$newId")
+                }
+              },
             )
           }
 
@@ -1313,6 +1326,14 @@ private fun LekhaAuthenticatedShell(
                 },
                 initialOpenThermal = pendingThermalPrintInvoiceId == invId,
                 onDeletePayment = { pay -> viewModel.deletePayment(pay) },
+                onUpdatePayment = { oldPay, amt, mode, ref, note, disc ->
+                  viewModel.updatePayment(oldPay, amt, mode, ref, note, disc)
+                },
+                onConvertVoucherPartial = { srcId, targetVt, selectedLines, reason ->
+                  viewModel.convertVoucherPartial(srcId, targetVt, selectedLines, reason) { newId ->
+                    navController.navigate("$ROUTE_INVOICE_DETAIL/$newId")
+                  }
+                },
               )
             } else {
               Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1655,6 +1676,12 @@ private fun LekhaAuthenticatedShell(
               },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
               onDeleteCashBankTxn = { txnId -> viewModel.deleteCashBankTxn(txnId) },
+              onUpdateCashBankTxn = { oldTxn, newAmt, newNotes ->
+                viewModel.updateCashBankTxn(oldTxn, newAmt, newNotes)
+              },
+              onRecordLoanEmi = { loanAcc, srcAccId, principalPaise, interestPaise, notes ->
+                viewModel.recordLoanEmiPayment(loanAcc, srcAccId, principalPaise, interestPaise, notes)
+              },
             )
           }
 
@@ -1796,6 +1823,10 @@ private fun LekhaAuthenticatedShell(
               onSaveCustomFieldsConfig = { cfgJson -> viewModel.updateCustomFieldsConfig(cfgJson) },
               canResetData = activeStaffRole.canDeleteOrReset,
               openHelpTrigger = settingsHelpTrigger,
+              categories = categories,
+              onSaveCategory = { name, catType -> viewModel.saveCategory(name, catType) },
+              onRenameCategory = { cat, newName -> viewModel.renameCategory(cat, newName) },
+              onDeleteCategory = { cat -> viewModel.deleteCategory(cat) },
             )
           }
 
@@ -1806,8 +1837,9 @@ private fun LekhaAuthenticatedShell(
               existingBusiness = targetBiz,
               canNavigateBack = true,
               onNavigateBack = { navController.popBackStack() },
+              strings = strings,
               onImportStarterCatalog = { templates -> pendingTemplates = templates },
-              onSaveWithReferral = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy ->
+              onSaveFullSetup = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy, bizType, logoPath, sigPath ->
                 viewModel.saveBusiness(
                   existingId = targetBiz?.id,
                   legalName = legalName,
@@ -1824,6 +1856,9 @@ private fun LekhaAuthenticatedShell(
                   terms = terms,
                   referredByCode = refBy,
                   initialStarterTemplates = pendingTemplates,
+                  businessType = bizType,
+                  logoPath = logoPath,
+                  signaturePath = sigPath,
                   onDone = { navController.popBackStack() },
                 )
                 pendingTemplates = emptyList()

@@ -73,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -250,6 +251,7 @@ fun ItemsScreen(
   var bulkMode by remember { mutableStateOf(false) }
   val selectedBulkIds = remember { mutableStateListOf<String>() }
   var showBulkGstDialog by remember { mutableStateOf(false) }
+  var showStickerSheetDialog by remember { mutableStateOf(false) }
   var historyItem by remember { mutableStateOf<ItemEntity?>(null) }
   var serialViewerItem by remember { mutableStateOf<ItemEntity?>(null) }
   val nowMs = remember { System.currentTimeMillis() }
@@ -328,15 +330,17 @@ fun ItemsScreen(
                 Icon(Icons.Filled.AutoAwesome, contentDescription = "Starter Product Library")
               }
             }
-            IconButton(onClick = {
-              if (business != null && filtered.isNotEmpty()) {
-                val res = BarcodeLabelGenerator.generateAndShareBarcodeSheet(context, business, filtered)
-                if (res.isFailure) onShowMessage("Label PDF error: ${res.exceptionOrNull()?.message}")
-              } else {
-                onShowMessage("Add items first to print barcode labels")
-              }
-            }) {
-              Icon(Icons.Filled.Print, contentDescription = "Print Barcode Labels")
+            IconButton(
+              onClick = {
+                if (business != null && filtered.isNotEmpty()) {
+                  showStickerSheetDialog = true
+                } else {
+                  onShowMessage("Add items first to print barcode labels")
+                }
+              },
+              modifier = Modifier.testTag("open_batch_sticker_sheet_btn"),
+            ) {
+              Icon(Icons.Filled.Print, contentDescription = "Batch Barcode Sticker Sheet")
             }
             IconButton(onClick = { csvPicker.launch("text/*") }) {
               Icon(Icons.Filled.UploadFile, contentDescription = "Import Items CSV")
@@ -967,6 +971,83 @@ fun ItemsScreen(
         }
       },
       confirmButton = { TextButton(onClick = { serialViewerItem = null }) { Text("Close") } },
+    )
+  }
+
+  if (showStickerSheetDialog && business != null) {
+    val labelQtyMap =
+      remember(filtered) {
+        mutableStateMapOf<String, Int>().apply {
+          filtered.forEach { this[it.id] = 1 }
+        }
+      }
+    var gridPreset by remember { mutableStateOf("3x7") }
+    AlertDialog(
+      onDismissRequest = { showStickerSheetDialog = false },
+      title = { Text("Batch Barcode Sticker Sheet") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("Choose A4 sticker grid & label copies per item:", style = MaterialTheme.typography.bodySmall)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+              selected = gridPreset == "3x7",
+              onClick = { gridPreset = "3x7" },
+              label = { Text("3×7 Stickers (21/pg)") },
+              modifier = Modifier.testTag("sticker_grid_3x7"),
+            )
+            FilterChip(
+              selected = gridPreset == "4x8",
+              onClick = { gridPreset = "4x8" },
+              label = { Text("4×8 Compact (32/pg)") },
+              modifier = Modifier.testTag("sticker_grid_4x8"),
+            )
+          }
+          LazyColumn(modifier = Modifier.height(220.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(filtered, key = { it.id }) { itm ->
+              val q = labelQtyMap[itm.id] ?: 0
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(itm.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                  Text("MRP ${GstCalculator.formatInr(if (itm.mrpPaise > 0L) itm.mrpPaise else itm.salePricePaise)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  IconButton(onClick = { labelQtyMap[itm.id] = (q - 1).coerceAtLeast(0) }) {
+                    Icon(Icons.Filled.Remove, contentDescription = "Decrease ${itm.name}")
+                  }
+                  Text("$q", style = MaterialTheme.typography.titleSmall)
+                  IconButton(onClick = { labelQtyMap[itm.id] = (q + 1).coerceAtMost(100) }) {
+                    Icon(Icons.Filled.Add, contentDescription = "Increase ${itm.name}")
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val pairs = filtered.mapNotNull { itm ->
+              val q = labelQtyMap[itm.id] ?: 0
+              if (q > 0) itm to q else null
+            }
+            if (pairs.isEmpty()) {
+              onShowMessage("Set at least 1 label copy")
+            } else {
+              val (cols, rows) = if (gridPreset == "3x7") 3 to 7 else 4 to 8
+              val res = BarcodeLabelGenerator.generateAndShareBatchStickerSheetPdf(context, business, pairs, cols, rows)
+              if (res.isFailure) onShowMessage("Sticker PDF error: ${res.exceptionOrNull()?.message}")
+              showStickerSheetDialog = false
+            }
+          },
+          modifier = Modifier.testTag("generate_batch_stickers_btn"),
+        ) { Text("Generate PDF") }
+      },
+      dismissButton = { TextButton(onClick = { showStickerSheetDialog = false }) { Text(strings.cancelLabel) } },
     )
   }
 }

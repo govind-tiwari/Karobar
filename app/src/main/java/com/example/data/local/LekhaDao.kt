@@ -1147,6 +1147,50 @@ interface LekhaDao {
   }
 
   @Transaction
+  suspend fun updateCashBankTxnAtomically(oldTxn: CashBankTxnEntity, newAmountPaise: Long, newNotes: String) {
+    if (oldTxn.deleted || newAmountPaise <= 0L) return
+    val now = System.currentTimeMillis()
+    val deltaPaise = newAmountPaise - oldTxn.amountPaise
+    if (deltaPaise != 0L) {
+      val acc = getBankAccountById(oldTxn.accountId)
+      if (acc != null) {
+        val accDelta =
+          when (oldTxn.txnType) {
+            "ADD", "PAYMENT_IN" -> deltaPaise
+            "REDUCE", "PAYMENT_OUT", "EXPENSE", "TRANSFER" -> -deltaPaise
+            else -> 0L
+          }
+        upsertBankAccount(
+          acc.copy(
+            currentBalancePaise = acc.currentBalancePaise + accDelta,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = now,
+          )
+        )
+      }
+      if (oldTxn.txnType == "TRANSFER" && oldTxn.counterAccountId.isNotBlank()) {
+        getBankAccountById(oldTxn.counterAccountId)?.let { dest ->
+          upsertBankAccount(
+            dest.copy(
+              currentBalancePaise = dest.currentBalancePaise + deltaPaise,
+              syncStatus = SyncStatus.PENDING_UPSERT,
+              clientUpdatedAtMs = now,
+            )
+          )
+        }
+      }
+    }
+    upsertCashBankTxn(
+      oldTxn.copy(
+        amountPaise = newAmountPaise,
+        notes = newNotes.trim().take(300),
+        syncStatus = SyncStatus.PENDING_UPSERT,
+        clientUpdatedAtMs = now,
+      )
+    )
+  }
+
+  @Transaction
   suspend fun recordExpenseAtomically(expense: ExpenseEntity) {
     upsertExpense(expense)
     if (expense.accountId.isNotBlank()) {

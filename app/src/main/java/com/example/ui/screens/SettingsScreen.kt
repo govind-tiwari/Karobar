@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddBusiness
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.auth.BiometricLockHelper
 import com.example.data.local.BusinessEntity
+import com.example.data.local.CategoryEntity
 import com.example.domain.InvoiceTheme
 import com.example.pdf.EscPosThermalPrinter
 import com.example.ui.AppLocalization
@@ -168,6 +171,10 @@ fun SettingsScreen(
   onSaveCustomFieldsConfig: (String) -> Unit = {},
   canResetData: Boolean = true,
   openHelpTrigger: Int = 0,
+  categories: List<CategoryEntity> = emptyList(),
+  onSaveCategory: ((name: String, categoryType: String) -> Unit)? = null,
+  onRenameCategory: ((CategoryEntity, String) -> Unit)? = null,
+  onDeleteCategory: ((CategoryEntity) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -178,6 +185,7 @@ fun SettingsScreen(
   var showPinDialog by remember { mutableStateOf(false) }
   var showResetDialog by remember { mutableStateOf(false) }
   var showTemplateSettings by remember { mutableStateOf(false) }
+  var showCategoryManager by remember { mutableStateOf(false) }
   var showHelpDialog by remember(openHelpTrigger) { mutableStateOf(openHelpTrigger > 0) }
   val currentCustomCfg = remember(activeBusiness.customFieldsConfigJson) {
     BusinessConfigCodec.parseCustomConfig(activeBusiness.customFieldsConfigJson)
@@ -614,6 +622,16 @@ fun SettingsScreen(
             Icon(Icons.Filled.EventRepeat, contentDescription = null)
             Spacer(modifier = Modifier.padding(horizontal = 4.dp))
             Text("Close Financial Year & Reset Numbering")
+          }
+          if (onSaveCategory != null) {
+            OutlinedButton(
+              onClick = { showCategoryManager = true },
+              modifier = Modifier.fillMaxWidth().testTag("open_category_manager_btn"),
+            ) {
+              Icon(Icons.Filled.Category, contentDescription = null)
+              Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+              Text("${strings.manageCategoriesLabel} (${categories.size})")
+            }
           }
         }
       }
@@ -1154,6 +1172,7 @@ fun SettingsScreen(
               showPurchasePriceInItems = showPurchPrice,
               showGstInItems = showGstChip,
               defaultLowStockQty = (lowStockStr.toLongOrNull()?.coerceIn(0L, 10000L) ?: 5L) * 1000L,
+              businessType = currentCustomCfg.businessType,
             )
             onSaveCustomFieldsConfig(BusinessConfigCodec.encodeCustomConfig(updated))
             showTemplateSettings = false
@@ -1190,5 +1209,113 @@ fun SettingsScreen(
       },
       confirmButton = { TextButton(onClick = { showHelpDialog = false }) { Text("Got It") } },
     )
+  }
+
+  if (showCategoryManager) {
+    var catType by remember { mutableStateOf("ITEM") }
+    var newCatName by remember { mutableStateOf("") }
+    var renamingCat by remember { mutableStateOf<CategoryEntity?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    val filteredCats = remember(categories, catType) { categories.filter { !it.deleted && it.categoryType == catType } }
+    AlertDialog(
+      onDismissRequest = { showCategoryManager = false },
+      title = { Text(strings.manageCategoriesLabel) },
+      text = {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("ITEM", "PARTY", "EXPENSE").forEach { t ->
+              FilterChip(
+                selected = catType == t,
+                onClick = { catType = t },
+                label = { Text(t) },
+                modifier = Modifier.testTag("cat_mgr_type_$t"),
+              )
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+              value = newCatName,
+              onValueChange = { newCatName = it },
+              label = { Text("New $catType category") },
+              singleLine = true,
+              modifier = Modifier.weight(1f).testTag("cat_mgr_new_input"),
+            )
+            Button(
+              onClick = {
+                if (newCatName.isNotBlank()) {
+                  onSaveCategory?.invoke(newCatName.trim(), catType)
+                  newCatName = ""
+                }
+              },
+              modifier = Modifier.testTag("cat_mgr_add_btn"),
+            ) { Text("Add") }
+          }
+          if (filteredCats.isEmpty()) {
+            Text("No $catType categories yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          } else {
+            filteredCats.forEach { c ->
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(c.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                  Row {
+                    if (onRenameCategory != null) {
+                      IconButton(
+                        onClick = {
+                          renamingCat = c
+                          renameText = c.name
+                        },
+                        modifier = Modifier.testTag("cat_rename_${c.name}"),
+                      ) { Icon(Icons.Filled.Edit, contentDescription = "Rename ${c.name}") }
+                    }
+                    if (onDeleteCategory != null) {
+                      IconButton(
+                        onClick = { onDeleteCategory(c) },
+                        modifier = Modifier.testTag("cat_delete_${c.name}"),
+                      ) { Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete ${c.name}", tint = MaterialTheme.colorScheme.error) }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = { TextButton(onClick = { showCategoryManager = false }) { Text("Close") } },
+    )
+    renamingCat?.let { target ->
+      AlertDialog(
+        onDismissRequest = { renamingCat = null },
+        title = { Text("Rename Category") },
+        text = {
+          OutlinedTextField(
+            value = renameText,
+            onValueChange = { renameText = it },
+            label = { Text("Category Name") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("cat_rename_input"),
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              if (renameText.isNotBlank()) {
+                onRenameCategory?.invoke(target, renameText.trim())
+                renamingCat = null
+              }
+            },
+            modifier = Modifier.testTag("cat_rename_confirm_btn"),
+          ) { Text("Rename") }
+        },
+        dismissButton = { TextButton(onClick = { renamingCat = null }) { Text("Cancel") } },
+      )
+    }
   }
 }

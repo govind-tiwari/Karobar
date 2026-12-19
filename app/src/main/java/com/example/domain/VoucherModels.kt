@@ -39,6 +39,7 @@ enum class InvoiceTheme(
   ADVANCED_GST_A5("ADVANCED_GST_A5", "Advanced GST (A5)", isA5 = true),
   BILLBOOK("BILLBOOK", "Lekha Classic"),
   BILLBOOK_A5("BILLBOOK_A5", "Lekha Classic (A5)", isA5 = true),
+  A5_LANDSCAPE("A5_LANDSCAPE", "Half-Page A5 Compact", isA5 = true),
   STYLISH("STYLISH", "Stylish"),
   TALLY("TALLY", "Tally Style"),
   LUXURY("LUXURY", "Luxury"),
@@ -159,6 +160,7 @@ data class BusinessCustomConfig(
   val showPurchasePriceInItems: Boolean = true,
   val showGstInItems: Boolean = true,
   val defaultLowStockQty: Long = 5_000L,
+  val businessType: String = "Retailer",
 )
 
 data class InvoiceExtendedConfig(
@@ -195,6 +197,7 @@ object BusinessConfigCodec {
         showPurchasePriceInItems = obj.optBoolean("showPurchasePriceInItems", true),
         showGstInItems = obj.optBoolean("showGstInItems", true),
         defaultLowStockQty = obj.optLong("defaultLowStockQty", 5_000L).coerceAtLeast(0L),
+        businessType = obj.optString("businessType", "Retailer").ifBlank { "Retailer" },
       )
     }.getOrDefault(BusinessCustomConfig())
   }
@@ -207,6 +210,7 @@ object BusinessConfigCodec {
       put("showPurchasePriceInItems", cfg.showPurchasePriceInItems)
       put("showGstInItems", cfg.showGstInItems)
       put("defaultLowStockQty", cfg.defaultLowStockQty.coerceAtLeast(0L))
+      put("businessType", cfg.businessType.trim().ifBlank { "Retailer" })
     }.toString()
 
   fun parseInvoiceConfig(json: String): InvoiceExtendedConfig {

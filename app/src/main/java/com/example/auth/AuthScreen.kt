@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.ui.AppLocalization
 
 @Composable
 fun AuthScreen(
@@ -63,6 +64,7 @@ fun AuthScreen(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val credentialManager = remember(context) { CredentialManager.create(context) }
+  val strings = AppLocalization.forLang(appLanguage)
 
   var isLoading by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -139,7 +141,7 @@ fun AuthScreen(
       )
       Spacer(modifier = Modifier.height(6.dp))
       Text(
-        text = "Free offline-first GST billing, item stock, and party Khata for Indian businesses.",
+        text = strings.authTagline,
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -157,18 +159,18 @@ fun AuthScreen(
         ) {
           FeatureBullet(
             icon = Icons.AutoMirrored.Filled.ReceiptLong,
-            title = "Instant GST & Non-GST Invoices",
-            subtitle = "Auto CGST/SGST vs. IGST split, HSN/SAC, round-off, and A4 PDF sharing.",
+            title = strings.authBullet1Title,
+            subtitle = strings.authBullet1Desc,
           )
           FeatureBullet(
             icon = Icons.Filled.OfflineBolt,
-            title = "Works Offline at Your Counter",
-            subtitle = "Create bills and record payments anytime with local SQLite storage.",
+            title = strings.authBullet2Title,
+            subtitle = strings.authBullet2Desc,
           )
           FeatureBullet(
             icon = Icons.Filled.CloudDone,
-            title = "Private Google Cloud Backup",
-            subtitle = "Automatic encrypted sync tied exclusively to your Google account.",
+            title = strings.authBullet3Title,
+            subtitle = strings.authBullet3Desc,
           )
         }
       }
@@ -226,7 +228,7 @@ fun AuthScreen(
           )
         } else {
           Text(
-            text = "Sign in with Google",
+            text = strings.authSignInGoogle,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
           )
         }

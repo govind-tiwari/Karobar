@@ -24,6 +24,8 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
+import com.example.data.local.CashBankTxnEntity
+import com.example.data.local.CategoryEntity
 import com.example.data.local.ExpenseLineEntity
 import com.example.data.local.InvoiceEntity
 import com.example.data.local.InvoiceLineEntity
@@ -41,17 +43,23 @@ import com.example.data.local.VoucherSequenceEntity
 import com.example.domain.BusinessConfigCodec
 import com.example.domain.BusinessCustomConfig
 import com.example.domain.InvoiceExtendedConfig
+import com.example.domain.InvoiceTheme
 import com.example.domain.NamedChargeItem
 import com.example.domain.OfflineProductLibrary
 import com.example.domain.ReportsAndComplianceEngine
 import com.example.domain.StaffRole
 import com.example.domain.VoucherType
+import com.example.pdf.EscPosThermalPrinter
+import com.example.pdf.InvoicePdfGenerator
+import com.example.pdf.QrAndBarcodeHelper
 import com.example.auth.AuthScreen
 import com.example.ui.AppLocalization
 import com.example.ui.DashboardMetrics
 import com.example.ui.PartyWithBalance
 import com.example.ui.SyncUiState
+import com.example.ui.screens.BusinessSetupScreen
 import com.example.ui.screens.CaExportScreen
+import com.example.ui.screens.CashBankScreen
 import com.example.ui.screens.CreateInvoiceScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.GstRateFinderScreen
@@ -61,6 +69,7 @@ import com.example.ui.screens.ItemDetailScreen
 import com.example.ui.screens.LoyaltyDashboardScreen
 import com.example.ui.screens.PartiesScreen
 import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StaffAttendanceScreen
 import com.example.ui.theme.LedgerTheme
 import java.io.ByteArrayInputStream
@@ -627,7 +636,6 @@ class ParityPhase8Test {
     }
     db.close()
     context.deleteDatabase(dbName)
-    Unit
   }
 
   @Test
@@ -945,7 +953,6 @@ class ParityPhase8Test {
     }
     db.close()
     context.deleteDatabase(dbName)
-    Unit
   }
 
   @Test
@@ -1012,13 +1019,17 @@ class ParityPhase8Test {
           onOpenInvoice = {},
           onOpenLowStockItems = {},
           contentPadding = PaddingValues(),
+          dueChequesTodayCount = 1,
+          dueRemindersCount = 2,
         )
       }
     }
     composeTestRule.onNodeWithTag("dashboard_alerts_bell_btn").assertIsDisplayed().performClick()
-    composeTestRule.onNodeWithText("Business Alerts").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Notification & Alert Inbox").assertIsDisplayed()
     composeTestRule.onNodeWithText("• 1 bill(s) past due date").assertIsDisplayed()
     composeTestRule.onNodeWithText("• 2 item(s) at or below low-stock alert").assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 1 pending cheque(s) due today or earlier").assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 2 party follow-up reminder(s) due").assertIsDisplayed()
   }
 
   @Test
@@ -1050,5 +1061,169 @@ class ParityPhase8Test {
     composeTestRule.onNodeWithTag("ledger_mode_all_txns").performClick()
     composeTestRule.onNodeWithTag("unified_pay_pay99").assertIsDisplayed().performClick()
     composeTestRule.onNodeWithText("Receipt #: REC-0099").assertIsDisplayed()
+  }
+
+  @Test
+  fun escPosAndA5Landscape_generateValidBitmapRasterAndHalfPageDimensions() {
+    val (w, h) = InvoicePdfGenerator.resolvePageDimensions(InvoiceTheme.A5_LANDSCAPE, 80)
+    assertEquals(595, w)
+    assertEquals(420, h)
+
+    val qr = QrAndBarcodeHelper.generateQrBitmap("upi://pay?pa=shop@upi&pn=Shop&am=100.00", 120)
+    assertTrue(qr != null)
+    val raster = EscPosThermalPrinter.bitmapToEscPosRaster(qr!!, maxWidthPx = 192)
+    assertEquals(0x1D.toByte(), raster[0])
+    assertEquals(0x76.toByte(), raster[1])
+    assertEquals(0x30.toByte(), raster[2])
+    assertTrue(raster.size > 16)
+  }
+
+  @Test
+  fun dao_updateCashBankTxnAtomically_recalculatesAccountBalanceCleanly() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, LekhaDatabase::class.java).allowMainThreadQueries().build()
+    val dao = db.lekhaDao()
+    val acc = BankAccountEntity(
+      id = "acc1",
+      userId = "u1",
+      businessId = "b1",
+      accountType = "BANK",
+      aliasName = "HDFC Current",
+      openingBalancePaise = 100_000L,
+      currentBalancePaise = 100_000L,
+    )
+    dao.upsertBankAccount(acc)
+    val txn = CashBankTxnEntity(
+      id = "txn1",
+      userId = "u1",
+      businessId = "b1",
+      accountId = "acc1",
+      txnType = "ADD",
+      amountPaise = 20_000L,
+      notes = "Cash deposit",
+    )
+    dao.recordCashBankTxnAtomically(txn)
+    assertEquals(120_000L, dao.getBankAccountById("acc1")?.currentBalancePaise)
+
+    dao.updateCashBankTxnAtomically(txn, newAmountPaise = 35_000L, newNotes = "Updated deposit")
+    val updatedAcc = dao.getBankAccountById("acc1")
+    val updatedTxn = dao.getCashBankTxnById("txn1")
+    assertEquals(135_000L, updatedAcc?.currentBalancePaise)
+    assertEquals(35_000L, updatedTxn?.amountPaise)
+    assertEquals("Updated deposit", updatedTxn?.notes)
+    Unit
+  }
+
+  @Test
+  fun posScreen_retailGridAutoIncrementsChangeCalculatorAndGstWarningsWork() {
+    val biz = BusinessEntity(id = "b1", userId = "u1", legalName = "Star Supermart", stateCode = "27", stateName = "Maharashtra", gstRegistered = true, gstRegType = "REGULAR")
+    val party = PartyEntity(id = "p1", userId = "u1", businessId = "b1", name = "Walk-in Cash", partyType = "CUSTOMER", stateCode = "27", stateName = "Maharashtra")
+    val item = ItemEntity(id = "i1", userId = "u1", businessId = "b1", name = "Cooking Oil", hsnSac = "", unit = "LTR", salePricePaise = 20_000L, stockQtyMilli = 15_000L, taxRateBps = 500)
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        CreateInvoiceScreen(
+          business = biz,
+          parties = listOf(party),
+          items = listOf(item),
+          onBack = {},
+          onQuickCreateParty = { _, _, _, _, _, _, _, _, _, _ -> },
+          initialPosMode = true,
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("pos_retail_grid").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pos_quick_item_Cooking Oil").performClick()
+    composeTestRule.onNodeWithTag("pos_quick_item_Cooking Oil").performClick()
+    composeTestRule.onNodeWithTag("gst_compliance_warnings_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pos_cash_tender_input").performScrollTo().performTextInput("500")
+    composeTestRule.onNodeWithTag("pos_return_change_text").assertIsDisplayed()
+  }
+
+  @Test
+  fun invoicesScreen_mergeChallansDialogInvokesCallbackWithSelectedIds() {
+    val ch1 = InvoiceWithLines(
+      invoice = InvoiceEntity(id = "c1", userId = "u1", businessId = "b1", partyId = "p1", partyName = "Metro Mart", partyStateCode = "27", invoiceNumber = "DC-001", invoiceSeq = 1L, invoiceDateMs = 1L, supplyType = "INTRA", gstInvoice = false, subtotalPaise = 5000L, discountPaise = 0L, additionalChargesPaise = 0L, cgstPaise = 0L, sgstPaise = 0L, igstPaise = 0L, roundOffPaise = 0L, grandTotalPaise = 5000L, paidPaise = 0L, status = "OPEN", voucherType = VoucherType.DELIVERY_CHALLAN.code),
+      lines = emptyList(),
+    )
+    val ch2 = InvoiceWithLines(
+      invoice = ch1.invoice.copy(id = "c2", invoiceNumber = "DC-002", invoiceSeq = 2L),
+      lines = emptyList(),
+    )
+    var mergedIds: List<String> = emptyList()
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        InvoicesScreen(
+          invoices = listOf(ch1, ch2),
+          onCreateInvoice = {},
+          onOpenInvoice = {},
+          contentPadding = PaddingValues(),
+          onMergeChallans = { ids -> mergedIds = ids },
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("merge_challans_btn").performClick()
+    composeTestRule.onNodeWithTag("merge_challan_cb_c1").performClick()
+    composeTestRule.onNodeWithTag("merge_challan_cb_c2").performClick()
+    composeTestRule.onNodeWithTag("confirm_merge_challans_btn").performClick()
+    assertEquals(listOf("c1", "c2"), mergedIds)
+  }
+
+  @Test
+  fun settingsScreen_categoryManagerRenamesAndDeletesCategory() {
+    val biz = BusinessEntity(id = "b1", userId = "u1", legalName = "Star Traders", stateCode = "27", stateName = "Maharashtra")
+    val cat = CategoryEntity(id = "cat1", userId = "u1", businessId = "b1", name = "Beverages", categoryType = "ITEM")
+    var renamedTo = ""
+    var deletedId = ""
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        SettingsScreen(
+          activeBusiness = biz,
+          userEmail = "owner@test.in",
+          lastSyncMs = 0L,
+          pendingSyncCount = 0,
+          syncState = SyncUiState.Idle,
+          themeMode = "LIGHT",
+          onSetThemeMode = {},
+          onEditBusiness = {},
+          onAddBusiness = {},
+          onSyncNow = {},
+          onBuildBackupJson = { "{}" },
+          onSignOut = {},
+          contentPadding = PaddingValues(),
+          categories = listOf(cat),
+          onSaveCategory = { _, _ -> },
+          onRenameCategory = { _, n -> renamedTo = n },
+          onDeleteCategory = { c -> deletedId = c.id },
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("open_category_manager_btn").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("cat_rename_Beverages").performClick()
+    composeTestRule.onNodeWithTag("cat_rename_input").performTextInput(" Plus")
+    composeTestRule.onNodeWithTag("cat_rename_confirm_btn").performClick()
+    assertEquals("Beverages Plus", renamedTo)
+    composeTestRule.onNodeWithTag("cat_delete_Beverages").performClick()
+    assertEquals("cat1", deletedId)
+  }
+
+  @Test
+  fun dashboardAndBusinessSetup_quickTourAndBusinessTypeWork() {
+    var savedType = ""
+    composeTestRule.setContent {
+      LedgerTheme(themeMode = "LIGHT") {
+        BusinessSetupScreen(
+          existingBusiness = null,
+          canNavigateBack = false,
+          onNavigateBack = {},
+          onSaveFullSetup = { _, _, _, _, _, _, _, _, _, _, _, _, _, bizType, _, _ -> savedType = bizType },
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("business_name_input").performTextInput("Apex Wholesale")
+    composeTestRule.onNodeWithTag("biz_type_Wholesaler").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("business_next_step_btn").performClick()
+    composeTestRule.onNodeWithTag("business_next_step_btn").performClick()
+    composeTestRule.onNodeWithTag("save_business_button").performClick()
+    assertEquals("Wholesaler", savedType)
   }
 }

@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,12 +48,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -73,6 +77,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.core.content.ContextCompat
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
@@ -80,6 +85,7 @@ import com.example.data.local.InvoiceWithLines
 import com.example.data.local.PartyEntity
 import com.example.data.local.PaymentEntity
 import com.example.domain.GstCalculator
+import com.example.domain.InvoiceLineInput
 import com.example.domain.InvoiceTheme
 import com.example.domain.ReportsAndComplianceEngine
 import com.example.domain.SupplyType
@@ -143,6 +149,8 @@ fun InvoiceDetailScreen(
   ) -> Unit)? = null,
   initialOpenThermal: Boolean = false,
   onDeletePayment: ((PaymentEntity) -> Unit)? = null,
+  onUpdatePayment: ((PaymentEntity, Long, String, String, String, Long) -> Unit)? = null,
+  onConvertVoucherPartial: ((sourceId: String, targetType: VoucherType, selectedLines: List<InvoiceLineInput>, returnReason: String) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -162,6 +170,8 @@ fun InvoiceDetailScreen(
   var renderOptBal by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.includeBalanceDue) }
   var showThermalDialog by remember { mutableStateOf(false) }
   var deletingLinkedPayment by remember { mutableStateOf<PaymentEntity?>(null) }
+  var editingLinkedPayment by remember { mutableStateOf<PaymentEntity?>(null) }
+  var partialConvertTarget by remember { mutableStateOf<VoucherType?>(null) }
   var showBtPermissionDialog by remember { mutableStateOf(false) }
   var pairedDevices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
 
@@ -434,14 +444,39 @@ fun InvoiceDetailScreen(
 
             if (voucherType.convertsTo != null && inv.status != "CANCELLED") {
               val targetType = VoucherType.fromCode(voucherType.convertsTo)
-              Button(
-                onClick = { onConvertVoucher(inv.id, targetType.code) },
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                  onClick = { onConvertVoucher(inv.id, targetType.code) },
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Icon(Icons.Filled.SwapHoriz, contentDescription = null)
+                  Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                  Text("Convert to ${targetType.shortLabel}")
+                }
+                if (onConvertVoucherPartial != null && invoiceWithLines.lines.isNotEmpty()) {
+                  OutlinedButton(
+                    onClick = { partialConvertTarget = targetType },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("partial_convert_btn"),
+                  ) {
+                    Text(strings.partialConvertLabel)
+                  }
+                }
+              }
+            }
+            if (onConvertVoucherPartial != null && inv.status != "CANCELLED" &&
+              (voucherType == VoucherType.SALES_INVOICE || voucherType == VoucherType.PURCHASE)
+            ) {
+              val returnTarget = if (voucherType == VoucherType.SALES_INVOICE) VoucherType.CREDIT_NOTE else VoucherType.DEBIT_NOTE
+              OutlinedButton(
+                onClick = { partialConvertTarget = returnTarget },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("line_return_btn"),
               ) {
                 Icon(Icons.Filled.SwapHoriz, contentDescription = null)
                 Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                Text("Convert to ${targetType.label}")
+                Text(if (returnTarget == VoucherType.CREDIT_NOTE) "Sales Return / Credit Note (Line Qty)" else "Purchase Return / Debit Note (Line Qty)")
               }
             }
           }
@@ -635,6 +670,14 @@ fun InvoiceDetailScreen(
                 }) {
                   Icon(Icons.Filled.PictureAsPdf, contentDescription = "Share Receipt PDF")
                 }
+                if (onUpdatePayment != null) {
+                  IconButton(
+                    onClick = { editingLinkedPayment = pay },
+                    modifier = Modifier.testTag("edit_linked_payment_${pay.id}"),
+                  ) {
+                    Icon(Icons.Filled.Edit, contentDescription = "Edit Payment")
+                  }
+                }
                 if (onDeletePayment != null) {
                   IconButton(onClick = { deletingLinkedPayment = pay }) {
                     Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Payment", tint = MaterialTheme.colorScheme.error)
@@ -794,7 +837,7 @@ fun InvoiceDetailScreen(
   if (showThermalDialog) {
     var showPreview by remember { mutableStateOf(false) }
     val previewText = remember(business, invoiceWithLines, printerPaperWidthMm) {
-      val raw = EscPosThermalPrinter.buildReceiptBytes(business, invoiceWithLines, printerPaperWidthMm)
+      val raw = EscPosThermalPrinter.buildReceiptBytes(business, invoiceWithLines, printerPaperWidthMm, includeRasterImages = false)
       String(raw.filter { it >= 32 || it == 10.toByte() }.toByteArray(), Charsets.US_ASCII)
     }
     AlertDialog(
@@ -896,6 +939,161 @@ fun InvoiceDetailScreen(
         }) { Text("Delete") }
       },
       dismissButton = { TextButton(onClick = { deletingLinkedPayment = null }) { Text("Cancel") } },
+    )
+  }
+
+  editingLinkedPayment?.let { targetPay ->
+    var amtText by remember(targetPay.id) { mutableStateOf(GstCalculator.paiseToPlainRupees(targetPay.amountPaise)) }
+    var mode by remember(targetPay.id) { mutableStateOf(targetPay.paymentMode) }
+    var refNo by remember(targetPay.id) { mutableStateOf(targetPay.referenceNo) }
+    var noteText by remember(targetPay.id) { mutableStateOf(targetPay.notes) }
+    AlertDialog(
+      onDismissRequest = { editingLinkedPayment = null },
+      title = { Text("Edit Linked Payment") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = amtText,
+            onValueChange = { amtText = it },
+            label = { Text("Amount (₹)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("edit_linked_pay_amount"),
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            listOf("CASH", "UPI", "BANK", "CHEQUE", "CARD").forEach { m ->
+              FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m) })
+            }
+          }
+          OutlinedTextField(
+            value = refNo,
+            onValueChange = { refNo = it },
+            label = { Text("Reference #") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            value = noteText,
+            onValueChange = { noteText = it },
+            label = { Text("Notes") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val newAmt = GstCalculator.parseRupeesToPaise(amtText)
+            if (newAmt > 0L) {
+              onUpdatePayment?.invoke(targetPay, newAmt, mode, refNo, noteText, targetPay.discountPaise)
+              editingLinkedPayment = null
+            }
+          },
+          modifier = Modifier.testTag("save_linked_pay_edit_btn"),
+        ) { Text("Update") }
+      },
+      dismissButton = { TextButton(onClick = { editingLinkedPayment = null }) { Text("Cancel") } },
+    )
+  }
+
+  partialConvertTarget?.let { targetVt ->
+    val lineQtyStates =
+      remember(inv.id, targetVt) {
+        androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
+          invoiceWithLines.lines.forEach { l ->
+            this[l.id] = GstCalculator.formatQty(l.qtyMilli)
+          }
+        }
+      }
+    var returnReason by remember(inv.id, targetVt) {
+      mutableStateOf(
+        if (targetVt == VoucherType.CREDIT_NOTE || targetVt == VoucherType.DEBIT_NOTE) "01-Sales/Purchase Return"
+        else ""
+      )
+    }
+    AlertDialog(
+      onDismissRequest = { partialConvertTarget = null },
+      title = { Text("${targetVt.shortLabel}: Select Line Quantities") },
+      text = {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (targetVt == VoucherType.CREDIT_NOTE || targetVt == VoucherType.DEBIT_NOTE) {
+            Text("GST Return Reason Code", style = MaterialTheme.typography.labelMedium)
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              listOf(
+                "01-Sales/Purchase Return",
+                "02-Post Sale Discount",
+                "03-Deficiency in Services",
+                "04-Correction in Invoice",
+              ).forEach { reason ->
+                FilterChip(
+                  selected = returnReason == reason,
+                  onClick = { returnReason = reason },
+                  label = { Text(reason) },
+                )
+              }
+            }
+          }
+          invoiceWithLines.lines.forEach { l ->
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(l.name, style = MaterialTheme.typography.titleSmall)
+                Text("Max: ${GstCalculator.formatQty(l.qtyMilli)} ${l.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              OutlinedTextField(
+                value = lineQtyStates[l.id].orEmpty(),
+                onValueChange = { lineQtyStates[l.id] = it },
+                label = { Text("Qty") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.widthIn(max = 96.dp).testTag("partial_qty_${l.id}"),
+              )
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val selected =
+              invoiceWithLines.lines.mapNotNull { l ->
+                val rawQty = GstCalculator.parseQtyToMilli(lineQtyStates[l.id].orEmpty())
+                val qty = rawQty.coerceIn(0L, l.qtyMilli)
+                if (qty <= 0L) null
+                else {
+                  val ratioDiscount = if (l.qtyMilli > 0L) (l.discountPaise * qty) / l.qtyMilli else 0L
+                  InvoiceLineInput(
+                    itemId = l.itemId,
+                    name = l.name,
+                    hsnSac = l.hsnSac,
+                    unit = l.unit,
+                    qtyMilli = qty,
+                    ratePaise = l.ratePaise,
+                    discountPaise = ratioDiscount,
+                    taxRateBps = l.taxRateBps,
+                    taxInclusive = false,
+                    batchNo = l.batchNo,
+                    godownId = l.godownId,
+                  )
+                }
+              }
+            onConvertVoucherPartial?.invoke(inv.id, targetVt, selected, returnReason)
+            partialConvertTarget = null
+          },
+          modifier = Modifier.testTag("confirm_partial_convert_btn"),
+        ) { Text("Create ${targetVt.shortLabel}") }
+      },
+      dismissButton = { TextButton(onClick = { partialConvertTarget = null }) { Text("Cancel") } },
     )
   }
 }
