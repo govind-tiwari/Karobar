@@ -2,8 +2,10 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -116,7 +118,10 @@ class ParityPhase8Test {
 
     val inv = InvoiceEntity(
       id = "inv1", userId = uid, businessId = bid, partyId = party.id, partyName = party.name,
-      invoiceNumber = "INV-1", invoiceSeq = 1L, invoiceDateMs = now, subtotalPaise = 100_000L, grandTotalPaise = 100_000L,
+      partyStateCode = "27", invoiceNumber = "INV-1", invoiceSeq = 1L, invoiceDateMs = now,
+      supplyType = "INTRA_STATE", gstInvoice = true, subtotalPaise = 100_000L, discountPaise = 0L,
+      additionalChargesPaise = 0L, cgstPaise = 0L, sgstPaise = 0L, igstPaise = 0L, roundOffPaise = 0L,
+      grandTotalPaise = 100_000L, paidPaise = 0L, status = "UNPAID",
     )
     dao.createInvoiceAtomically(inv, emptyList(), null)
 
@@ -166,8 +171,18 @@ class ParityPhase8Test {
     assertEquals(230_000L, p.netBalanceDuePaise)
 
     val item = ItemEntity(id = "i1", userId = "u1", businessId = "b1", name = "Steel Rod", hsnSac = "7214", unit = "KG", salePricePaise = 8_000L, stockQtyMilli = 12_000L, expiryMs = System.currentTimeMillis() + 5L * 86_400_000L, batchNo = "B-09")
-    val inv = InvoiceEntity(id = "iv1", userId = "u1", businessId = "b1", partyId = "pt1", partyName = "Metro Build", invoiceNumber = "INV-10", invoiceSeq = 10L, invoiceDateMs = 1_710_000_000_000L, grandTotalPaise = 80_000L)
-    val line = InvoiceLineEntity(id = "l1", invoiceId = "iv1", itemId = "i1", name = "Steel Rod", hsnSac = "7214", unit = "KG", qtyMilli = 10_000L, ratePaise = 8_000L, totalPaise = 80_000L)
+    val inv = InvoiceEntity(
+      id = "iv1", userId = "u1", businessId = "b1", partyId = "pt1", partyName = "Metro Build",
+      partyStateCode = "27", invoiceNumber = "INV-10", invoiceSeq = 10L, invoiceDateMs = 1_710_000_000_000L,
+      supplyType = "INTRA_STATE", gstInvoice = true, subtotalPaise = 80_000L, discountPaise = 0L,
+      additionalChargesPaise = 0L, cgstPaise = 0L, sgstPaise = 0L, igstPaise = 0L, roundOffPaise = 0L,
+      grandTotalPaise = 80_000L, paidPaise = 0L, status = "UNPAID",
+    )
+    val line = InvoiceLineEntity(
+      id = "l1", invoiceId = "iv1", itemId = "i1", name = "Steel Rod", hsnSac = "7214", unit = "KG",
+      qtyMilli = 10_000L, ratePaise = 8_000L, discountPaise = 0L, taxRateBps = 0,
+      taxablePaise = 80_000L, cgstPaise = 0L, sgstPaise = 0L, igstPaise = 0L, totalPaise = 80_000L,
+    )
     val iw = listOf(InvoiceWithLines(inv, listOf(line)))
 
     assertEquals(80_000L, ReportsAndComplianceEngine.computePartyReportByItem(iw).first().amountPaise)
@@ -248,7 +263,7 @@ class ParityPhase8Test {
       LedgerTheme(themeMode = "LIGHT") {
         LoyaltyDashboardScreen(
           business = biz,
-          parties = listOf(PartyWithBalance(party, 0L)),
+          parties = listOf(PartyWithBalance(party, 0L, 1)),
           invoices = emptyList(),
           onUpdateLoyalty = { _, _ -> },
           onOpenPartyDetail = {},
@@ -256,7 +271,7 @@ class ParityPhase8Test {
         )
       }
     }
-    composeTestRule.onNodeWithText("120 pts").assertIsDisplayed()
+    composeTestRule.onAllNodesWithText("120 pts").assertCountEquals(2)
     composeTestRule.onNodeWithText("Rohan Traders").assertIsDisplayed()
     assertTrue(item.name == "Router X1")
   }
