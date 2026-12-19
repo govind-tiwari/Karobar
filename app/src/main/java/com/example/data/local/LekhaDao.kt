@@ -374,17 +374,92 @@ interface LekhaDao {
   @Upsert
   suspend fun upsertStaffAttendance(attendance: StaffAttendanceEntity)
 
+  @Query("SELECT * FROM staff_attendance WHERE id = :id LIMIT 1")
+  suspend fun getStaffAttendanceById(id: String): StaffAttendanceEntity?
+
+  @Query("SELECT * FROM staff_attendance WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyStaffAttendance(userId: String): List<StaffAttendanceEntity>
+
+  @Query("UPDATE staff_attendance SET syncStatus = :status WHERE id = :id")
+  suspend fun markStaffAttendanceSyncStatus(id: String, status: String)
+
   @Query("SELECT * FROM staff_salary_payments WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY paidAtMs DESC")
   fun observeStaffSalaryPayments(userId: String, businessId: String): Flow<List<StaffSalaryPaymentEntity>>
 
   @Upsert
   suspend fun upsertStaffSalaryPayment(entry: StaffSalaryPaymentEntity)
 
+  @Query("SELECT * FROM staff_salary_payments WHERE id = :id LIMIT 1")
+  suspend fun getStaffSalaryPaymentById(id: String): StaffSalaryPaymentEntity?
+
+  @Query("SELECT * FROM staff_salary_payments WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyStaffSalaryPayments(userId: String): List<StaffSalaryPaymentEntity>
+
+  @Query("UPDATE staff_salary_payments SET syncStatus = :status WHERE id = :id")
+  suspend fun markStaffSalaryPaymentSyncStatus(id: String, status: String)
+
+  // Multiple Party Addresses
+  @Query("SELECT * FROM party_addresses WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY isDefault DESC, label ASC")
+  fun observePartyAddresses(userId: String, businessId: String): Flow<List<PartyAddressEntity>>
+
+  @Query("SELECT * FROM party_addresses WHERE id = :id LIMIT 1")
+  suspend fun getPartyAddressById(id: String): PartyAddressEntity?
+
+  @Query("SELECT * FROM party_addresses WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyPartyAddresses(userId: String): List<PartyAddressEntity>
+
+  @Upsert
+  suspend fun upsertPartyAddress(address: PartyAddressEntity)
+
+  @Query("UPDATE party_addresses SET syncStatus = :status WHERE id = :id")
+  suspend fun markPartyAddressSyncStatus(id: String, status: String)
+
+  // Item Variants / Sub-items
+  @Query("SELECT * FROM item_variants WHERE userId = :userId AND businessId = :businessId AND deleted = 0 ORDER BY variantName ASC")
+  fun observeItemVariants(userId: String, businessId: String): Flow<List<ItemVariantEntity>>
+
+  @Query("SELECT * FROM item_variants WHERE id = :id LIMIT 1")
+  suspend fun getItemVariantById(id: String): ItemVariantEntity?
+
+  @Query("SELECT * FROM item_variants WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyItemVariants(userId: String): List<ItemVariantEntity>
+
+  @Upsert
+  suspend fun upsertItemVariant(variant: ItemVariantEntity)
+
+  @Query("UPDATE item_variants SET syncStatus = :status WHERE id = :id")
+  suspend fun markItemVariantSyncStatus(id: String, status: String)
+
+  // Itemized Expense Lines
+  @Query("SELECT * FROM expense_lines WHERE userId = :userId AND businessId = :businessId AND deleted = 0")
+  fun observeExpenseLines(userId: String, businessId: String): Flow<List<ExpenseLineEntity>>
+
+  @Query("SELECT * FROM expense_lines WHERE id = :id LIMIT 1")
+  suspend fun getExpenseLineById(id: String): ExpenseLineEntity?
+
+  @Query("SELECT * FROM expense_lines WHERE userId = :userId AND syncStatus != 'SYNCED'")
+  suspend fun getDirtyExpenseLines(userId: String): List<ExpenseLineEntity>
+
+  @Upsert
+  suspend fun upsertExpenseLine(line: ExpenseLineEntity)
+
+  @Query("UPDATE expense_lines SET syncStatus = :status WHERE id = :id")
+  suspend fun markExpenseLineSyncStatus(id: String, status: String)
+
   @Query("UPDATE staff_attendance SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
   suspend fun softDeleteAllStaffAttendanceForBusiness(businessId: String, nowMs: Long)
 
   @Query("UPDATE staff_salary_payments SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
   suspend fun softDeleteAllStaffSalaryPaymentsForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE party_addresses SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllPartyAddressesForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE item_variants SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllItemVariantsForBusiness(businessId: String, nowMs: Long)
+
+  @Query("UPDATE expense_lines SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE businessId = :businessId AND deleted = 0")
+  suspend fun softDeleteAllExpenseLinesForBusiness(businessId: String, nowMs: Long)
 
   private suspend fun applyStockDeltaForLines(
     invoice: InvoiceEntity,
@@ -1108,6 +1183,9 @@ interface LekhaDao {
     softDeleteAllRemindersForBusiness(businessId, now)
     softDeleteAllStaffAttendanceForBusiness(businessId, now)
     softDeleteAllStaffSalaryPaymentsForBusiness(businessId, now)
+    softDeleteAllPartyAddressesForBusiness(businessId, now)
+    softDeleteAllItemVariantsForBusiness(businessId, now)
+    softDeleteAllExpenseLinesForBusiness(businessId, now)
     val biz = getBusinessById(businessId)
     if (biz != null) {
       upsertBusiness(

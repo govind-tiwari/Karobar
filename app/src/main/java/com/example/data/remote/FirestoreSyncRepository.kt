@@ -6,6 +6,7 @@ import com.example.data.local.BusinessEntity
 import com.example.data.local.CashBankTxnEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.ExpenseEntity
+import com.example.data.local.ExpenseLineEntity
 import com.example.data.local.GodownEntity
 import com.example.data.local.InvoiceEntity
 import com.example.data.local.InvoiceLineEntity
@@ -13,13 +14,17 @@ import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
 import com.example.data.local.ItemSerialEntity
+import com.example.data.local.ItemVariantEntity
 import com.example.data.local.LekhaDao
+import com.example.data.local.PartyAddressEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyItemPriceEntity
 import com.example.data.local.PartyReminderEntity
 import com.example.data.local.PaymentEntity
 import com.example.data.local.RecurringTemplateEntity
+import com.example.data.local.StaffAttendanceEntity
 import com.example.data.local.StaffMemberEntity
+import com.example.data.local.StaffSalaryPaymentEntity
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.SyncStatus
 import com.example.data.local.VoucherSequenceEntity
@@ -227,6 +232,31 @@ class FirestoreSyncRepository(
       dao.markAuditLogSyncStatus(log.id, SyncStatus.SYNCED)
       count++
     }
+    for (att in dao.getDirtyStaffAttendance(userId)) {
+      pushStaffAttendance(userId, att)
+      dao.markStaffAttendanceSyncStatus(att.id, SyncStatus.SYNCED)
+      count++
+    }
+    for (sal in dao.getDirtyStaffSalaryPayments(userId)) {
+      pushStaffSalaryPayment(userId, sal)
+      dao.markStaffSalaryPaymentSyncStatus(sal.id, SyncStatus.SYNCED)
+      count++
+    }
+    for (addr in dao.getDirtyPartyAddresses(userId)) {
+      pushPartyAddress(userId, addr)
+      dao.markPartyAddressSyncStatus(addr.id, SyncStatus.SYNCED)
+      count++
+    }
+    for (variant in dao.getDirtyItemVariants(userId)) {
+      pushItemVariant(userId, variant)
+      dao.markItemVariantSyncStatus(variant.id, SyncStatus.SYNCED)
+      count++
+    }
+    for (expLine in dao.getDirtyExpenseLines(userId)) {
+      pushExpenseLine(userId, expLine)
+      dao.markExpenseLineSyncStatus(expLine.id, SyncStatus.SYNCED)
+      count++
+    }
 
     val activeBizId = dirtyBusinesses.firstOrNull()?.id
     if (userRef.path.isNotBlank()) {
@@ -432,6 +462,8 @@ class FirestoreSyncRepository(
           "vehicleNo" to nonEmptyOrNull(inv.vehicleNo)?.take(32),
           "transporterName" to nonEmptyOrNull(inv.transporterName)?.take(120),
           "transportDistanceKm" to inv.transportDistanceKm.coerceAtLeast(0),
+          "createdByStaffId" to nonEmptyOrNull(inv.createdByStaffId)?.take(128),
+          "createdByStaffName" to nonEmptyOrNull(inv.createdByStaffName)?.take(100),
           "deleted" to (inv.deleted || inv.syncStatus == SyncStatus.PENDING_DELETE),
           "clientUpdatedAtMs" to inv.clientUpdatedAtMs,
           "createdAt" to FieldValue.serverTimestamp(),
@@ -509,6 +541,7 @@ class FirestoreSyncRepository(
           "chequeStatus" to pay.chequeStatus.take(16),
           "chequeDateMs" to pay.chequeDateMs?.coerceAtLeast(0L),
           "bankName" to nonEmptyOrNull(pay.bankName)?.take(120),
+          "discountPaise" to pay.discountPaise.coerceAtLeast(0L),
           "deleted" to (pay.deleted || pay.syncStatus == SyncStatus.PENDING_DELETE),
           "clientUpdatedAtMs" to pay.clientUpdatedAtMs,
           "createdAt" to FieldValue.serverTimestamp(),
@@ -524,6 +557,7 @@ class FirestoreSyncRepository(
           "chequeStatus" to pay.chequeStatus.take(16),
           "chequeDateMs" to pay.chequeDateMs?.coerceAtLeast(0L),
           "bankName" to nonEmptyOrNull(pay.bankName)?.take(120),
+          "discountPaise" to pay.discountPaise.coerceAtLeast(0L),
           "deleted" to (pay.deleted || pay.syncStatus == SyncStatus.PENDING_DELETE),
           "clientUpdatedAtMs" to pay.clientUpdatedAtMs,
           "updatedAt" to FieldValue.serverTimestamp(),
@@ -737,6 +771,8 @@ class FirestoreSyncRepository(
         "role" to staff.role,
         "pinHash" to staff.pinHash,
         "active" to staff.active,
+        "dailyRatePaise" to staff.dailyRatePaise,
+        "salaryCycle" to staff.salaryCycle,
         "deleted" to staff.deleted,
         "clientUpdatedAtMs" to staff.clientUpdatedAtMs,
         "updatedAt" to FieldValue.serverTimestamp(),
@@ -1085,6 +1121,51 @@ class FirestoreSyncRepository(
           pulled++
         }
       }
+
+      for (doc in bizRef.collection("staffAttendance").get().await().documents) {
+        val remote = docToStaffAttendance(doc, userId, remoteBiz.id) ?: continue
+        val local = dao.getStaffAttendanceById(remote.id)
+        if (local == null || (local.syncStatus == SyncStatus.SYNCED && remote.clientUpdatedAtMs > local.clientUpdatedAtMs)) {
+          dao.upsertStaffAttendance(remote)
+          pulled++
+        }
+      }
+
+      for (doc in bizRef.collection("staffSalaryPayments").get().await().documents) {
+        val remote = docToStaffSalaryPayment(doc, userId, remoteBiz.id) ?: continue
+        val local = dao.getStaffSalaryPaymentById(remote.id)
+        if (local == null || (local.syncStatus == SyncStatus.SYNCED && remote.clientUpdatedAtMs > local.clientUpdatedAtMs)) {
+          dao.upsertStaffSalaryPayment(remote)
+          pulled++
+        }
+      }
+
+      for (doc in bizRef.collection("partyAddresses").get().await().documents) {
+        val remote = docToPartyAddress(doc, userId, remoteBiz.id) ?: continue
+        val local = dao.getPartyAddressById(remote.id)
+        if (local == null || (local.syncStatus == SyncStatus.SYNCED && remote.clientUpdatedAtMs > local.clientUpdatedAtMs)) {
+          dao.upsertPartyAddress(remote)
+          pulled++
+        }
+      }
+
+      for (doc in bizRef.collection("itemVariants").get().await().documents) {
+        val remote = docToItemVariant(doc, userId, remoteBiz.id) ?: continue
+        val local = dao.getItemVariantById(remote.id)
+        if (local == null || (local.syncStatus == SyncStatus.SYNCED && remote.clientUpdatedAtMs > local.clientUpdatedAtMs)) {
+          dao.upsertItemVariant(remote)
+          pulled++
+        }
+      }
+
+      for (doc in bizRef.collection("expenseLines").get().await().documents) {
+        val remote = docToExpenseLine(doc, userId, remoteBiz.id) ?: continue
+        val local = dao.getExpenseLineById(remote.id)
+        if (local == null || (local.syncStatus == SyncStatus.SYNCED && remote.clientUpdatedAtMs > local.clientUpdatedAtMs)) {
+          dao.upsertExpenseLine(remote)
+          pulled++
+        }
+      }
     }
     return pulled to conflicts
   }
@@ -1241,6 +1322,8 @@ class FirestoreSyncRepository(
         vehicleNo = doc.getString("vehicleNo") ?: "",
         transporterName = doc.getString("transporterName") ?: "",
         transportDistanceKm = (doc.getLong("transportDistanceKm") ?: 0L).toInt(),
+        createdByStaffId = doc.getString("createdByStaffId") ?: "",
+        createdByStaffName = doc.getString("createdByStaffName") ?: "",
       )
 
     @Suppress("UNCHECKED_CAST")
@@ -1298,6 +1381,7 @@ class FirestoreSyncRepository(
       chequeStatus = doc.getString("chequeStatus") ?: "CLEARED",
       chequeDateMs = doc.getLong("chequeDateMs"),
       bankName = doc.getString("bankName") ?: "",
+      discountPaise = doc.getLong("discountPaise") ?: 0L,
     )
   }
 
@@ -1453,6 +1537,8 @@ class FirestoreSyncRepository(
       role = doc.getString("role") ?: "CASHIER",
       pinHash = doc.getString("pinHash") ?: "",
       active = doc.getBoolean("active") ?: true,
+      dailyRatePaise = doc.getLong("dailyRatePaise") ?: 0L,
+      salaryCycle = doc.getString("salaryCycle") ?: "MONTHLY",
       deleted = doc.getBoolean("deleted") ?: false,
       syncStatus = SyncStatus.SYNCED,
       clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
@@ -1561,6 +1647,124 @@ class FirestoreSyncRepository(
       deleted = doc.getBoolean("deleted") ?: false,
       syncStatus = SyncStatus.SYNCED,
       clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
+    )
+  }
+
+  private suspend fun pushStaffAttendance(userId: String, att: StaffAttendanceEntity) {
+    val ref = db.collection("users").document(userId).collection("businesses").document(att.businessId).collection("staffAttendance").document(att.id)
+    val payload = mapOf(
+      "userId" to userId, "businessId" to att.businessId, "staffId" to att.staffId, "staffName" to att.staffName,
+      "dateKey" to att.dateKey, "status" to att.status, "overtimeMinutes" to att.overtimeMinutes,
+      "overtimePayPaise" to att.overtimePayPaise, "notes" to att.notes, "deleted" to att.deleted,
+      "clientUpdatedAtMs" to att.clientUpdatedAtMs, "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    ref.set(payload).await()
+  }
+
+  private fun docToStaffAttendance(doc: DocumentSnapshot, userId: String, businessId: String): StaffAttendanceEntity? {
+    val staffId = doc.getString("staffId") ?: return null
+    val dateKey = doc.getString("dateKey") ?: return null
+    return StaffAttendanceEntity(
+      id = doc.id, userId = userId, businessId = businessId, staffId = staffId,
+      staffName = doc.getString("staffName") ?: "", dateKey = dateKey,
+      status = doc.getString("status") ?: "PRESENT",
+      overtimeMinutes = (doc.getLong("overtimeMinutes") ?: 0L).toInt(),
+      overtimePayPaise = doc.getLong("overtimePayPaise") ?: 0L,
+      notes = doc.getString("notes") ?: "", deleted = doc.getBoolean("deleted") ?: false,
+      syncStatus = SyncStatus.SYNCED, clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
+    )
+  }
+
+  private suspend fun pushStaffSalaryPayment(userId: String, sal: StaffSalaryPaymentEntity) {
+    val ref = db.collection("users").document(userId).collection("businesses").document(sal.businessId).collection("staffSalaryPayments").document(sal.id)
+    val payload = mapOf(
+      "userId" to userId, "businessId" to sal.businessId, "staffId" to sal.staffId, "staffName" to sal.staffName,
+      "monthKey" to sal.monthKey, "entryType" to sal.entryType, "amountPaise" to sal.amountPaise,
+      "paymentMode" to sal.paymentMode, "accountId" to sal.accountId, "paidAtMs" to sal.paidAtMs,
+      "notes" to sal.notes, "deleted" to sal.deleted, "clientUpdatedAtMs" to sal.clientUpdatedAtMs,
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    ref.set(payload).await()
+  }
+
+  private fun docToStaffSalaryPayment(doc: DocumentSnapshot, userId: String, businessId: String): StaffSalaryPaymentEntity? {
+    val staffId = doc.getString("staffId") ?: return null
+    return StaffSalaryPaymentEntity(
+      id = doc.id, userId = userId, businessId = businessId, staffId = staffId,
+      staffName = doc.getString("staffName") ?: "", monthKey = doc.getString("monthKey") ?: "",
+      entryType = doc.getString("entryType") ?: "SALARY", amountPaise = doc.getLong("amountPaise") ?: 0L,
+      paymentMode = doc.getString("paymentMode") ?: "CASH", accountId = doc.getString("accountId") ?: "",
+      paidAtMs = doc.getLong("paidAtMs") ?: 0L, notes = doc.getString("notes") ?: "",
+      deleted = doc.getBoolean("deleted") ?: false, syncStatus = SyncStatus.SYNCED,
+      clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
+    )
+  }
+
+  private suspend fun pushPartyAddress(userId: String, addr: PartyAddressEntity) {
+    val ref = db.collection("users").document(userId).collection("businesses").document(addr.businessId).collection("partyAddresses").document(addr.id)
+    val payload = mapOf(
+      "userId" to userId, "businessId" to addr.businessId, "partyId" to addr.partyId, "label" to addr.label,
+      "addressLine" to addr.addressLine, "city" to addr.city, "stateCode" to addr.stateCode,
+      "pincode" to addr.pincode, "isDefault" to addr.isDefault, "deleted" to addr.deleted,
+      "clientUpdatedAtMs" to addr.clientUpdatedAtMs, "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    ref.set(payload).await()
+  }
+
+  private fun docToPartyAddress(doc: DocumentSnapshot, userId: String, businessId: String): PartyAddressEntity? {
+    val partyId = doc.getString("partyId") ?: return null
+    return PartyAddressEntity(
+      id = doc.id, userId = userId, businessId = businessId, partyId = partyId,
+      label = doc.getString("label") ?: "Branch", addressLine = doc.getString("addressLine") ?: "",
+      city = doc.getString("city") ?: "", stateCode = doc.getString("stateCode") ?: "27",
+      pincode = doc.getString("pincode") ?: "", isDefault = doc.getBoolean("isDefault") ?: false,
+      deleted = doc.getBoolean("deleted") ?: false, syncStatus = SyncStatus.SYNCED,
+      clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
+    )
+  }
+
+  private suspend fun pushItemVariant(userId: String, variant: ItemVariantEntity) {
+    val ref = db.collection("users").document(userId).collection("businesses").document(variant.businessId).collection("itemVariants").document(variant.id)
+    val payload = mapOf(
+      "userId" to userId, "businessId" to variant.businessId, "itemId" to variant.itemId, "variantName" to variant.variantName,
+      "sku" to variant.sku, "barcodeValue" to variant.barcodeValue, "salePricePaise" to variant.salePricePaise,
+      "purchasePricePaise" to variant.purchasePricePaise, "stockQtyMilli" to variant.stockQtyMilli,
+      "deleted" to variant.deleted, "clientUpdatedAtMs" to variant.clientUpdatedAtMs, "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    ref.set(payload).await()
+  }
+
+  private fun docToItemVariant(doc: DocumentSnapshot, userId: String, businessId: String): ItemVariantEntity? {
+    val itemId = doc.getString("itemId") ?: return null
+    return ItemVariantEntity(
+      id = doc.id, userId = userId, businessId = businessId, itemId = itemId,
+      variantName = doc.getString("variantName") ?: "", sku = doc.getString("sku") ?: "",
+      barcodeValue = doc.getString("barcodeValue") ?: "", salePricePaise = doc.getLong("salePricePaise") ?: 0L,
+      purchasePricePaise = doc.getLong("purchasePricePaise") ?: 0L, stockQtyMilli = doc.getLong("stockQtyMilli") ?: 0L,
+      deleted = doc.getBoolean("deleted") ?: false, syncStatus = SyncStatus.SYNCED,
+      clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
+    )
+  }
+
+  private suspend fun pushExpenseLine(userId: String, line: ExpenseLineEntity) {
+    val ref = db.collection("users").document(userId).collection("businesses").document(line.businessId).collection("expenseLines").document(line.id)
+    val payload = mapOf(
+      "userId" to userId, "businessId" to line.businessId, "expenseId" to line.expenseId, "itemName" to line.itemName,
+      "qtyMilli" to line.qtyMilli, "ratePaise" to line.ratePaise, "taxRateBps" to line.taxRateBps,
+      "amountPaise" to line.amountPaise, "deleted" to line.deleted, "clientUpdatedAtMs" to line.clientUpdatedAtMs,
+      "updatedAt" to FieldValue.serverTimestamp(),
+    )
+    ref.set(payload).await()
+  }
+
+  private fun docToExpenseLine(doc: DocumentSnapshot, userId: String, businessId: String): ExpenseLineEntity? {
+    val expenseId = doc.getString("expenseId") ?: return null
+    return ExpenseLineEntity(
+      id = doc.id, userId = userId, businessId = businessId, expenseId = expenseId,
+      itemName = doc.getString("itemName") ?: "", qtyMilli = doc.getLong("qtyMilli") ?: 1000L,
+      ratePaise = doc.getLong("ratePaise") ?: 0L, taxRateBps = (doc.getLong("taxRateBps") ?: 0L).toInt(),
+      amountPaise = doc.getLong("amountPaise") ?: 0L, deleted = doc.getBoolean("deleted") ?: false,
+      syncStatus = SyncStatus.SYNCED, clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
     )
   }
 }

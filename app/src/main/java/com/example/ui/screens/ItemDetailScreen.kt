@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -31,8 +30,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +54,7 @@ import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
 import com.example.data.local.ItemSerialEntity
+import com.example.data.local.ItemVariantEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyItemPriceEntity
 import com.example.data.local.StockMovementEntity
@@ -72,8 +72,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Tabbed Item Detail screen reproducing myBillBook's `ItemDetailFragment`:
- * stock timeline, multi-godown quantities, party-wise custom rates, serial/IMEI inventory, and margin info.
+ * Tabbed Item Detail screen reproducing myBillBook's `ItemDetailFragment` + Variants (`SubItemUpsertFragment`):
+ * stock timeline, multi-godown quantities, party-wise custom rates, serial/IMEI inventory, variants & direct editor.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,6 +93,37 @@ fun ItemDetailScreen(
   onAdjustStock: (ItemEntity, Long) -> Unit,
   onAddSerial: (itemId: String, serialNo: String) -> Unit,
   onOpenGodowns: () -> Unit,
+  variants: List<ItemVariantEntity> = emptyList(),
+  onSaveVariant: ((itemId: String, variantName: String, sku: String, barcode: String, salePaise: Long, purchPaise: Long, stockMilli: Long) -> Unit)? = null,
+  onDeleteVariant: ((ItemVariantEntity) -> Unit)? = null,
+  onSaveItemFull: ((
+    existingId: String?,
+    name: String,
+    itemType: String,
+    sku: String,
+    hsnSac: String,
+    unit: String,
+    salePricePaise: Long,
+    purchasePricePaise: Long,
+    taxRateBps: Int,
+    taxInclusive: Boolean,
+    stockQtyMilli: Long,
+    lowStockAlertMilli: Long,
+    categoryId: String,
+    mrpPaise: Long,
+    wholesalePricePaise: Long,
+    wholesaleMinQtyMilli: Long,
+    cessRateBps: Int,
+    barcodeValue: String,
+    altUnit: String,
+    altUnitConversionMilli: Long,
+    batchNo: String,
+    serialTracking: Boolean,
+    expiryMs: Long?,
+    imageUri: String,
+    purchaseTaxInclusive: Boolean,
+  ) -> Unit)? = null,
+  onCreateCategory: ((String) -> Unit)? = null,
   strings: AppStrings,
 ) {
   val ledgerColors = LocalLedgerColors.current
@@ -100,6 +131,9 @@ fun ItemDetailScreen(
   var selectedTab by remember { mutableIntStateOf(0) }
   var showAdjustDialog by remember { mutableStateOf(false) }
   var showAddSerialDialog by remember { mutableStateOf(false) }
+  var showAddVariantDialog by remember { mutableStateOf(false) }
+  var showEditSheet by remember { mutableStateOf(false) }
+  var showDeleteConfirm by remember { mutableStateOf(false) }
 
   if (item == null) {
     Scaffold(
@@ -129,6 +163,9 @@ fun ItemDetailScreen(
   val customPrices = remember(partyItemPrices, item.id) {
     partyItemPrices.filter { it.itemId == item.id && !it.deleted }
   }
+  val itemVariants = remember(variants, item.id) {
+    variants.filter { it.itemId == item.id && !it.deleted }
+  }
   val categoryName = remember(categories, item.categoryId) {
     categories.firstOrNull { it.id == item.categoryId }?.name.orEmpty()
   }
@@ -148,10 +185,18 @@ fun ItemDetailScreen(
           IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         },
         actions = {
-          IconButton(onClick = onEditItem, modifier = Modifier.testTag("edit_item_detail_btn")) {
+          IconButton(
+            onClick = {
+              if (onSaveItemFull != null) showEditSheet = true else onEditItem()
+            },
+            modifier = Modifier.testTag("edit_item_detail_btn"),
+          ) {
             Icon(Icons.Filled.Edit, contentDescription = "Edit Item")
           }
-          IconButton(onClick = { onDeleteItem(item); onBack() }) {
+          IconButton(
+            onClick = { showDeleteConfirm = true },
+            modifier = Modifier.testTag("delete_item_detail_btn"),
+          ) {
             Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Item", tint = MaterialTheme.colorScheme.error)
           }
         },
@@ -225,16 +270,14 @@ fun ItemDetailScreen(
                   containerColor = if (isLowStock) ledgerColors.payContainer else ledgerColors.collectContainer,
                   contentColor = if (isLowStock) ledgerColors.onPayContainer else ledgerColors.onCollectContainer,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                  OutlinedButton(
-                    onClick = { showAdjustDialog = true },
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.testTag("open_adjust_stock_dialog_btn"),
-                  ) {
-                    Icon(Icons.Filled.Inventory2, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Adjust Stock")
-                  }
+                OutlinedButton(
+                  onClick = { showAdjustDialog = true },
+                  shape = RoundedCornerShape(8.dp),
+                  modifier = Modifier.testTag("open_adjust_stock_dialog_btn"),
+                ) {
+                  Icon(Icons.Filled.Inventory2, contentDescription = null)
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text("Adjust Stock")
                 }
               }
             }
@@ -243,8 +286,15 @@ fun ItemDetailScreen(
       }
 
       item {
-        val tabs = listOf("Timeline (${itemMovements.size})", "Godowns (${itemGodowns.size})", "Party Rates (${customPrices.size})", "Serials (${serials.size})", "Info & Margin")
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+        val tabs = listOf(
+          "Timeline (${itemMovements.size})",
+          "Variants (${itemVariants.size})",
+          "Godowns (${itemGodowns.size})",
+          "Party Rates (${customPrices.size})",
+          "Serials (${serials.size})",
+          "Info & Margin",
+        )
+        PrimaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
           tabs.forEachIndexed { idx, label ->
             Tab(selected = selectedTab == idx, onClick = { selectedTab = idx }, text = { Text(label) })
           }
@@ -285,6 +335,52 @@ fun ItemDetailScreen(
           }
         }
         1 -> {
+          if (onSaveVariant != null) {
+            item {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                OutlinedButton(
+                  onClick = { showAddVariantDialog = true },
+                  shape = RoundedCornerShape(8.dp),
+                  modifier = Modifier.testTag("add_item_variant_btn"),
+                ) {
+                  Icon(Icons.Filled.Add, contentDescription = null)
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text("Add Variant / Sub-Item")
+                }
+              }
+            }
+          }
+          if (itemVariants.isEmpty()) {
+            item {
+              EmptyLedgerCard(title = "No variants added", subtitle = "Add size, color, or pack variants (e.g. 500ml, Red XL) with separate pricing.")
+            }
+          } else {
+            items(itemVariants, key = { it.id }) { v ->
+              FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(12.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(v.variantName, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                      "Sale ${GstCalculator.formatInr(v.salePricePaise)} • Stock ${GstCalculator.formatQty(v.stockQtyMilli)} ${item.unit}${if (v.sku.isNotBlank()) " • SKU ${v.sku}" else ""}",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  if (onDeleteVariant != null) {
+                    IconButton(onClick = { onDeleteVariant(v) }) {
+                      Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Variant")
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        2 -> {
           item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
               OutlinedButton(onClick = onOpenGodowns, shape = RoundedCornerShape(8.dp)) {
@@ -310,7 +406,7 @@ fun ItemDetailScreen(
             }
           }
         }
-        2 -> {
+        3 -> {
           if (customPrices.isEmpty()) {
             item {
               EmptyLedgerCard(title = "No party-specific rates", subtitle = "Set special prices per party inside any Party Detail screen.")
@@ -327,7 +423,7 @@ fun ItemDetailScreen(
             }
           }
         }
-        3 -> {
+        4 -> {
           item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
               OutlinedButton(onClick = { showAddSerialDialog = true }, shape = RoundedCornerShape(8.dp)) {
@@ -354,7 +450,7 @@ fun ItemDetailScreen(
             }
           }
         }
-        4 -> {
+        5 -> {
           item {
             val marginPaise = (item.salePricePaise - item.purchasePricePaise).coerceAtLeast(0L)
             val marginPct = if (item.salePricePaise > 0L && item.purchasePricePaise > 0L) (marginPaise * 100.0) / item.salePricePaise else 0.0
@@ -378,6 +474,26 @@ fun ItemDetailScreen(
     }
   }
 
+  if (showEditSheet && onSaveItemFull != null) {
+    ItemEditorBottomSheet(
+      existing = item,
+      categories = categories,
+      onDismiss = { showEditSheet = false },
+      onDelete = {
+        onDeleteItem(item)
+        showEditSheet = false
+        onBack()
+      },
+      onSave = { _, _, _, _, _, _, _, _, _, _, _ -> showEditSheet = false },
+      onSaveFull = { name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive ->
+        onSaveItemFull(item.id, name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive)
+        showEditSheet = false
+      },
+      onCreateCategory = onCreateCategory,
+      strings = strings,
+    )
+  }
+
   if (showAdjustDialog) {
     var qtyText by remember { mutableStateOf("1") }
     var isAddMode by remember { mutableStateOf(true) }
@@ -387,17 +503,11 @@ fun ItemDetailScreen(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-              onClick = { isAddMode = true },
-              modifier = Modifier.weight(1f),
-            ) {
+            OutlinedButton(onClick = { isAddMode = true }, modifier = Modifier.weight(1f)) {
               Icon(Icons.Filled.Add, contentDescription = null)
               Text(if (isAddMode) "Add (+)" else "Add")
             }
-            OutlinedButton(
-              onClick = { isAddMode = false },
-              modifier = Modifier.weight(1f),
-            ) {
+            OutlinedButton(onClick = { isAddMode = false }, modifier = Modifier.weight(1f)) {
               Icon(Icons.Filled.Remove, contentDescription = null)
               Text(if (!isAddMode) "Reduce (-)" else "Reduce")
             }
@@ -428,6 +538,44 @@ fun ItemDetailScreen(
     )
   }
 
+  if (showAddVariantDialog && onSaveVariant != null) {
+    var vName by remember { mutableStateOf("") }
+    var vSku by remember { mutableStateOf("") }
+    var vSale by remember { mutableStateOf(GstCalculator.paiseToPlainRupees(item.salePricePaise)) }
+    var vPurch by remember { mutableStateOf(GstCalculator.paiseToPlainRupees(item.purchasePricePaise)) }
+    var vStock by remember { mutableStateOf("0") }
+    AlertDialog(
+      onDismissRequest = { showAddVariantDialog = false },
+      title = { Text("Add Variant for ${item.name}") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(value = vName, onValueChange = { vName = it }, label = { Text("Variant Name (e.g. Red / XL / 500ml) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = vSku, onValueChange = { vSku = it }, label = { Text("Variant SKU (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = vSale, onValueChange = { vSale = it }, label = { Text("Sale Price (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = vPurch, onValueChange = { vPurch = it }, label = { Text("Purchase Price (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = vStock, onValueChange = { vStock = it }, label = { Text("Opening Stock (${item.unit})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+      },
+      confirmButton = {
+        Button(onClick = {
+          if (vName.isNotBlank()) {
+            onSaveVariant(
+              item.id,
+              vName,
+              vSku,
+              "",
+              GstCalculator.parseRupeesToPaise(vSale),
+              GstCalculator.parseRupeesToPaise(vPurch),
+              GstCalculator.parseQtyToMilli(vStock),
+            )
+            showAddVariantDialog = false
+          }
+        }) { Text(strings.saveLabel) }
+      },
+      dismissButton = { TextButton(onClick = { showAddVariantDialog = false }) { Text(strings.cancelLabel) } },
+    )
+  }
+
   if (showAddSerialDialog) {
     var serialNo by remember { mutableStateOf("") }
     AlertDialog(
@@ -451,6 +599,27 @@ fun ItemDetailScreen(
         }) { Text(strings.saveLabel) }
       },
       dismissButton = { TextButton(onClick = { showAddSerialDialog = false }) { Text(strings.cancelLabel) } },
+    )
+  }
+
+  if (showDeleteConfirm) {
+    AlertDialog(
+      onDismissRequest = { showDeleteConfirm = false },
+      title = { Text("Delete Item?") },
+      text = { Text("Remove \"${item.name}\" from active catalogue? Past invoices remain unchanged.") },
+      confirmButton = {
+        Button(
+          onClick = {
+            showDeleteConfirm = false
+            onDeleteItem(item)
+            onBack()
+          },
+          modifier = Modifier.testTag("confirm_delete_item_btn"),
+        ) { Text("Delete") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDeleteConfirm = false }) { Text(strings.cancelLabel) }
+      },
     )
   }
 }

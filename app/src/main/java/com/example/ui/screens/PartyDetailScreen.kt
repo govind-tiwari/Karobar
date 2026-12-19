@@ -63,6 +63,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -212,6 +213,9 @@ fun PartyDetailScreen(
     bankName: String,
     discountPaise: Long,
   ) -> Unit)? = null,
+  partyAddresses: List<com.example.data.local.PartyAddressEntity> = emptyList(),
+  onSavePartyAddress: ((partyId: String, label: String, addressLine: String, city: String, stateCode: String, pincode: String, isDefault: Boolean) -> Unit)? = null,
+  onDeletePartyAddress: ((com.example.data.local.PartyAddressEntity) -> Unit)? = null,
   onShowMessage: (String) -> Unit = {},
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
@@ -225,6 +229,9 @@ fun PartyDetailScreen(
   var showReminderDialog by remember { mutableStateOf(false) }
   var showCustomRateDialog by remember { mutableStateOf(false) }
   var showRunningLedger by remember { mutableStateOf(true) }
+  var selectedDetailTab by remember { mutableIntStateOf(0) }
+  var ledgerDatePreset by remember { mutableStateOf(ReportDateRangePreset.ALL) }
+  var showAddAddressDialog by remember { mutableStateOf(false) }
   var selectedPaymentDetail by remember { mutableStateOf<PaymentEntity?>(null) }
 
   val notificationPermLauncher =
@@ -241,6 +248,17 @@ fun PartyDetailScreen(
     remember(party, invoices, payments) {
       ReportsAndComplianceEngine.computePartyLedger(party, invoices, payments)
     }
+  val (rangeStartMs, rangeEndMs) = remember(ledgerDatePreset) {
+    resolveReportDateBounds(ledgerDatePreset, null, null)
+  }
+  val filteredLedgerRows = remember(ledgerRows, rangeStartMs, rangeEndMs) {
+    ledgerRows.filter { row ->
+      row.dateMs == 0L || ((rangeStartMs == null || row.dateMs >= rangeStartMs) && (rangeEndMs == null || row.dateMs <= rangeEndMs))
+    }
+  }
+  val myAddresses = remember(partyAddresses, party.id) {
+    partyAddresses.filter { it.partyId == party.id && !it.deleted }
+  }
 
   Scaffold(
     topBar = {
@@ -456,6 +474,72 @@ fun PartyDetailScreen(
       }
 
       item {
+        val detailTabs = listOf(
+          "Ledger (${filteredLedgerRows.size})",
+          "Transactions (${timeline.size})",
+          "Addresses & Info (${myAddresses.size})",
+          "Custom Rates",
+        )
+        androidx.compose.material3.PrimaryScrollableTabRow(
+          selectedTabIndex = selectedDetailTab,
+          edgePadding = 0.dp,
+          modifier = Modifier.widthIn(max = 720.dp),
+        ) {
+          detailTabs.forEachIndexed { idx, label ->
+            androidx.compose.material3.Tab(
+              selected = selectedDetailTab == idx,
+              onClick = { selectedDetailTab = idx },
+              text = { Text(label) },
+            )
+          }
+        }
+      }
+
+      if (selectedDetailTab == 2) {
+        item {
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Saved Party Addresses (${myAddresses.size})", style = MaterialTheme.typography.titleSmall)
+                if (onSavePartyAddress != null) {
+                  TextButton(onClick = { showAddAddressDialog = true }, modifier = Modifier.testTag("add_party_address_btn")) {
+                    Text("+ Add Address")
+                  }
+                }
+              }
+              if (myAddresses.isEmpty()) {
+                Text("No secondary branch/delivery addresses saved yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              } else {
+                myAddresses.forEach { addr ->
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text("${addr.label}${if (addr.isDefault) " (Default)" else ""}", style = MaterialTheme.typography.titleSmall)
+                      Text(
+                        listOfNotNull(addr.addressLine, addr.city.takeIf { it.isNotBlank() }, addr.pincode.takeIf { it.isNotBlank() }).joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                    if (onDeletePartyAddress != null) {
+                      IconButton(onClick = { onDeletePartyAddress(addr) }) {
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove Address")
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (selectedDetailTab == 2) {
+      item {
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
           shape = RoundedCornerShape(16.dp),
@@ -487,7 +571,9 @@ fun PartyDetailScreen(
           }
         }
       }
+      }
 
+      if (selectedDetailTab == 3) {
       item {
         val myCustomRates = remember(partyItemPrices, party.id) {
           partyItemPrices.filter { it.partyId == party.id }
@@ -546,28 +632,48 @@ fun PartyDetailScreen(
           }
         }
       }
+      }
 
+      if (selectedDetailTab == 0 || selectedDetailTab == 1) {
       item {
-        Row(
-          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            if (showRunningLedger) "${strings.runningBalanceLabel} (${ledgerRows.size})" else "Ledger Timeline (${timeline.size})",
-            style = MaterialTheme.typography.titleMedium,
-          )
-          FilterChip(
-            selected = showRunningLedger,
-            onClick = { showRunningLedger = !showRunningLedger },
-            label = { Text(if (showRunningLedger) strings.runningBalanceLabel else "Cards") },
-            modifier = Modifier.testTag("toggle_running_ledger_chip"),
-          )
+        Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+              ReportDateRangePreset.ALL to "All Time",
+              ReportDateRangePreset.THIS_MONTH to "This Month",
+              ReportDateRangePreset.LAST_MONTH to "Last Month",
+              ReportDateRangePreset.THIS_QUARTER to "This Quarter",
+            ).forEach { (preset, label) ->
+              FilterChip(
+                selected = ledgerDatePreset == preset,
+                onClick = { ledgerDatePreset = preset },
+                label = { Text(label) },
+              )
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              if (selectedDetailTab == 0 && showRunningLedger) "${strings.runningBalanceLabel} (${filteredLedgerRows.size})" else "Ledger Timeline (${timeline.size})",
+              style = MaterialTheme.typography.titleMedium,
+            )
+            FilterChip(
+              selected = showRunningLedger && selectedDetailTab == 0,
+              onClick = {
+                if (selectedDetailTab == 1) selectedDetailTab = 0 else showRunningLedger = !showRunningLedger
+              },
+              label = { Text(if (selectedDetailTab == 0 && showRunningLedger) strings.runningBalanceLabel else "Cards") },
+              modifier = Modifier.testTag("toggle_running_ledger_chip"),
+            )
+          }
         }
       }
 
-      if (showRunningLedger) {
-        items(ledgerRows.reversed(), key = { "bal_${it.id}_${it.voucherNo}" }) { row ->
+      if (selectedDetailTab == 0 && showRunningLedger) {
+        items(filteredLedgerRows.reversed(), key = { "bal_${it.id}_${it.voucherNo}" }) { row ->
           Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             shape = RoundedCornerShape(14.dp),
@@ -693,7 +799,44 @@ fun PartyDetailScreen(
           }
         }
       }
+      }
     }
+  }
+
+  if (showAddAddressDialog && onSavePartyAddress != null) {
+    var aLabel by remember { mutableStateOf("Warehouse / Branch") }
+    var aLine by remember { mutableStateOf("") }
+    var aCity by remember { mutableStateOf("") }
+    var aPin by remember { mutableStateOf("") }
+    var aState by remember { mutableStateOf(party.stateCode) }
+    var aDef by remember { mutableStateOf(myAddresses.isEmpty()) }
+    AlertDialog(
+      onDismissRequest = { showAddAddressDialog = false },
+      title = { Text("Add Delivery Address") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(value = aLabel, onValueChange = { aLabel = it }, label = { Text("Label (e.g. Branch 2)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = aLine, onValueChange = { aLine = it }, label = { Text("Street / Building Address *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = aCity, onValueChange = { aCity = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = aPin, onValueChange = { aPin = it }, label = { Text("Pincode") }, singleLine = true, modifier = Modifier.weight(1f))
+          }
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = aDef, onCheckedChange = { aDef = it })
+            Text("Set as default delivery address", style = MaterialTheme.typography.bodySmall)
+          }
+        }
+      },
+      confirmButton = {
+        Button(onClick = {
+          if (aLine.isNotBlank()) {
+            onSavePartyAddress(party.id, aLabel, aLine, aCity, aState, aPin, aDef)
+            showAddAddressDialog = false
+          }
+        }) { Text(strings.saveLabel) }
+      },
+      dismissButton = { TextButton(onClick = { showAddAddressDialog = false }) { Text(strings.cancelLabel) } },
+    )
   }
 
   if (showEditSheet) {

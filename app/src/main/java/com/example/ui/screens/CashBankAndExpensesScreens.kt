@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -35,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -56,6 +59,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -127,6 +131,8 @@ fun CashBankScreen(
   onDeleteAccount: ((BankAccountEntity) -> Unit)? = null,
   onUpdateChequeStatus: (paymentId: String, newStatus: String) -> Unit = { _, _ -> },
   onParseBankCsv: (String) -> List<BankStatementRow> = { emptyList() },
+  onAdjustBalance: ((BankAccountEntity, Long, String) -> Unit)? = null,
+  onLinkPaymentsToAccount: ((List<String>, String) -> Unit)? = null,
   onShowMessage: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -134,8 +140,13 @@ fun CashBankScreen(
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var showAddAccount by remember { mutableStateOf(false) }
   var editingAccount by remember { mutableStateOf<BankAccountEntity?>(null) }
+  var adjustingAccount by remember { mutableStateOf<BankAccountEntity?>(null) }
+  var showUnlinkedSheet by remember { mutableStateOf(false) }
   var showTxnSheet by remember { mutableStateOf(false) }
   var reconRows by remember { mutableStateOf<List<BankStatementRow>?>(null) }
+  val unlinkedPayments = remember(payments) {
+    payments.filter { !it.deleted && it.accountId.isBlank() && it.chequeStatus == "CLEARED" }
+  }
 
   val csvPickerLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -225,6 +236,14 @@ fun CashBankScreen(
                 Text("CSV Recon")
               }
             }
+            if (unlinkedPayments.isNotEmpty() && onLinkPaymentsToAccount != null && accounts.isNotEmpty()) {
+              OutlinedButton(
+                onClick = { showUnlinkedSheet = true },
+                modifier = Modifier.fillMaxWidth().testTag("link_unlinked_payments_btn"),
+              ) {
+                Text("Link ${unlinkedPayments.size} Unlinked Payment(s) to Account")
+              }
+            }
           }
         }
       }
@@ -268,6 +287,11 @@ fun CashBankScreen(
             Column(horizontalAlignment = Alignment.End) {
               Text(GstCalculator.formatInr(acc.currentBalancePaise), style = TabularMoneyMedium)
               Row {
+                if (onAdjustBalance != null) {
+                  TextButton(onClick = { adjustingAccount = acc }, modifier = Modifier.testTag("adjust_bal_${acc.aliasName}")) {
+                    Text("Adjust")
+                  }
+                }
                 if (onUpdateAccount != null) {
                   IconButton(onClick = { editingAccount = acc }) {
                     Icon(Icons.Filled.Edit, contentDescription = "Edit ${acc.aliasName}")
@@ -392,6 +416,65 @@ fun CashBankScreen(
     }
   }
 
+  adjustingAccount?.let { acc ->
+    var targetBalStr by remember { mutableStateOf(GstCalculator.paiseToPlainRupees(acc.currentBalancePaise)) }
+    var adjNote by remember { mutableStateOf("Balance Reconciliation") }
+    AlertDialog(
+      onDismissRequest = { adjustingAccount = null },
+      title = { Text("Adjust Balance • ${acc.aliasName}") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("Current: ${GstCalculator.formatInr(acc.currentBalancePaise)}", style = MaterialTheme.typography.bodySmall)
+          OutlinedTextField(
+            value = targetBalStr,
+            onValueChange = { targetBalStr = it },
+            label = { Text("Actual Closing Balance (₹)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("adjust_account_balance_input"),
+          )
+          OutlinedTextField(value = adjNote, onValueChange = { adjNote = it }, label = { Text("Reason / Note") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+      },
+      confirmButton = {
+        Button(onClick = {
+          onAdjustBalance?.invoke(acc, GstCalculator.parseRupeesToPaise(targetBalStr), adjNote)
+          adjustingAccount = null
+        }, modifier = Modifier.testTag("confirm_adjust_account_btn")) { Text("Update Balance") }
+      },
+      dismissButton = { TextButton(onClick = { adjustingAccount = null }) { Text("Cancel") } },
+    )
+  }
+
+  if (showUnlinkedSheet && onLinkPaymentsToAccount != null && accounts.isNotEmpty()) {
+    val pickedPayIds = remember { mutableStateListOf<String>().apply { addAll(unlinkedPayments.map { it.id }) } }
+    var targetAccId by remember { mutableStateOf(accounts.first().id) }
+    ModalBottomSheet(onDismissRequest = { showUnlinkedSheet = false }) {
+      Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Link Unlinked Payments (${unlinkedPayments.size})", style = MaterialTheme.typography.titleLarge)
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          accounts.forEach { a -> FilterChip(selected = targetAccId == a.id, onClick = { targetAccId = a.id }, label = { Text(a.aliasName) }) }
+        }
+        LazyColumn(modifier = Modifier.height(220.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          items(unlinkedPayments, key = { it.id }) { pay ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Text("${pay.partyName} • ${pay.paymentMode}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+              Text(GstCalculator.formatInr(pay.amountPaise), style = TabularMoneyMedium)
+            }
+          }
+        }
+        Button(
+          onClick = {
+            onLinkPaymentsToAccount(pickedPayIds.toList(), targetAccId)
+            showUnlinkedSheet = false
+          },
+          modifier = Modifier.fillMaxWidth(),
+        ) { Text("Link All to Account") }
+        Spacer(modifier = Modifier.height(12.dp))
+      }
+    }
+  }
+
   if (showAddAccount || editingAccount != null) {
     val editTarget = editingAccount
     AddBankAccountSheet(
@@ -474,6 +557,8 @@ private fun AddBankAccountSheet(
     )
   }
   var lookupMsg by remember { mutableStateOf<String?>(null) }
+  var lookupIsError by remember { mutableStateOf(false) }
+  var isLookingUpIfsc by remember { mutableStateOf(false) }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
     Column(
@@ -502,26 +587,52 @@ private fun AddBankAccountSheet(
             modifier = Modifier.weight(1f),
           )
           OutlinedButton(
+            enabled = !isLookingUpIfsc,
             onClick = {
+              val cleanIfsc = ifsc.trim().uppercase()
+              if (cleanIfsc.length != 11) {
+                lookupIsError = true
+                lookupMsg = "Enter valid 11-character IFSC (e.g. HDFC0001234)"
+                return@OutlinedButton
+              }
+              isLookingUpIfsc = true
+              lookupIsError = false
+              lookupMsg = null
               scope.launch {
-                FreePublicApis.lookupIfsc(ifsc).fold(
+                FreePublicApis.lookupIfsc(cleanIfsc).fold(
                   onSuccess = {
+                    isLookingUpIfsc = false
+                    lookupIsError = false
                     bankName = it.bankName
                     branchName = it.branch
                     if (aliasName.isBlank()) aliasName = "${it.bankName} (${it.city})"
                     lookupMsg = "Verified: ${it.bankName}, ${it.branch}"
                   },
-                  onFailure = { lookupMsg = it.message ?: "Lookup failed" },
+                  onFailure = {
+                    isLookingUpIfsc = false
+                    lookupIsError = true
+                    lookupMsg = it.message ?: "Lookup failed. Check connection or enter bank manually."
+                  },
                 )
               }
             },
           ) {
-            Icon(Icons.Filled.Search, contentDescription = null)
+            if (isLookingUpIfsc) {
+              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+              Icon(Icons.Filled.Search, contentDescription = null)
+            }
             Spacer(modifier = Modifier.padding(2.dp))
-            Text("IFSC")
+            Text(if (isLookingUpIfsc) "..." else "IFSC")
           }
         }
-        lookupMsg?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+        lookupMsg?.let {
+          Text(
+            it,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (lookupIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+          )
+        }
         OutlinedTextField(value = bankName, onValueChange = { bankName = it }, label = { Text("Bank / Lender Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = branchName, onValueChange = { branchName = it }, label = { Text("Branch") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = accountNo, onValueChange = { accountNo = it }, label = { Text("Account / Loan No") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -621,11 +732,26 @@ fun ExpensesScreen(
   onDeleteExpense: (ExpenseEntity) -> Unit,
   savedCategories: List<CategoryEntity> = emptyList(),
   onCreateCategory: ((String) -> Unit)? = null,
+  expenseLines: List<com.example.data.local.ExpenseLineEntity> = emptyList(),
+  business: BusinessEntity? = null,
+  onSaveExpenseWithLines: ((
+    categoryName: String,
+    partyName: String,
+    paymentMode: String,
+    accountId: String,
+    flatAmountPaise: Long,
+    gstRateBps: Int,
+    notes: String,
+    lines: List<Triple<String, Long, Long>>,
+  ) -> Unit)? = null,
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
+  val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var showAdd by remember { mutableStateOf(false) }
+  var detailExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
+  var pendingDeleteExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
   var selectedCatFilter by remember { mutableStateOf("ALL") }
 
   val totalExp = remember(expenses) { expenses.sumOf { it.amountPaise } }
@@ -689,7 +815,7 @@ fun ExpensesScreen(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
           shape = RoundedCornerShape(14.dp),
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { detailExpense = exp },
         ) {
           Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -705,7 +831,7 @@ fun ExpensesScreen(
               Text(GstCalculator.formatInr(exp.amountPaise), style = TabularMoneyMedium, color = ledgerColors.pay)
               if (exp.gstPaise > 0) Text("Incl. GST ${GstCalculator.formatInr(exp.gstPaise)}", style = MaterialTheme.typography.labelSmall)
             }
-            IconButton(onClick = { onDeleteExpense(exp) }) {
+            IconButton(onClick = { pendingDeleteExpense = exp }) {
               Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Expense")
             }
           }
@@ -725,6 +851,7 @@ fun ExpensesScreen(
     var accountId by remember { mutableStateOf(accounts.firstOrNull()?.id ?: "") }
     var notes by remember { mutableStateOf("") }
     var showCreateExpCat by remember { mutableStateOf(false) }
+    val draftLines = remember { mutableStateListOf<Triple<String, String, String>>() } // name, qty, rate
 
     ModalBottomSheet(onDismissRequest = { showAdd = false }) {
       Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -741,7 +868,22 @@ fun ExpensesScreen(
           }
         }
         OutlinedTextField(value = categoryName, onValueChange = { categoryName = it }, label = { Text("Category *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = amountStr, onValueChange = { amountStr = it }, label = { Text("Total Amount (₹) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (onSaveExpenseWithLines != null) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Itemized Lines (${draftLines.size})", style = MaterialTheme.typography.labelLarge)
+            TextButton(onClick = { draftLines.add(Triple("", "1", "")) }, modifier = Modifier.testTag("add_expense_line_btn")) {
+              Text("+ Add Item Line")
+            }
+          }
+          draftLines.forEachIndexed { idx, row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+              OutlinedTextField(value = row.first, onValueChange = { draftLines[idx] = row.copy(first = it) }, label = { Text("Item") }, singleLine = true, modifier = Modifier.weight(1.4f))
+              OutlinedTextField(value = row.second, onValueChange = { draftLines[idx] = row.copy(second = it) }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(0.7f))
+              OutlinedTextField(value = row.third, onValueChange = { draftLines[idx] = row.copy(third = it) }, label = { Text("Rate ₹") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(0.9f))
+            }
+          }
+        }
+        OutlinedTextField(value = amountStr, onValueChange = { amountStr = it }, label = { Text(if (draftLines.isEmpty()) "Total Amount (₹) *" else "Flat Override (Optional ₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           listOf(0, 500, 1200, 1800, 2800).forEach { bps ->
             FilterChip(selected = gstBps == bps, onClick = { gstBps = bps }, label = { Text("GST ${bps / 100}%") })
@@ -762,7 +904,15 @@ fun ExpensesScreen(
         OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Button(
           onClick = {
-            onSaveExpense(categoryName, partyName, mode, accountId, GstCalculator.parseRupeesToPaise(amountStr), gstBps, notes)
+            if (onSaveExpenseWithLines != null && draftLines.isNotEmpty()) {
+              val parsedLines = draftLines.mapNotNull { (nm, q, r) ->
+                if (nm.isBlank()) null
+                else Triple(nm, GstCalculator.parseQtyToMilli(q).coerceAtLeast(1000L), GstCalculator.parseRupeesToPaise(r))
+              }
+              onSaveExpenseWithLines(categoryName, partyName, mode, accountId, GstCalculator.parseRupeesToPaise(amountStr), gstBps, notes, parsedLines)
+            } else {
+              onSaveExpense(categoryName, partyName, mode, accountId, GstCalculator.parseRupeesToPaise(amountStr), gstBps, notes)
+            }
             showAdd = false
           },
           modifier = Modifier.fillMaxWidth(),
@@ -803,5 +953,54 @@ fun ExpensesScreen(
         },
       )
     }
+  }
+
+  detailExpense?.let { exp ->
+    val linesForExp = remember(expenseLines, exp.id) {
+      expenseLines.filter { it.expenseId == exp.id && !it.deleted }
+    }
+    ModalBottomSheet(onDismissRequest = { detailExpense = null }) {
+      Column(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("${exp.categoryName} • ${exp.expenseNumber}", style = MaterialTheme.typography.titleLarge)
+        Text("${dateFmt.format(Date(exp.expenseDateMs))} • ${exp.paymentMode}${if (exp.partyName.isNotBlank()) " • ${exp.partyName}" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Total: ${GstCalculator.formatInr(exp.amountPaise)} (GST ITC: ${GstCalculator.formatInr(exp.gstPaise)})", style = TabularMoneyMedium, color = ledgerColors.pay)
+        if (linesForExp.isNotEmpty()) {
+          Text("Itemized Particulars (${linesForExp.size})", style = MaterialTheme.typography.titleSmall)
+          linesForExp.forEach { l ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+              Text("${l.itemName} (${GstCalculator.formatQty(l.qtyMilli)} x ${GstCalculator.formatInr(l.ratePaise)})", style = MaterialTheme.typography.bodySmall)
+              Text(GstCalculator.formatInr(l.amountPaise), style = TabularMoneyMedium)
+            }
+          }
+        }
+        if (exp.notes.isNotBlank()) Text("Notes: ${exp.notes}", style = MaterialTheme.typography.bodySmall)
+        if (business != null) {
+          Button(
+            onClick = { InvoicePdfGenerator.generateAndShareExpenseVoucherPdf(context, business, exp, linesForExp) },
+            modifier = Modifier.fillMaxWidth(),
+          ) { Text("Share Expense Voucher PDF") }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+      }
+    }
+  }
+
+  pendingDeleteExpense?.let { exp ->
+    AlertDialog(
+      onDismissRequest = { pendingDeleteExpense = null },
+      title = { Text("Delete Expense?") },
+      text = { Text("Delete ${exp.categoryName} (${GstCalculator.formatInr(exp.amountPaise)})? Linked cash/bank adjustment will be reversed.") },
+      confirmButton = {
+        Button(
+          onClick = {
+            onDeleteExpense(exp)
+            pendingDeleteExpense = null
+          },
+        ) { Text("Delete") }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingDeleteExpense = null }) { Text("Cancel") }
+      },
+    )
   }
 }

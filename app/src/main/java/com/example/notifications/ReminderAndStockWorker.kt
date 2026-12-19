@@ -29,6 +29,8 @@ import com.example.domain.RecurringScheduleHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.first
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 object NotificationHelper {
@@ -38,6 +40,8 @@ object NotificationHelper {
   private const val NOTIFICATION_ID_EXPIRY = 1003
   private const val NOTIFICATION_ID_OVERDUE = 1004
   private const val NOTIFICATION_ID_RECURRING = 1005
+  private const val NOTIFICATION_ID_DAILY_SUMMARY = 1006
+  private const val NOTIFICATION_ID_STAFF_REMINDER = 1007
 
   fun hasNotificationPermission(context: Context): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -121,6 +125,24 @@ object NotificationHelper {
     if (count <= 0) return
     postAlert(context, NOTIFICATION_ID_RECURRING, "Recurring Invoices Issued", "$count scheduled recurring invoice(s) generated automatically.")
   }
+
+  fun showDailySummaryAlert(context: Context, overdueCount: Int, dueFollowups: Int) {
+    postAlert(
+      context,
+      NOTIFICATION_ID_DAILY_SUMMARY,
+      "Karobar Daily Digest",
+      "Pending checks: $overdueCount overdue bills, $dueFollowups follow-up reminders.",
+    )
+  }
+
+  fun showStaffAttendanceAlert(context: Context) {
+    postAlert(
+      context,
+      NOTIFICATION_ID_STAFF_REMINDER,
+      "Staff Attendance Reminder",
+      "Don't forget to mark today's staff attendance & overtime in Karobar.",
+    )
+  }
 }
 
 class ReminderAndStockWorker(
@@ -158,13 +180,27 @@ class ReminderAndStockWorker(
           itemNamesPreview = expiring.take(3).joinToString(", ") { it.name },
         )
       }
+      val prefs = UserPreferences(applicationContext)
+      val overdueEnabled = prefs.overdueAlertsEnabled.first()
+      val dailySummaryOn = prefs.dailySummaryEnabled.first()
+      val staffReminderOn = prefs.staffReminderEnabled.first()
+
       val overdue = dao.getOverdueInvoices(now)
-      if (overdue.isNotEmpty()) {
+      if (overdueEnabled && overdue.isNotEmpty()) {
         NotificationHelper.showOverdueAlert(
           context = applicationContext,
           count = overdue.size,
           partyPreview = overdue.first().partyName,
         )
+      }
+      if (dailySummaryOn && (overdue.isNotEmpty() || dueReminders.isNotEmpty())) {
+        NotificationHelper.showDailySummaryAlert(applicationContext, overdue.size, dueReminders.size)
+      }
+      if (staffReminderOn) {
+        val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (hr >= 9) {
+          NotificationHelper.showStaffAttendanceAlert(applicationContext)
+        }
       }
       val issued = RecurringScheduleHelper.processDueTemplates(dao, now)
       if (issued > 0) {

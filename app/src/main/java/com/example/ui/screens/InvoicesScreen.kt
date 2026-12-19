@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
@@ -40,7 +41,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.local.ExpenseEntity
 import com.example.data.local.InvoiceWithLines
+import com.example.data.local.PaymentEntity
+import com.example.data.local.StaffMemberEntity
 import com.example.domain.GstCalculator
 import com.example.domain.VoucherType
 import com.example.ui.AppLocalization
@@ -61,24 +65,64 @@ fun InvoicesScreen(
   contentPadding: PaddingValues,
   onOpenRecycleBin: () -> Unit = {},
   strings: AppStrings = AppLocalization.forLang("en"),
+  payments: List<PaymentEntity> = emptyList(),
+  expenses: List<ExpenseEntity> = emptyList(),
+  staffMembers: List<StaffMemberEntity> = emptyList(),
+  onOpenExpenses: (() -> Unit)? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var query by remember { mutableStateOf("") }
   var statusFilter by remember { mutableStateOf("ALL") }
   var typeFilter by remember { mutableStateOf("ALL") }
+  var ledgerMode by remember { mutableStateOf("VOUCHERS") }
+  var selectedStaffId by remember { mutableStateOf("ALL") }
 
   val filtered =
-    remember(invoices, query, statusFilter, typeFilter) {
+    remember(invoices, query, statusFilter, typeFilter, selectedStaffId) {
       invoices.filter { item ->
         val inv = item.invoice
         val matchesQuery =
           query.isBlank() ||
             inv.partyName.contains(query, ignoreCase = true) ||
-            inv.invoiceNumber.contains(query, ignoreCase = true)
+            inv.invoiceNumber.contains(query, ignoreCase = true) ||
+            inv.createdByStaffName.contains(query, ignoreCase = true)
         val matchesStatus = statusFilter == "ALL" || inv.status == statusFilter
         val matchesType = typeFilter == "ALL" || inv.voucherType == typeFilter
-        matchesQuery && matchesStatus && matchesType
+        val matchesStaff = selectedStaffId == "ALL" || inv.createdByStaffId == selectedStaffId
+        matchesQuery && matchesStatus && matchesType && matchesStaff
+      }
+    }
+
+  val unifiedTxns =
+    remember(ledgerMode, filtered, payments, expenses, query, selectedStaffId) {
+      if (ledgerMode != "ALL_TXNS") {
+        emptyList()
+      } else {
+        buildList<Triple<Long, String, () -> Unit>> {
+          filtered.forEach { iw ->
+            val inv = iw.invoice
+            add(Triple(inv.invoiceDateMs, "INV|${inv.id}", { onOpenInvoice(inv.id) }))
+          }
+          if (selectedStaffId == "ALL") {
+            payments.filter { p ->
+              query.isBlank() ||
+                p.partyName.contains(query, true) ||
+                p.referenceNo.contains(query, true) ||
+                p.paymentMode.contains(query, true)
+            }.forEach { p ->
+              add(Triple(p.paymentDateMs, "PAY|${p.id}", {}))
+            }
+            expenses.filter { e ->
+              query.isBlank() ||
+                e.categoryName.contains(query, true) ||
+                e.partyName.contains(query, true) ||
+                e.notes.contains(query, true)
+            }.forEach { e ->
+              add(Triple(e.expenseDateMs, "EXP|${e.id}", { onOpenExpenses?.invoke() }))
+            }
+          }
+        }.sortedByDescending { it.first }
       }
     }
 
@@ -122,12 +166,46 @@ fun InvoicesScreen(
         OutlinedTextField(
           value = query,
           onValueChange = { query = it },
-          placeholder = { Text(strings.searchBillsHint) },
+          placeholder = { Text(if (ledgerMode == "ALL_TXNS") "Search bills, payments & expenses..." else strings.searchBillsHint) },
           leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+          trailingIcon = {
+            if (query.isNotBlank()) {
+              IconButton(onClick = { query = "" }, modifier = Modifier.testTag("clear_invoices_search_btn")) {
+                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+              }
+            }
+          },
           singleLine = true,
           shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth().testTag("search_invoices_input"),
         )
+
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          FilterChip(
+            selected = ledgerMode == "VOUCHERS",
+            onClick = { ledgerMode = "VOUCHERS" },
+            label = { Text("Vouchers (${filtered.size})") },
+            modifier = Modifier.testTag("ledger_mode_vouchers"),
+          )
+          FilterChip(
+            selected = ledgerMode == "ALL_TXNS",
+            onClick = { ledgerMode = "ALL_TXNS" },
+            label = { Text("All Txns (${invoices.size + payments.size + expenses.size})") },
+            modifier = Modifier.testTag("ledger_mode_all_txns"),
+          )
+          if (staffMembers.isNotEmpty()) {
+            staffMembers.forEach { st ->
+              FilterChip(
+                selected = selectedStaffId == st.id,
+                onClick = { selectedStaffId = if (selectedStaffId == st.id) "ALL" else st.id },
+                label = { Text("Staff: ${st.name}") },
+              )
+            }
+          }
+        }
 
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -169,13 +247,123 @@ fun InvoicesScreen(
       }
     }
 
-    if (filtered.isEmpty()) {
+    if (ledgerMode == "ALL_TXNS") {
+      if (unifiedTxns.isEmpty()) {
+        item {
+          EmptyLedgerCard(
+            title = "No matching transactions",
+            subtitle = "Bills, payments, and expenses will appear together in this chronological timeline.",
+            actionLabel = strings.createBill,
+            onAction = onCreateInvoice,
+            modifier = Modifier.widthIn(max = 720.dp),
+          )
+        }
+      } else {
+        items(unifiedTxns, key = { it.second }) { (_, keyToken, clickAction) ->
+          val parts = keyToken.split("|", limit = 2)
+          val kind = parts[0]
+          val rawId = parts[1]
+          when (kind) {
+            "INV" -> {
+              val item = filtered.firstOrNull { it.invoice.id == rawId }
+              if (item != null) {
+                val inv = item.invoice
+                Card(
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                  shape = RoundedCornerShape(14.dp),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { clickAction() },
+                ) {
+                  Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text("${VoucherType.fromCode(inv.voucherType).shortLabel} • ${inv.partyName}", style = MaterialTheme.typography.titleSmall)
+                      Text(
+                        "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))}${if (inv.createdByStaffName.isNotBlank()) " • by ${inv.createdByStaffName}" else ""}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                      Text(GstCalculator.formatInr(inv.grandTotalPaise), style = TabularMoneyMedium)
+                      InvoiceStatusPill(inv.status)
+                    }
+                  }
+                }
+              }
+            }
+            "PAY" -> {
+              val p = payments.firstOrNull { it.id == rawId }
+              if (p != null) {
+                Card(
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                  shape = RoundedCornerShape(14.dp),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+                ) {
+                  Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        "${if (p.direction == "IN") "Payment In" else "Payment Out"} • ${p.partyName}",
+                        style = MaterialTheme.typography.titleSmall,
+                      )
+                      Text(
+                        "${p.referenceNo.ifBlank { p.paymentMode }} • ${dateFmt.format(Date(p.paymentDateMs))}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                    Text(
+                      (if (p.direction == "IN") "+ " else "- ") + GstCalculator.formatInr(p.amountPaise),
+                      style = TabularMoneyMedium,
+                      color = if (p.direction == "IN") ledgerColors.collect else ledgerColors.pay,
+                    )
+                  }
+                }
+              }
+            }
+            else -> {
+              val e = expenses.firstOrNull { it.id == rawId }
+              if (e != null) {
+                Card(
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                  shape = RoundedCornerShape(14.dp),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { clickAction() },
+                ) {
+                  Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text("Expense • ${e.categoryName}", style = MaterialTheme.typography.titleSmall)
+                      Text(
+                        "${e.partyName.ifBlank { e.paymentMode }} • ${dateFmt.format(Date(e.expenseDateMs))}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                    Text("- ${GstCalculator.formatInr(e.amountPaise)}", style = TabularMoneyMedium, color = ledgerColors.pay)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } else if (filtered.isEmpty()) {
+      val hasActiveFilters = query.isNotBlank() || statusFilter != "ALL" || typeFilter != "ALL" || selectedStaffId != "ALL"
       item {
         EmptyLedgerCard(
           title = if (invoices.isEmpty()) strings.noBillsYet else "No matching invoices",
-          subtitle = "Create GST or Non-GST bills with instant CGST/SGST or IGST calculation and PDF export.",
-          actionLabel = strings.createBill,
-          onAction = onCreateInvoice,
+          subtitle = if (invoices.isNotEmpty() && hasActiveFilters) "No vouchers match your current search or filter chips." else "Create GST or Non-GST bills with instant CGST/SGST or IGST calculation and PDF export.",
+          actionLabel = if (invoices.isNotEmpty() && hasActiveFilters) "Clear Filters" else strings.createBill,
+          onAction = {
+            if (invoices.isNotEmpty() && hasActiveFilters) {
+              query = ""
+              statusFilter = "ALL"
+              typeFilter = "ALL"
+              selectedStaffId = "ALL"
+            } else {
+              onCreateInvoice()
+            }
+          },
           modifier = Modifier.widthIn(max = 720.dp),
         )
       }

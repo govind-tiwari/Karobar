@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +48,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.domain.IndianStates
+import com.example.domain.OfflineProductLibrary
+import com.example.domain.StarterProductTemplate
 import com.example.ui.components.IndianStatePicker
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,8 +87,9 @@ fun BusinessSetupScreen(
     terms: String,
     referredByCode: String,
   ) -> Unit)? = null,
+  onImportStarterCatalog: ((List<StarterProductTemplate>) -> Unit)? = null,
 ) {
-  var currentStep by remember { mutableIntStateOf(0) }
+  var currentStep by rememberSaveable { mutableIntStateOf(0) }
   var legalName by remember(existingBusiness) { mutableStateOf(existingBusiness?.legalName ?: "") }
   var tradeName by remember(existingBusiness) { mutableStateOf(existingBusiness?.tradeName ?: "") }
   var phone by remember(existingBusiness) { mutableStateOf(existingBusiness?.phone ?: "") }
@@ -113,6 +118,8 @@ fun BusinessSetupScreen(
   var referredByCode by remember(existingBusiness) {
     mutableStateOf(existingBusiness?.referredByCode ?: "")
   }
+  var selectedIndustry by remember { mutableStateOf("") }
+  var seedStarterCatalog by remember { mutableStateOf(true) }
   var showValidationError by remember { mutableStateOf(false) }
 
   val gstinInvalid = gstRegistered && gstin.isNotBlank() && !IndianStates.isValidGstin(gstin)
@@ -132,6 +139,12 @@ fun BusinessSetupScreen(
       return
     }
     val nextNum = nextNumberText.toLongOrNull()?.coerceAtLeast(1L) ?: 1L
+    if (existingBusiness == null && seedStarterCatalog && selectedIndustry.isNotBlank()) {
+      val templates = OfflineProductLibrary.forIndustry(selectedIndustry)
+      if (templates.isNotEmpty()) {
+        onImportStarterCatalog?.invoke(templates)
+      }
+    }
     if (onSaveWithReferral != null) {
       onSaveWithReferral(
         legalName,
@@ -424,6 +437,43 @@ fun BusinessSetupScreen(
                   maxLines = 3,
                   modifier = Modifier.fillMaxWidth(),
                 )
+
+                if (existingBusiness == null && onImportStarterCatalog != null) {
+                  Text("Business Category / Starter Catalogue (Optional)", style = MaterialTheme.typography.titleSmall)
+                  Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    FilterChip(
+                      selected = selectedIndustry.isBlank(),
+                      onClick = { selectedIndustry = "" },
+                      label = { Text("Empty Start") },
+                    )
+                    OfflineProductLibrary.industries.forEach { ind ->
+                      FilterChip(
+                        selected = selectedIndustry == ind,
+                        onClick = { selectedIndustry = ind },
+                        label = { Text(ind) },
+                      )
+                    }
+                  }
+                  if (selectedIndustry.isNotBlank()) {
+                    val count = OfflineProductLibrary.forIndustry(selectedIndustry).size
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Text(
+                        "Pre-seed $count $selectedIndustry items with HSN & GST",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                      )
+                      Switch(checked = seedStarterCatalog, onCheckedChange = { seedStarterCatalog = it })
+                    }
+                  }
+                }
               }
             }
           }

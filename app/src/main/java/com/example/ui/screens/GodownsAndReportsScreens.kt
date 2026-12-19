@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -83,7 +85,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class ReportDateRangePreset {
+internal enum class ReportDateRangePreset {
   ALL,
   TODAY,
   YESTERDAY,
@@ -96,7 +98,7 @@ private enum class ReportDateRangePreset {
   CUSTOM,
 }
 
-private fun resolveReportDateBounds(
+internal fun resolveReportDateBounds(
   preset: ReportDateRangePreset,
   customStartMs: Long?,
   customEndMs: Long?,
@@ -190,11 +192,15 @@ fun GodownsScreen(
   onBack: () -> Unit,
   onSaveGodown: (String, String) -> Unit,
   onTransferStock: (itemId: String, fromId: String, toId: String, qtyMilli: Long, remarks: String) -> Unit,
+  business: BusinessEntity? = null,
+  onBulkTransferStock: ((transfers: List<Pair<String, Long>>, fromId: String, toId: String, remarks: String) -> Unit)? = null,
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
+  val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH) }
   var showAddGodown by remember { mutableStateOf(false) }
   var showTransfer by remember { mutableStateOf(false) }
+  var showBulkTransfer by remember { mutableStateOf(false) }
 
   Scaffold(
     topBar = {
@@ -223,10 +229,20 @@ fun GodownsScreen(
     ) {
       if (godowns.size >= 2 && items.isNotEmpty()) {
         item {
-          Button(onClick = { showTransfer = true }, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-            Icon(Icons.Filled.SwapHoriz, contentDescription = null)
-            Spacer(modifier = Modifier.padding(4.dp))
-            Text(strings.transferStock)
+          Row(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { showTransfer = true }, modifier = Modifier.weight(1f)) {
+              Icon(Icons.Filled.SwapHoriz, contentDescription = null)
+              Spacer(modifier = Modifier.padding(4.dp))
+              Text(strings.transferStock)
+            }
+            if (onBulkTransferStock != null) {
+              OutlinedButton(
+                onClick = { showBulkTransfer = true },
+                modifier = Modifier.weight(1f).testTag("bulk_godown_transfer_btn"),
+              ) {
+                Text("Bulk Transfer & Slip")
+              }
+            }
           }
         }
       }
@@ -338,6 +354,76 @@ fun GodownsScreen(
       }
     }
   }
+
+  if (showBulkTransfer && onBulkTransferStock != null && godowns.size >= 2) {
+    var fromId by remember { mutableStateOf(godowns.first().id) }
+    var toId by remember { mutableStateOf(godowns[1].id) }
+    var remarks by remember { mutableStateOf("Warehouse Replenishment") }
+    val qtyMap = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    val productItems = remember(items) { items.filter { it.itemType == "PRODUCT" && !it.deleted } }
+    ModalBottomSheet(onDismissRequest = { showBulkTransfer = false }) {
+      Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Bulk Godown Transfer & Slip", style = MaterialTheme.typography.titleLarge)
+        Text("From Godown", style = MaterialTheme.typography.labelMedium)
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          godowns.forEach { g -> FilterChip(selected = fromId == g.id, onClick = { fromId = g.id }, label = { Text(g.name) }) }
+        }
+        Text("To Godown", style = MaterialTheme.typography.labelMedium)
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          godowns.filter { it.id != fromId }.forEach { g -> FilterChip(selected = toId == g.id, onClick = { toId = g.id }, label = { Text(g.name) }) }
+        }
+        OutlinedTextField(value = remarks, onValueChange = { remarks = it }, label = { Text("Transfer Remarks") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        productItems.take(15).forEach { prod ->
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(prod.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            OutlinedTextField(
+              value = qtyMap[prod.id] ?: "",
+              onValueChange = { qtyMap[prod.id] = it },
+              placeholder = { Text("0") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              modifier = Modifier.width(88.dp),
+            )
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Button(
+            onClick = {
+              val pairs = qtyMap.entries.mapNotNull { (id, s) ->
+                val q = GstCalculator.parseQtyToMilli(s)
+                if (q > 0L) id to q else null
+              }
+              if (pairs.isNotEmpty()) {
+                onBulkTransferStock(pairs, fromId, toId, remarks)
+                showBulkTransfer = false
+              }
+            },
+            modifier = Modifier.weight(1f),
+          ) { Text("Transfer All") }
+          if (business != null) {
+            OutlinedButton(
+              onClick = {
+                val slipRows = qtyMap.entries.mapNotNull { (id, s) ->
+                  val q = GstCalculator.parseQtyToMilli(s)
+                  if (q > 0L) {
+                    val nm = productItems.firstOrNull { it.id == id }?.name ?: "Item"
+                    Triple(nm, GstCalculator.formatQty(q), remarks)
+                  } else null
+                }
+                if (slipRows.isNotEmpty()) {
+                  val fromName = godowns.firstOrNull { it.id == fromId }?.name ?: "Source"
+                  val toName = godowns.firstOrNull { it.id == toId }?.name ?: "Destination"
+                  InvoicePdfGenerator.generateAndShareTransferSlipPdf(context, business, fromName, toName, slipRows)
+                }
+              },
+              modifier = Modifier.weight(1f),
+            ) { Text("Share Slip PDF") }
+          }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+      }
+    }
+  }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -352,6 +438,7 @@ fun ReportsScreen(
   bankAccounts: List<BankAccountEntity>,
   onBack: () -> Unit,
   onShowMessage: (String) -> Unit,
+  staffMembers: List<com.example.data.local.StaffMemberEntity> = emptyList(),
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
   val context = LocalContext.current
@@ -379,6 +466,7 @@ fun ReportsScreen(
   var customStartMs by remember { mutableStateOf<Long?>(null) }
   var customEndMs by remember { mutableStateOf<Long?>(null) }
   var showCustomDateDialog by remember { mutableStateOf(false) }
+  var staffFilterId by remember { mutableStateOf("ALL") }
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
 
   val (rangeStartMs, rangeEndMs) =
@@ -387,10 +475,12 @@ fun ReportsScreen(
     }
 
   val filteredInvoices =
-    remember(invoices, rangeStartMs, rangeEndMs) {
+    remember(invoices, rangeStartMs, rangeEndMs, staffFilterId) {
       invoices.filter { iw ->
         val dt = iw.invoice.invoiceDateMs
-        (rangeStartMs == null || dt >= rangeStartMs) && (rangeEndMs == null || dt <= rangeEndMs)
+        val dateOk = (rangeStartMs == null || dt >= rangeStartMs) && (rangeEndMs == null || dt <= rangeEndMs)
+        val staffOk = staffFilterId == "ALL" || iw.invoice.createdByStaffId == staffFilterId
+        dateOk && staffOk
       }
     }
   val filteredPayments =
@@ -928,6 +1018,16 @@ fun ReportsScreen(
           }
         }
         9 -> {
+          if (staffMembers.isNotEmpty()) {
+            item {
+              Row(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = staffFilterId == "ALL", onClick = { staffFilterId = "ALL" }, label = { Text("All Staff") })
+                staffMembers.filter { !it.deleted && it.active }.forEach { st ->
+                  FilterChip(selected = staffFilterId == st.id, onClick = { staffFilterId = st.id }, label = { Text(st.name) })
+                }
+              }
+            }
+          }
           item { Text("Daybook (${filteredInvoices.size} bills, ${filteredPayments.size} payments, ${filteredExpenses.size} expenses)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(filteredInvoices.take(35), key = { it.invoice.id }) { iw ->
             val i = iw.invoice

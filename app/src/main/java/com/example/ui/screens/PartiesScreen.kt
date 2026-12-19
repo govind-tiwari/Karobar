@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Search
@@ -81,6 +83,7 @@ import com.example.ocr.OnDeviceOcrAndVoiceParser
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
+import com.example.ui.components.DualFloatingActionBar
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSearchBar
@@ -175,6 +178,7 @@ fun PartiesScreen(
   var showSortSheet by remember { mutableStateOf(false) }
   var showAddSheet by remember(openAddSheetInitially) { mutableStateOf(openAddSheetInitially) }
   var showContactsSheet by remember { mutableStateOf(false) }
+  var showContactsDeniedDialog by remember { mutableStateOf(false) }
   var deviceContacts by remember { mutableStateOf<List<DeviceContactEntry>>(emptyList()) }
 
   val contactsPermissionLauncher =
@@ -185,7 +189,7 @@ fun PartiesScreen(
           showContactsSheet = true
         }
       } else {
-        onShowMessage("Contacts permission required to import phonebook parties")
+        showContactsDeniedDialog = true
       }
     }
 
@@ -227,12 +231,13 @@ fun PartiesScreen(
       }
     }
 
+  Box(modifier = Modifier.fillMaxSize()) {
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding =
       PaddingValues(
         top = contentPadding.calculateTopPadding() + 12.dp,
-        bottom = contentPadding.calculateBottomPadding() + 92.dp,
+        bottom = contentPadding.calculateBottomPadding() + 112.dp,
         start = 16.dp,
         end = 16.dp,
       ),
@@ -250,33 +255,8 @@ fun PartiesScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(strings.partiesTitle, style = MaterialTheme.typography.headlineSmall)
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IconButton(
-              onClick = {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
-                  PackageManager.PERMISSION_GRANTED
-                ) {
-                  scope.launch {
-                    deviceContacts = OnDeviceOcrAndVoiceParser.readDeviceContacts(context)
-                    showContactsSheet = true
-                  }
-                } else {
-                  contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                }
-              }
-            ) {
-              Icon(Icons.Filled.Contacts, contentDescription = "Import from Contacts")
-            }
-            IconButton(onClick = { csvPicker.launch("text/*") }) {
-              Icon(Icons.Filled.UploadFile, contentDescription = "Import Parties CSV")
-            }
-            FloatingActionButton(
-              onClick = { showAddSheet = true },
-              containerColor = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.testTag("add_party_fab"),
-            ) {
-              Icon(Icons.Filled.Add, contentDescription = strings.addParty)
-            }
+          IconButton(onClick = { csvPicker.launch("text/*") }) {
+            Icon(Icons.Filled.UploadFile, contentDescription = "Import Parties CSV")
           }
         }
 
@@ -284,6 +264,13 @@ fun PartiesScreen(
           query = query,
           onQueryChange = { query = it },
           placeholder = strings.searchPartiesHint,
+          trailingIcon = {
+            if (query.isNotBlank()) {
+              IconButton(onClick = { query = "" }, modifier = Modifier.testTag("clear_parties_search_btn")) {
+                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+              }
+            }
+          },
           modifier = Modifier.testTag("search_parties_input"),
         )
 
@@ -315,12 +302,21 @@ fun PartiesScreen(
     }
 
     if (filtered.isEmpty()) {
+      val hasActiveFilters = query.isNotBlank() || filter != "ALL" || categoryFilter != "ALL"
       item {
         EmptyLedgerCard(
           title = if (parties.isEmpty()) strings.noPartiesYet else "No matching parties",
-          subtitle = "Add customers and suppliers with their GSTIN and opening balance.",
-          actionLabel = strings.addParty,
-          onAction = { showAddSheet = true },
+          subtitle = if (parties.isNotEmpty() && hasActiveFilters) "No parties match your current search or filter chips." else "Add customers and suppliers with their GSTIN and opening balance.",
+          actionLabel = if (parties.isNotEmpty() && hasActiveFilters) "Clear Filters" else strings.addParty,
+          onAction = {
+            if (parties.isNotEmpty() && hasActiveFilters) {
+              query = ""
+              filter = "ALL"
+              categoryFilter = "ALL"
+            } else {
+              showAddSheet = true
+            }
+          },
           modifier = Modifier.widthIn(max = 720.dp),
         )
       }
@@ -418,6 +414,46 @@ fun PartiesScreen(
         }
       }
     }
+  }
+
+  DualFloatingActionBar(
+    secondaryLabel = "Import Contacts",
+    secondaryIcon = Icons.Filled.Contacts,
+    onSecondaryClick = {
+      if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+        scope.launch {
+          deviceContacts = OnDeviceOcrAndVoiceParser.readDeviceContacts(context)
+          showContactsSheet = true
+        }
+      } else {
+        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+      }
+    },
+    primaryLabel = strings.addParty,
+    primaryIcon = Icons.Filled.Add,
+    onPrimaryClick = { showAddSheet = true },
+    primaryTestTag = "add_party_fab",
+    modifier = Modifier
+      .align(Alignment.BottomCenter)
+      .padding(bottom = contentPadding.calculateBottomPadding() + 12.dp),
+  )
+  }
+
+  if (showContactsDeniedDialog) {
+    AlertDialog(
+      onDismissRequest = { showContactsDeniedDialog = false },
+      title = { Text("Contacts Permission Required") },
+      text = { Text("Allow Contacts access in App Settings to import customers and suppliers from your phonebook.") },
+      confirmButton = {
+        Button(onClick = {
+          showContactsDeniedDialog = false
+          com.example.ui.components.openAppPermissionSettings(context)
+        }) { Text("App Settings") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showContactsDeniedDialog = false }) { Text("Cancel") }
+      },
+    )
   }
 
   if (showSortSheet) {

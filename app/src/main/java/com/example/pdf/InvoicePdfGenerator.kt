@@ -28,6 +28,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class InvoiceRenderOptions(
+  val showHsn: Boolean = true,
+  val showBank: Boolean = true,
+  val showSignature: Boolean = true,
+  val showFreeQty: Boolean = false,
+  val includeBalanceDue: Boolean = true,
+)
+
 object InvoicePdfGenerator {
 
   fun generateAndShareInvoice(
@@ -37,10 +45,11 @@ object InvoicePdfGenerator {
     invoiceWithLines: InvoiceWithLines,
     themeOverride: InvoiceTheme? = null,
     thermalWidthMm: Int = 80,
+    options: InvoiceRenderOptions = InvoiceRenderOptions(),
   ): Result<Uri> {
     return try {
       val theme = themeOverride ?: InvoiceTheme.fromId(business.selectedThemeId)
-      val file = generatePdfFile(context, business, party, invoiceWithLines, theme, thermalWidthMm)
+      val file = generatePdfFile(context, business, party, invoiceWithLines, theme, thermalWidthMm, options)
       val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
       val vType = VoucherType.fromCode(invoiceWithLines.invoice.voucherType)
       val shareIntent =
@@ -169,6 +178,7 @@ object InvoicePdfGenerator {
     invoiceWithLines: InvoiceWithLines,
     theme: InvoiceTheme = InvoiceTheme.fromId(business.selectedThemeId),
     thermalWidthMm: Int = 80,
+    options: InvoiceRenderOptions = InvoiceRenderOptions(),
   ): File {
     val inv = invoiceWithLines.invoice
     val (pageW, pageH) = resolvePageDimensions(theme, thermalWidthMm)
@@ -193,6 +203,7 @@ object InvoicePdfGenerator {
         isLastPage = pageIndex == lineChunks.lastIndex,
         pageNumber = pageIndex + 1,
         totalPages = lineChunks.size,
+        options = options,
       )
       doc.finishPage(page)
     }
@@ -484,6 +495,7 @@ object InvoicePdfGenerator {
     isLastPage: Boolean,
     pageNumber: Int,
     totalPages: Int,
+    options: InvoiceRenderOptions = InvoiceRenderOptions(),
   ) {
     val inv = data.invoice
     val dateFmt = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
@@ -658,13 +670,13 @@ object InvoicePdfGenerator {
 
     for (line in chunkLines) {
       val nameLabel =
-        if (line.hsnSac.isNotBlank() && !theme.isThermal && (theme == InvoiceTheme.ADVANCED_GST || theme == InvoiceTheme.ADVANCED_GST_A5 || theme == InvoiceTheme.TALLY)) {
+        if (options.showHsn && line.hsnSac.isNotBlank() && !theme.isThermal) {
           "${line.name.take(24)} (${line.hsnSac})"
         } else {
           line.name.take(if (theme.isThermal) (if (pageW < 200) 13 else 18) else 28)
         }
       canvas.drawText(nameLabel, colItem, y, bodyPaint)
-      val qtyTxt = GstCalculator.formatQty(line.qtyMilli) + if (line.freeQtyMilli > 0L) "+${GstCalculator.formatQty(line.freeQtyMilli)}" else ""
+      val qtyTxt = GstCalculator.formatQty(line.qtyMilli) + if (options.showFreeQty && line.freeQtyMilli > 0L) "+${GstCalculator.formatQty(line.freeQtyMilli)}F" else ""
       canvas.drawText("$qtyTxt ${line.unit.take(4)}", colQty, y, bodyPaint)
       if (!theme.isThermal) {
         canvas.drawText(GstCalculator.paiseToPlainRupees(line.ratePaise), colRate, y, bodyPaint)
@@ -719,7 +731,9 @@ object InvoicePdfGenerator {
       }
       if (inv.paidPaise > 0) drawSummaryRow("Paid", GstCalculator.formatInr(inv.paidPaise))
       val due = (inv.grandTotalPaise - inv.paidPaise).coerceAtLeast(0L)
-      drawSummaryRow("Balance Due", GstCalculator.formatInr(due), bold = true)
+      if (options.includeBalanceDue) {
+        drawSummaryRow("Balance Due", GstCalculator.formatInr(due), bold = true)
+      }
 
       if (inv.ewayBillNo.isNotBlank() && !theme.isThermal) {
         y += 4f
@@ -733,7 +747,7 @@ object InvoicePdfGenerator {
         y += 14f * scale
 
         val qrStartY = y
-        if (business.upiId.isNotBlank() && due > 0L) {
+        if (options.showBank && business.upiId.isNotBlank() && due > 0L) {
           val upiUri = QrAndBarcodeHelper.buildUpiPaymentUri(business.upiId, business.legalName, due, inv.invoiceNumber)
           val qrBmp = QrAndBarcodeHelper.generateQrBitmap(upiUri, 140)
           if (qrBmp != null) {
@@ -743,19 +757,21 @@ object InvoicePdfGenerator {
           }
         }
 
-        if (business.signaturePath.isNotBlank()) {
-          val sigFile = File(business.signaturePath)
-          if (sigFile.exists()) {
-            val sigBmp = BitmapFactory.decodeFile(sigFile.absolutePath)
-            if (sigBmp != null) {
-              canvas.drawBitmap(sigBmp, null, RectF(rightX - 95f, qrStartY, rightX, qrStartY + 38f), null)
+        if (options.showSignature) {
+          if (business.signaturePath.isNotBlank()) {
+            val sigFile = File(business.signaturePath)
+            if (sigFile.exists()) {
+              val sigBmp = BitmapFactory.decodeFile(sigFile.absolutePath)
+              if (sigBmp != null) {
+                canvas.drawBitmap(sigBmp, null, RectF(rightX - 95f, qrStartY, rightX, qrStartY + 38f), null)
+              }
             }
           }
+          mutedPaint.textAlign = Paint.Align.RIGHT
+          canvas.drawText("For ${business.legalName}", rightX, qrStartY + 48f, mutedPaint)
+          canvas.drawText("Authorized Signatory", rightX, qrStartY + 58f, mutedPaint)
+          mutedPaint.textAlign = Paint.Align.LEFT
         }
-        mutedPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("For ${business.legalName}", rightX, qrStartY + 48f, mutedPaint)
-        canvas.drawText("Authorized Signatory", rightX, qrStartY + 58f, mutedPaint)
-        mutedPaint.textAlign = Paint.Align.LEFT
 
         if (business.termsAndConditions.isNotBlank()) {
           canvas.drawText("Terms: ${business.termsAndConditions.take(90)}", margin, pageH - margin - 14f, mutedPaint)
@@ -828,6 +844,47 @@ object InvoicePdfGenerator {
         listOf("Salary Paid", "Disbursed", GstCalculator.formatInr(salaryPaidPaise)),
         listOf("Net Balance Due", if (netPayablePaise >= 0L) "Payable" else "Advance Recoverable", GstCalculator.formatInr(netPayablePaise)),
       ),
+    )
+  }
+
+  fun generateAndShareTransferSlipPdf(
+    context: Context,
+    business: BusinessEntity,
+    fromGodownName: String,
+    toGodownName: String,
+    rows: List<Triple<String, String, String>>, // (Item, Qty, Remarks)
+  ): Result<Uri> {
+    return generateAndShareTabularReportPdf(
+      context = context,
+      fileName = "godown_transfer_${System.currentTimeMillis() % 100000}.pdf",
+      title = "STOCK TRANSFER CHALLAN • ${business.legalName}",
+      subtitle = "From: $fromGodownName -> To: $toGodownName",
+      headers = listOf("Item", "Quantity", "Remarks"),
+      rows = rows.map { listOf(it.first, it.second, it.third) },
+    )
+  }
+
+  fun generateAndShareExpenseVoucherPdf(
+    context: Context,
+    business: BusinessEntity,
+    expense: com.example.data.local.ExpenseEntity,
+    lines: List<com.example.data.local.ExpenseLineEntity>,
+  ): Result<Uri> {
+    val rows =
+      if (lines.isNotEmpty()) {
+        lines.map { l ->
+          listOf(l.itemName, GstCalculator.formatQty(l.qtyMilli), GstCalculator.formatInr(l.ratePaise), GstCalculator.formatInr(l.amountPaise))
+        }
+      } else {
+        listOf(listOf(expense.categoryName, "1", GstCalculator.formatInr(expense.amountPaise), GstCalculator.formatInr(expense.amountPaise)))
+      }
+    return generateAndShareTabularReportPdf(
+      context = context,
+      fileName = "expense_${expense.expenseNumber}.pdf",
+      title = "EXPENSE VOUCHER • ${expense.expenseNumber}",
+      subtitle = "${business.legalName} | Category: ${expense.categoryName} | Mode: ${expense.paymentMode} | GST ITC: ${GstCalculator.formatInr(expense.gstPaise)}",
+      headers = listOf("Particulars", "Qty", "Rate", "Amount"),
+      rows = rows,
     )
   }
 }

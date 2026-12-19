@@ -166,6 +166,8 @@ data class InvoiceEntity(
   val vehicleNo: String = "",
   val transporterName: String = "",
   val transportDistanceKm: Int = 0,
+  val createdByStaffId: String = "",
+  val createdByStaffName: String = "",
 )
 
 @Entity(
@@ -577,6 +579,68 @@ data class StaffSalaryPaymentEntity(
   val accountId: String = "",
   val paidAtMs: Long = System.currentTimeMillis(),
   val notes: String = "",
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
+)
+
+/** Multiple named delivery/billing addresses per party. */
+@Entity(
+  tableName = "party_addresses",
+  indices = [Index("businessId"), Index("partyId"), Index("userId")],
+)
+data class PartyAddressEntity(
+  @PrimaryKey val id: String,
+  val userId: String,
+  val businessId: String,
+  val partyId: String,
+  val label: String,
+  val addressLine: String,
+  val city: String = "",
+  val stateCode: String = "27",
+  val pincode: String = "",
+  val isDefault: Boolean = false,
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
+)
+
+/** Sub-item / size / color variants linked to a parent inventory item. */
+@Entity(
+  tableName = "item_variants",
+  indices = [Index("businessId"), Index("itemId"), Index("userId")],
+)
+data class ItemVariantEntity(
+  @PrimaryKey val id: String,
+  val userId: String,
+  val businessId: String,
+  val itemId: String,
+  val variantName: String,
+  val sku: String = "",
+  val barcodeValue: String = "",
+  val salePricePaise: Long = 0L,
+  val purchasePricePaise: Long = 0L,
+  val stockQtyMilli: Long = 0L,
+  val deleted: Boolean = false,
+  val syncStatus: String = SyncStatus.PENDING_UPSERT,
+  val clientUpdatedAtMs: Long = System.currentTimeMillis(),
+)
+
+/** Itemized line items attached to a business expense entry. */
+@Entity(
+  tableName = "expense_lines",
+  indices = [Index("businessId"), Index("expenseId"), Index("userId")],
+)
+data class ExpenseLineEntity(
+  @PrimaryKey val id: String,
+  val userId: String,
+  val businessId: String,
+  val expenseId: String,
+  val itemName: String,
+  val qtyMilli: Long = 1000L,
+  val ratePaise: Long = 0L,
+  val taxRateBps: Int = 0,
+  val amountPaise: Long = 0L,
   val deleted: Boolean = false,
   val syncStatus: String = SyncStatus.PENDING_UPSERT,
   val clientUpdatedAtMs: Long = System.currentTimeMillis(),

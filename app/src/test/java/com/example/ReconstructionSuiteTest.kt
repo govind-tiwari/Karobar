@@ -495,7 +495,7 @@ class ReconstructionSuiteTest {
 
     val migratedDb =
       Room.databaseBuilder(context, LekhaDatabase::class.java, dbName)
-        .addMigrations(LekhaDatabase.MIGRATION_1_2, LekhaDatabase.MIGRATION_2_3, LekhaDatabase.MIGRATION_3_4)
+        .addMigrations(LekhaDatabase.MIGRATION_1_2, LekhaDatabase.MIGRATION_2_3, LekhaDatabase.MIGRATION_3_4, LekhaDatabase.MIGRATION_4_5)
         .allowMainThreadQueries()
         .build()
     runBlocking {

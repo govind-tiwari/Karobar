@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,13 +46,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +81,7 @@ import com.example.domain.SupplyType
 import com.example.domain.VoucherType
 import com.example.pdf.EscPosThermalPrinter
 import com.example.pdf.InvoicePdfGenerator
+import com.example.pdf.InvoiceRenderOptions
 import com.example.pdf.QrAndBarcodeHelper
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
@@ -115,6 +120,7 @@ fun InvoiceDetailScreen(
   strings: AppStrings = AppLocalization.forLang("en"),
   payments: List<PaymentEntity> = emptyList(),
   bankAccounts: List<BankAccountEntity> = emptyList(),
+  invoiceRenderOptions: InvoiceRenderOptions = InvoiceRenderOptions(),
   onEditInvoice: (String) -> Unit = {},
   onDuplicateInvoice: (String) -> Unit = {},
   onRecordPaymentFull: ((
@@ -141,7 +147,14 @@ fun InvoiceDetailScreen(
   var showDeleteDialog by remember { mutableStateOf(false) }
   var showPaymentSheet by remember { mutableStateOf(false) }
   var showThemePicker by remember { mutableStateOf(false) }
+  var showShareConfigSheet by remember { mutableStateOf(false) }
+  var renderOptHsn by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.showHsn) }
+  var renderOptBank by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.showBank) }
+  var renderOptSign by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.showSignature) }
+  var renderOptFreeQty by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.showFreeQty) }
+  var renderOptBal by remember(invoiceRenderOptions) { mutableStateOf(invoiceRenderOptions.includeBalanceDue) }
   var showThermalDialog by remember { mutableStateOf(false) }
+  var showBtPermissionDialog by remember { mutableStateOf(false) }
   var pairedDevices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
 
   val btPermissionLauncher =
@@ -150,7 +163,7 @@ fun InvoiceDetailScreen(
         pairedDevices = EscPosThermalPrinter.getPairedDevices(context)
         showThermalDialog = true
       } else {
-        onShowMessage("Bluetooth permission needed for thermal printer")
+        showBtPermissionDialog = true
       }
     }
 
@@ -312,6 +325,7 @@ fun InvoiceDetailScreen(
                       party = party,
                       invoiceWithLines = invoiceWithLines,
                       thermalWidthMm = printerPaperWidthMm,
+                      options = invoiceRenderOptions,
                     )
                   if (res.isFailure) {
                     onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
@@ -348,6 +362,17 @@ fun InvoiceDetailScreen(
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
                 Text("Theme PDF")
               }
+              OutlinedButton(
+                onClick = { showShareConfigSheet = true },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("invoice_share_config_btn"),
+              ) {
+                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("Share Options")
+              }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               OutlinedButton(
                 onClick = {
                   if (Build.VERSION.SDK_INT >= 31 &&
@@ -656,6 +681,69 @@ fun InvoiceDetailScreen(
     )
   }
 
+  if (showShareConfigSheet) {
+    ModalBottomSheet(
+      onDismissRequest = { showShareConfigSheet = false },
+      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text("Share & PDF Field Options", style = MaterialTheme.typography.titleMedium)
+        Text(
+          "Toggle fields before sharing this ${voucherType.label} PDF.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        listOf(
+          Triple("Show HSN / SAC Code", renderOptHsn) { v: Boolean -> renderOptHsn = v },
+          Triple("Show Bank & UPI Details", renderOptBank) { v: Boolean -> renderOptBank = v },
+          Triple("Show Authorised Signature", renderOptSign) { v: Boolean -> renderOptSign = v },
+          Triple("Show Free Qty Column", renderOptFreeQty) { v: Boolean -> renderOptFreeQty = v },
+          Triple("Include Party Balance Due", renderOptBal) { v: Boolean -> renderOptBal = v },
+        ).forEach { (label, checked, onChange) ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = checked, onCheckedChange = onChange)
+          }
+        }
+        Button(
+          onClick = {
+            showShareConfigSheet = false
+            val opts =
+              InvoiceRenderOptions(
+                showHsn = renderOptHsn,
+                showBank = renderOptBank,
+                showSignature = renderOptSign,
+                showFreeQty = renderOptFreeQty,
+                includeBalanceDue = renderOptBal,
+              )
+            val res =
+              InvoicePdfGenerator.generateAndShareInvoice(
+                context = context,
+                business = business,
+                party = party,
+                invoiceWithLines = invoiceWithLines,
+                thermalWidthMm = printerPaperWidthMm,
+                options = opts,
+              )
+            if (res.isFailure) onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
+          },
+          modifier = Modifier.fillMaxWidth().testTag("share_custom_pdf_btn"),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Text("Share Custom PDF")
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+      }
+    }
+  }
+
   if (showThemePicker) {
     InvoiceThemePickerSheet(
       currentThemeId = business.selectedThemeId,
@@ -671,6 +759,7 @@ fun InvoiceDetailScreen(
             invoiceWithLines = invoiceWithLines,
             themeOverride = InvoiceTheme.fromId(tid),
             thermalWidthMm = printerPaperWidthMm,
+            options = invoiceRenderOptions,
           )
         if (res.isFailure) onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
       },
@@ -727,6 +816,23 @@ fun InvoiceDetailScreen(
         }
       },
       confirmButton = { TextButton(onClick = { showThermalDialog = false }) { Text("Close") } },
+    )
+  }
+
+  if (showBtPermissionDialog) {
+    AlertDialog(
+      onDismissRequest = { showBtPermissionDialog = false },
+      title = { Text("Bluetooth Permission Required") },
+      text = { Text("Nearby Devices / Bluetooth permission is needed to find paired ESC/POS thermal printers. Open App Settings to enable it or share the PDF instead.") },
+      confirmButton = {
+        Button(onClick = {
+          showBtPermissionDialog = false
+          com.example.ui.components.openAppPermissionSettings(context)
+        }) { Text("App Settings") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showBtPermissionDialog = false }) { Text("Cancel") }
+      },
     )
   }
 }

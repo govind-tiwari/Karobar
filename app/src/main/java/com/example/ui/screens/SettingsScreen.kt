@@ -835,8 +835,9 @@ fun SettingsScreen(
     }
 
     item {
+      var showSignOutConfirm by remember { mutableStateOf(false) }
       Button(
-        onClick = onSignOut,
+        onClick = { showSignOutConfirm = true },
         colors =
           ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -848,6 +849,33 @@ fun SettingsScreen(
         Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
         Spacer(modifier = Modifier.padding(horizontal = 6.dp))
         Text("Sign Out")
+      }
+      if (showSignOutConfirm) {
+        AlertDialog(
+          onDismissRequest = { showSignOutConfirm = false },
+          title = { Text("Sign Out of ${activeBusiness.legalName}?") },
+          text = {
+            Text(
+              if (pendingSyncCount > 0) {
+                "You still have $pendingSyncCount local change(s) pending cloud sync. Sync Now before signing out, or sign out anyway?"
+              } else {
+                "Your local database stays saved on this device, and you can sign back in anytime."
+              }
+            )
+          },
+          confirmButton = {
+            Button(
+              onClick = {
+                showSignOutConfirm = false
+                onSignOut()
+              },
+              modifier = Modifier.testTag("confirm_sign_out_btn"),
+            ) { Text("Sign Out") }
+          },
+          dismissButton = {
+            TextButton(onClick = { showSignOutConfirm = false }) { Text("Cancel") }
+          },
+        )
       }
     }
   }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ConfirmationNumber
@@ -88,9 +90,12 @@ import com.example.data.local.StockMovementEntity
 import com.example.domain.AppUnits
 import com.example.domain.GstCalculator
 import com.example.domain.OfflineHsnCatalog
+import com.example.domain.OfflineProductLibrary
+import com.example.domain.StarterProductTemplate
 import com.example.pdf.BarcodeLabelGenerator
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
+import com.example.ui.components.DualFloatingActionBar
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSearchBar
@@ -191,6 +196,7 @@ fun ItemsScreen(
   ) -> Unit)? = null,
   onBulkUpdateItems: ((itemIds: List<String>, taxRateBps: Int?, pricePctDelta: Double?) -> Unit)? = null,
   onOpenItemDetail: ((String) -> Unit)? = null,
+  onImportStarterTemplates: ((List<StarterProductTemplate>) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -199,6 +205,7 @@ fun ItemsScreen(
   var categoryFilter by remember { mutableStateOf("ALL") }
   var sortOrder by remember { mutableStateOf("NAME_ASC") }
   var showSortSheet by remember { mutableStateOf(false) }
+  var showStarterLibrarySheet by remember { mutableStateOf(false) }
   var quickAdjustTarget by remember { mutableStateOf<ItemEntity?>(null) }
   var editingItem by remember { mutableStateOf<ItemEntity?>(null) }
   var showEditor by remember(openAddSheetInitially) { mutableStateOf(openAddSheetInitially) }
@@ -251,12 +258,13 @@ fun ItemsScreen(
       }
     }
 
+  Box(modifier = Modifier.fillMaxSize()) {
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding =
       PaddingValues(
         top = contentPadding.calculateTopPadding() + 12.dp,
-        bottom = contentPadding.calculateBottomPadding() + 92.dp,
+        bottom = contentPadding.calculateBottomPadding() + 112.dp,
         start = 16.dp,
         end = 16.dp,
       ),
@@ -275,6 +283,14 @@ fun ItemsScreen(
         ) {
           Text(strings.itemsTitle, style = MaterialTheme.typography.headlineSmall)
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (onImportStarterTemplates != null) {
+              IconButton(
+                onClick = { showStarterLibrarySheet = true },
+                modifier = Modifier.testTag("open_starter_library_btn"),
+              ) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = "Starter Product Library")
+              }
+            }
             IconButton(onClick = {
               if (business != null && filtered.isNotEmpty()) {
                 val res = BarcodeLabelGenerator.generateAndShareBarcodeSheet(context, business, filtered)
@@ -285,24 +301,8 @@ fun ItemsScreen(
             }) {
               Icon(Icons.Filled.Print, contentDescription = "Print Barcode Labels")
             }
-            IconButton(onClick = {
-              bulkMode = !bulkMode
-              if (!bulkMode) selectedBulkIds.clear()
-            }, modifier = Modifier.testTag("toggle_bulk_items_btn")) {
-              Icon(Icons.Filled.Checklist, contentDescription = "Bulk Edit GST & Prices")
-            }
             IconButton(onClick = { csvPicker.launch("text/*") }) {
               Icon(Icons.Filled.UploadFile, contentDescription = "Import Items CSV")
-            }
-            FloatingActionButton(
-              onClick = {
-                editingItem = null
-                showEditor = true
-              },
-              containerColor = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.testTag("add_item_fab"),
-            ) {
-              Icon(Icons.Filled.Add, contentDescription = strings.addItem)
             }
           }
         }
@@ -514,6 +514,74 @@ fun ItemsScreen(
             }
           }
         }
+      }
+    }
+  }
+
+  DualFloatingActionBar(
+    secondaryLabel = if (bulkMode) "Exit Bulk (${selectedBulkIds.size})" else "Bulk Action",
+    secondaryIcon = Icons.Filled.Checklist,
+    onSecondaryClick = {
+      bulkMode = !bulkMode
+      if (!bulkMode) selectedBulkIds.clear()
+    },
+    primaryLabel = strings.addItem,
+    primaryIcon = Icons.Filled.Add,
+    onPrimaryClick = {
+      editingItem = null
+      showEditor = true
+    },
+    secondaryTestTag = "toggle_bulk_items_btn",
+    primaryTestTag = "add_item_fab",
+    modifier = Modifier
+      .align(Alignment.BottomCenter)
+      .padding(bottom = contentPadding.calculateBottomPadding() + 12.dp),
+  )
+  }
+
+  if (showStarterLibrarySheet && onImportStarterTemplates != null) {
+    var selectedIndustry by remember { mutableStateOf(OfflineProductLibrary.industries.first()) }
+    val industryItems = remember(selectedIndustry) { OfflineProductLibrary.forIndustry(selectedIndustry) }
+    val picked = remember(selectedIndustry) { mutableStateListOf<String>().apply { addAll(industryItems.map { it.name }) } }
+    ModalBottomSheet(
+      onDismissRequest = { showStarterLibrarySheet = false },
+      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Starter Product Library (Offline)", style = MaterialTheme.typography.titleLarge)
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OfflineProductLibrary.industries.forEach { ind ->
+            FlobizFilterChip(selected = selectedIndustry == ind, onClick = { selectedIndustry = ind }, label = ind)
+          }
+        }
+        LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          items(industryItems, key = { it.name }) { tmpl ->
+            val checked = picked.contains(tmpl.name)
+            Row(
+              modifier = Modifier.fillMaxWidth().clickable {
+                if (checked) picked.remove(tmpl.name) else picked.add(tmpl.name)
+              },
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Checkbox(checked = checked, onCheckedChange = {
+                if (it) { if (!picked.contains(tmpl.name)) picked.add(tmpl.name) } else picked.remove(tmpl.name)
+              })
+              Column(modifier = Modifier.weight(1f)) {
+                Text(tmpl.name, style = MaterialTheme.typography.titleSmall)
+                Text("HSN ${tmpl.hsnSac} • GST ${GstCalculator.formatTaxRate(tmpl.taxRateBps)} • ${GstCalculator.formatInr(tmpl.salePricePaise)}/${tmpl.unit}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            }
+          }
+        }
+        Button(
+          onClick = {
+            onImportStarterTemplates(industryItems.filter { picked.contains(it.name) })
+            showStarterLibrarySheet = false
+          },
+          enabled = picked.isNotEmpty(),
+          modifier = Modifier.fillMaxWidth().testTag("confirm_import_starter_library_btn"),
+        ) { Text("Add ${picked.size} Selected Item(s)") }
+        Spacer(modifier = Modifier.height(14.dp))
       }
     }
   }

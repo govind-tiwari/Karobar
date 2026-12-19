@@ -62,6 +62,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -156,6 +157,7 @@ const val ROUTE_STAFF_ATTENDANCE = "staff_attendance"
 const val ROUTE_LOYALTY = "loyalty"
 const val ROUTE_INVOICE_SETTINGS = "invoice_settings"
 const val ROUTE_GST_FINDER = "gst_finder"
+const val ROUTE_CA_EXPORT = "ca_export"
 
 private data class TopTabItem(
   val route: String,
@@ -207,7 +209,7 @@ fun LekhaRoot(
   val appLanguage by prefs.appLanguage.collectAsStateWithLifecycle(initialValue = "en")
   val biometricEnabled by prefs.biometricLockEnabled.collectAsStateWithLifecycle(initialValue = false)
   val strings = remember(appLanguage) { AppLocalization.forLang(appLanguage) }
-  var biometricUnlocked by remember { mutableStateOf(false) }
+  var biometricUnlocked by rememberSaveable { mutableStateOf(false) }
 
   val darkTheme =
     when (themeMode) {
@@ -335,6 +337,10 @@ private fun LekhaAuthenticatedShell(
   val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
   val staffAttendance by viewModel.staffAttendance.collectAsStateWithLifecycle()
   val staffSalaryPayments by viewModel.staffSalaryPayments.collectAsStateWithLifecycle()
+  val partyAddresses by viewModel.partyAddresses.collectAsStateWithLifecycle()
+  val itemVariants by viewModel.itemVariants.collectAsStateWithLifecycle()
+  val expenseLines by viewModel.expenseLines.collectAsStateWithLifecycle()
+  val voucherSequences by viewModel.voucherSequences.collectAsStateWithLifecycle()
   val overdueAlertsEnabled by viewModel.overdueAlertsEnabled.collectAsStateWithLifecycle()
   val dailySummaryEnabled by viewModel.dailySummaryEnabled.collectAsStateWithLifecycle()
   val staffReminderEnabled by viewModel.staffReminderEnabled.collectAsStateWithLifecycle()
@@ -352,7 +358,7 @@ private fun LekhaAuthenticatedShell(
   val syncState by viewModel.syncState.collectAsStateWithLifecycle()
   val lastSyncMs by viewModel.lastSyncMs.collectAsStateWithLifecycle()
   val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
-  var pinUnlocked by remember(activeBusiness?.id) { mutableStateOf(false) }
+  var pinUnlocked by androidx.compose.runtime.saveable.rememberSaveable(activeBusiness?.id) { mutableStateOf(false) }
   var pinEntry by remember { mutableStateOf("") }
   var pinEntryError by remember { mutableStateOf<String?>(null) }
 
@@ -375,11 +381,13 @@ private fun LekhaAuthenticatedShell(
       snackbarHost = { SnackbarHost(snackbarHostState) },
       contentWindowInsets = WindowInsets.safeDrawing,
     ) { innerPadding ->
+      var pendingTemplates by remember { mutableStateOf<List<com.example.domain.StarterProductTemplate>>(emptyList()) }
       Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
         BusinessSetupScreen(
           existingBusiness = null,
           canNavigateBack = false,
           onNavigateBack = {},
+          onImportStarterCatalog = { templates -> pendingTemplates = templates },
           onSaveWithReferral = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy ->
             viewModel.saveBusiness(
               existingId = null,
@@ -396,7 +404,9 @@ private fun LekhaAuthenticatedShell(
               upiId = upi,
               terms = terms,
               referredByCode = refBy,
+              initialStarterTemplates = pendingTemplates,
             )
+            pendingTemplates = emptyList()
           },
         )
       }
@@ -637,6 +647,7 @@ private fun LekhaAuthenticatedShell(
               },
               onOpenInvoices = { navigateTab(ROUTE_INVOICES) },
               strings = strings,
+              onOpenCaExport = { navController.navigate(ROUTE_CA_EXPORT) },
             )
           }
 
@@ -797,6 +808,11 @@ private fun LekhaAuthenticatedShell(
                 onRecordPaymentWithDiscount = { party, invoiceId, direction, mode, amountPaise, refNo, notes, accountId, chequeStatus, chequeDateMs, bankName, discPaise ->
                   viewModel.recordPayment(party, invoiceId, direction, mode, amountPaise, refNo, notes, accountId, chequeStatus, chequeDateMs, bankName, discPaise)
                 },
+                partyAddresses = partyAddresses.filter { it.partyId == partyId },
+                onSavePartyAddress = { pid, label, addrLine, city, stCode, pin, isDef ->
+                  viewModel.savePartyAddress(pid, label, addrLine, city, stCode, pin, isDef)
+                },
+                onDeletePartyAddress = { addr -> viewModel.deletePartyAddress(addr) },
                 onShowMessage = { msg -> viewModel.postMessage(msg) },
                 strings = strings,
               )
@@ -908,6 +924,9 @@ private fun LekhaAuthenticatedShell(
               onOpenItemDetail = { itemId ->
                 navController.navigate("$ROUTE_ITEM_DETAIL/$itemId")
               },
+              onImportStarterTemplates = { templates ->
+                viewModel.importStarterTemplates(templates)
+              },
             )
           }
 
@@ -922,6 +941,10 @@ private fun LekhaAuthenticatedShell(
               contentPadding = innerPadding,
               onOpenRecycleBin = { navController.navigate(ROUTE_RECYCLE_BIN) },
               strings = strings,
+              payments = payments,
+              expenses = expenses,
+              staffMembers = staffMembers,
+              onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) },
             )
           }
 
@@ -1017,6 +1040,8 @@ private fun LekhaAuthenticatedShell(
                   }
                 }
               },
+              partyAddresses = partyAddresses,
+              itemVariants = itemVariants,
               onUpdateVoucherFull = { invoiceId, party, lines, gstInvoice, invDisc, extraCharges, autoRound, notes, tdsBps, tcsBps, taxSrc, curCode, exRate, godownId, invDateMs, dueDateMs, shipAddr, poNo, ewayNo, vehNo, transName, distKm ->
                 viewModel.updateVoucher(
                   invoiceId = invoiceId,
@@ -1078,6 +1103,12 @@ private fun LekhaAuthenticatedShell(
                 strings = strings,
                 payments = payments,
                 bankAccounts = bankAccounts,
+                invoiceRenderOptions = com.example.pdf.InvoiceRenderOptions(
+                  showHsn = showHsnOnInvoice,
+                  showBank = showBankOnInvoice,
+                  showSignature = showSignatureOnInvoice,
+                  showFreeQty = showFreeQtyColumn,
+                ),
                 onEditInvoice = { editInvId ->
                   navController.navigate("$ROUTE_CREATE_INVOICE?editId=$editInvId")
                 },
@@ -1129,6 +1160,7 @@ private fun LekhaAuthenticatedShell(
               onOpenLoyalty = { navController.navigate(ROUTE_LOYALTY) },
               onOpenGstFinder = { navController.navigate(ROUTE_GST_FINDER) },
               onOpenInvoiceSettings = { navController.navigate(ROUTE_INVOICE_SETTINGS) },
+              onOpenCaExport = { navController.navigate(ROUTE_CA_EXPORT) },
             )
           }
 
@@ -1209,6 +1241,41 @@ private fun LekhaAuthenticatedShell(
               onAdjustStock = { item, delta -> viewModel.adjustItemStock(item, delta) },
               onAddSerial = { id, sn -> viewModel.addItemSerial(id, sn) },
               onOpenGodowns = { navController.navigate(ROUTE_GODOWNS) },
+              variants = itemVariants.filter { it.itemId == itemId },
+              onSaveVariant = { iid, vName, sku, bar, sPaise, pPaise, stkM ->
+                viewModel.saveItemVariant(iid, vName, sku, bar, sPaise, pPaise, stkM)
+              },
+              onDeleteVariant = { variant -> viewModel.deleteItemVariant(variant) },
+              onSaveItemFull = { existingId, name, type, sku, hsn, unit, saleP, purchP, taxBps, inclusive, stockM, alertM, catId, mrpP, wholeP, wholeMinM, cessBps, barcodeVal, altUnit, altConvM, batch, serialTrack, expiryMs, imageUri, purchInclusive ->
+                viewModel.saveItem(
+                  existingId = existingId,
+                  name = name,
+                  itemType = type,
+                  sku = sku,
+                  hsnSac = hsn,
+                  unit = unit,
+                  salePricePaise = saleP,
+                  purchasePricePaise = purchP,
+                  taxRateBps = taxBps,
+                  taxInclusive = inclusive,
+                  stockQtyMilli = stockM,
+                  lowStockAlertMilli = alertM,
+                  categoryId = catId,
+                  mrpPaise = mrpP,
+                  wholesalePricePaise = wholeP,
+                  wholesaleMinQtyMilli = wholeMinM,
+                  cessRateBps = cessBps,
+                  barcodeValue = barcodeVal,
+                  altUnit = altUnit,
+                  altUnitConversionMilli = altConvM,
+                  batchNo = batch,
+                  serialTracking = serialTrack,
+                  expiryMs = expiryMs,
+                  imageUri = imageUri,
+                  purchaseTaxInclusive = purchInclusive,
+                )
+              },
+              onCreateCategory = { name -> viewModel.saveCategory(name, "ITEM") },
               strings = strings,
             )
           }
@@ -1269,11 +1336,28 @@ private fun LekhaAuthenticatedShell(
               },
               onOpenSignaturePad = { navController.navigate(ROUTE_SETTINGS) },
               onBack = { navController.popBackStack() },
+              voucherSequences = voucherSequences,
+              onSaveVoucherPrefix = { vt, pfx, nextSeq ->
+                viewModel.saveVoucherPrefixRule(vt, pfx, nextSeq)
+              },
             )
           }
 
           composable(ROUTE_GST_FINDER) {
             com.example.ui.screens.GstRateFinderScreen(
+              onBack = { navController.popBackStack() },
+            )
+          }
+
+          composable(ROUTE_CA_EXPORT) {
+            com.example.ui.screens.CaExportScreen(
+              business = activeBiz,
+              parties = partiesWithBalance,
+              items = items,
+              invoices = invoices,
+              expenses = expenses,
+              bankAccounts = bankAccounts,
+              onShowMessage = { msg -> viewModel.postMessage(msg) },
               onBack = { navController.popBackStack() },
             )
           }
@@ -1289,6 +1373,7 @@ private fun LekhaAuthenticatedShell(
               bankAccounts = bankAccounts,
               onBack = { navController.popBackStack() },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
+              staffMembers = staffMembers,
               strings = strings,
             )
           }
@@ -1313,6 +1398,12 @@ private fun LekhaAuthenticatedShell(
               onDeleteAccount = { acc -> viewModel.deleteBankAccount(acc) },
               onUpdateChequeStatus = { pid, st -> viewModel.updateChequeStatus(pid, st) },
               onParseBankCsv = { csv -> viewModel.parseBankStatementRows(csv) },
+              onAdjustBalance = { acc, newBalPaise, notes ->
+                viewModel.adjustCashBankBalance(acc, newBalPaise, notes)
+              },
+              onLinkPaymentsToAccount = { pids, targetAccId ->
+                viewModel.linkPaymentsToAccount(pids, targetAccId)
+              },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
             )
           }
@@ -1328,6 +1419,11 @@ private fun LekhaAuthenticatedShell(
               onDeleteExpense = { exp -> viewModel.deleteExpense(exp) },
               savedCategories = categories,
               onCreateCategory = { name -> viewModel.saveCategory(name, "EXPENSE") },
+              expenseLines = expenseLines,
+              business = activeBiz,
+              onSaveExpenseWithLines = { cat, partyName, mode, accId, flatPaise, gstBps, notes, expLines ->
+                viewModel.saveExpenseWithLines(cat, partyName, mode, accId, flatPaise, gstBps, notes, expLines)
+              },
               strings = strings,
             )
           }
@@ -1343,6 +1439,10 @@ private fun LekhaAuthenticatedShell(
               onTransferStock = { itemId, fromId, toId, qtyM, remarks ->
                 viewModel.transferGodownStock(itemId, fromId, toId, qtyM, remarks)
               },
+              business = activeBiz,
+              onBulkTransferStock = { transfers, fromId, toId, remarks ->
+                viewModel.transferBulkGodownStock(transfers, fromId, toId, remarks)
+              },
               strings = strings,
             )
           }
@@ -1352,6 +1452,7 @@ private fun LekhaAuthenticatedShell(
               onBack = { navController.popBackStack() },
               soundEnabled = calcSoundEnabled,
               strings = strings,
+              onToggleSound = { en -> scope.launch { prefs.setCalcSoundEnabled(en) } },
             )
           }
 
@@ -1442,10 +1543,12 @@ private fun LekhaAuthenticatedShell(
 
           composable(ROUTE_BUSINESS_SETUP) {
             val targetBiz = businesses.firstOrNull { it.id == editingBusinessId }
+            var pendingTemplates by remember { mutableStateOf<List<com.example.domain.StarterProductTemplate>>(emptyList()) }
             BusinessSetupScreen(
               existingBusiness = targetBiz,
               canNavigateBack = true,
               onNavigateBack = { navController.popBackStack() },
+              onImportStarterCatalog = { templates -> pendingTemplates = templates },
               onSaveWithReferral = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy ->
                 viewModel.saveBusiness(
                   existingId = targetBiz?.id,
@@ -1462,8 +1565,10 @@ private fun LekhaAuthenticatedShell(
                   upiId = upi,
                   terms = terms,
                   referredByCode = refBy,
+                  initialStarterTemplates = pendingTemplates,
                   onDone = { navController.popBackStack() },
                 )
+                pendingTemplates = emptyList()
               },
             )
           }

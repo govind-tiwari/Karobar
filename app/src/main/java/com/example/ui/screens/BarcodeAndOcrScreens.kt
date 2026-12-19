@@ -62,6 +62,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.domain.GstCalculator
 import com.example.ocr.OnDeviceOcrAndVoiceParser
 import com.example.ocr.ParsedBillDraft
+import com.example.ui.components.PermissionDeniedRecoveryCard
+import com.example.ui.components.openAppPermissionSettings
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import java.util.Locale
@@ -83,9 +85,11 @@ fun BarcodeScannerSheet(
     )
   }
   var manualCode by remember { mutableStateOf("") }
+  var cameraPermissionDenied by remember { mutableStateOf(false) }
   val launcher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       hasPermission = granted
+      cameraPermissionDenied = !granted
     }
   LaunchedEffect(Unit) {
     if (!hasPermission) launcher.launch(Manifest.permission.CAMERA)
@@ -153,10 +157,19 @@ fun BarcodeScannerSheet(
           )
         }
       } else {
-        OutlinedButton(onClick = { launcher.launch(Manifest.permission.CAMERA) }, modifier = Modifier.fillMaxWidth()) {
-          Icon(Icons.Filled.CameraAlt, contentDescription = null)
-          Spacer(modifier = Modifier.padding(4.dp))
-          Text("Grant Camera Permission")
+        if (cameraPermissionDenied) {
+          PermissionDeniedRecoveryCard(
+            title = "Camera Permission Denied",
+            rationale = "Allow Camera access in App Settings to scan barcodes live, or type the code manually below.",
+            onRetry = { launcher.launch(Manifest.permission.CAMERA) },
+            onOpenSettings = { openAppPermissionSettings(context) },
+          )
+        } else {
+          OutlinedButton(onClick = { launcher.launch(Manifest.permission.CAMERA) }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.CameraAlt, contentDescription = null)
+            Spacer(modifier = Modifier.padding(4.dp))
+            Text("Grant Camera Permission")
+          }
         }
       }
 
@@ -308,8 +321,12 @@ fun VoiceInvoiceSheet(
       ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     )
   }
+  var micDenied by remember { mutableStateOf(false) }
   val permLauncher =
-    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasMic = it }
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      hasMic = granted
+      micDenied = !granted
+    }
   var transcript by remember { mutableStateOf("") }
   var isListening by remember { mutableStateOf(false) }
   var speechError by remember { mutableStateOf<String?>(null) }
@@ -381,6 +398,15 @@ fun VoiceInvoiceSheet(
         Icon(Icons.Filled.Mic, contentDescription = null)
         Spacer(modifier = Modifier.padding(4.dp))
         Text(if (isListening) "Listening..." else "Speak Invoice")
+      }
+
+      if (micDenied && !hasMic) {
+        PermissionDeniedRecoveryCard(
+          title = "Microphone Permission Needed",
+          rationale = "Allow Microphone access in App Settings for hands-free voice billing, or edit the transcript box below.",
+          onRetry = { permLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+          onOpenSettings = { openAppPermissionSettings(context) },
+        )
       }
 
       speechError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }

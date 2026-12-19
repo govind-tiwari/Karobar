@@ -5,6 +5,7 @@ import com.example.data.local.BusinessEntity
 import com.example.data.local.CashBankTxnEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.ExpenseEntity
+import com.example.data.local.ExpenseLineEntity
 import com.example.data.local.GodownEntity
 import com.example.data.local.InvoiceEntity
 import com.example.data.local.InvoiceLineEntity
@@ -12,13 +13,17 @@ import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemGodownStockEntity
 import com.example.data.local.ItemSerialEntity
+import com.example.data.local.ItemVariantEntity
 import com.example.data.local.LekhaDao
+import com.example.data.local.PartyAddressEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyItemPriceEntity
 import com.example.data.local.PartyReminderEntity
 import com.example.data.local.PaymentEntity
 import com.example.data.local.RecurringTemplateEntity
+import com.example.data.local.StaffAttendanceEntity
 import com.example.data.local.StaffMemberEntity
+import com.example.data.local.StaffSalaryPaymentEntity
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.SyncStatus
 import com.example.data.local.VoucherSequenceEntity
@@ -55,6 +60,11 @@ object BackupAndImportManager {
     voucherSequences: List<VoucherSequenceEntity> = emptyList(),
     recurringTemplates: List<RecurringTemplateEntity> = emptyList(),
     staffMembers: List<StaffMemberEntity> = emptyList(),
+    staffAttendance: List<StaffAttendanceEntity> = emptyList(),
+    staffSalaryPayments: List<StaffSalaryPaymentEntity> = emptyList(),
+    partyAddresses: List<PartyAddressEntity> = emptyList(),
+    itemVariants: List<ItemVariantEntity> = emptyList(),
+    expenseLines: List<ExpenseLineEntity> = emptyList(),
   ): String {
     val root = JSONObject()
     root.put("schemaVersion", 3)
@@ -457,6 +467,67 @@ object BackupAndImportManager {
             put("role", st.role)
             put("pinHash", st.pinHash)
             put("active", st.active)
+            put("dailyRatePaise", st.dailyRatePaise)
+            put("salaryCycle", st.salaryCycle)
+          }
+        }
+      ),
+    )
+    root.put(
+      "staffAttendance",
+      JSONArray(
+        staffAttendance.filter { !it.deleted }.map { a ->
+          JSONObject().apply {
+            put("id", a.id); put("staffId", a.staffId); put("staffName", a.staffName)
+            put("dateKey", a.dateKey); put("status", a.status)
+            put("overtimeMinutes", a.overtimeMinutes); put("overtimePayPaise", a.overtimePayPaise); put("notes", a.notes)
+          }
+        }
+      ),
+    )
+    root.put(
+      "staffSalaryPayments",
+      JSONArray(
+        staffSalaryPayments.filter { !it.deleted }.map { sp ->
+          JSONObject().apply {
+            put("id", sp.id); put("staffId", sp.staffId); put("staffName", sp.staffName)
+            put("monthKey", sp.monthKey); put("entryType", sp.entryType); put("amountPaise", sp.amountPaise)
+            put("paymentMode", sp.paymentMode); put("accountId", sp.accountId); put("paidAtMs", sp.paidAtMs); put("notes", sp.notes)
+          }
+        }
+      ),
+    )
+    root.put(
+      "partyAddresses",
+      JSONArray(
+        partyAddresses.filter { !it.deleted }.map { ad ->
+          JSONObject().apply {
+            put("id", ad.id); put("partyId", ad.partyId); put("label", ad.label)
+            put("addressLine", ad.addressLine); put("city", ad.city); put("stateCode", ad.stateCode)
+            put("pincode", ad.pincode); put("isDefault", ad.isDefault)
+          }
+        }
+      ),
+    )
+    root.put(
+      "itemVariants",
+      JSONArray(
+        itemVariants.filter { !it.deleted }.map { v ->
+          JSONObject().apply {
+            put("id", v.id); put("itemId", v.itemId); put("variantName", v.variantName)
+            put("sku", v.sku); put("barcodeValue", v.barcodeValue); put("salePricePaise", v.salePricePaise)
+            put("purchasePricePaise", v.purchasePricePaise); put("stockQtyMilli", v.stockQtyMilli)
+          }
+        }
+      ),
+    )
+    root.put(
+      "expenseLines",
+      JSONArray(
+        expenseLines.filter { !it.deleted }.map { el ->
+          JSONObject().apply {
+            put("id", el.id); put("expenseId", el.expenseId); put("itemName", el.itemName)
+            put("qtyMilli", el.qtyMilli); put("ratePaise", el.ratePaise); put("taxRateBps", el.taxRateBps); put("amountPaise", el.amountPaise)
           }
         }
       ),
@@ -999,12 +1070,100 @@ object BackupAndImportManager {
                 role = o.optString("role", "CASHIER"),
                 pinHash = o.optString("pinHash"),
                 active = o.optBoolean("active", true),
+                dailyRatePaise = o.optLong("dailyRatePaise", 0L),
+                salaryCycle = o.optString("salaryCycle", "MONTHLY"),
                 syncStatus = SyncStatus.PENDING_UPSERT,
                 clientUpdatedAtMs = now,
               )
             )
             extras++
           }
+        }
+      }
+
+      root.optJSONArray("staffAttendance")?.let { arr ->
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          dao.upsertStaffAttendance(
+            StaffAttendanceEntity(
+              id = o.optString("id").ifBlank { LekhaDao.newId() },
+              userId = userId, businessId = bizId,
+              staffId = o.optString("staffId"), staffName = o.optString("staffName"),
+              dateKey = o.optString("dateKey"), status = o.optString("status", "PRESENT"),
+              overtimeMinutes = o.optInt("overtimeMinutes", 0), overtimePayPaise = o.optLong("overtimePayPaise", 0L),
+              notes = o.optString("notes"), syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now,
+            )
+          )
+          extras++
+        }
+      }
+
+      root.optJSONArray("staffSalaryPayments")?.let { arr ->
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          dao.upsertStaffSalaryPayment(
+            StaffSalaryPaymentEntity(
+              id = o.optString("id").ifBlank { LekhaDao.newId() },
+              userId = userId, businessId = bizId,
+              staffId = o.optString("staffId"), staffName = o.optString("staffName"),
+              monthKey = o.optString("monthKey"), entryType = o.optString("entryType", "SALARY"),
+              amountPaise = o.optLong("amountPaise", 0L), paymentMode = o.optString("paymentMode", "CASH"),
+              accountId = o.optString("accountId"), paidAtMs = o.optLong("paidAtMs", now),
+              notes = o.optString("notes"), syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now,
+            )
+          )
+          extras++
+        }
+      }
+
+      root.optJSONArray("partyAddresses")?.let { arr ->
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          dao.upsertPartyAddress(
+            PartyAddressEntity(
+              id = o.optString("id").ifBlank { LekhaDao.newId() },
+              userId = userId, businessId = bizId,
+              partyId = o.optString("partyId"), label = o.optString("label", "Branch"),
+              addressLine = o.optString("addressLine"), city = o.optString("city"),
+              stateCode = o.optString("stateCode", "27"), pincode = o.optString("pincode"),
+              isDefault = o.optBoolean("isDefault", false), syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now,
+            )
+          )
+          extras++
+        }
+      }
+
+      root.optJSONArray("itemVariants")?.let { arr ->
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          dao.upsertItemVariant(
+            ItemVariantEntity(
+              id = o.optString("id").ifBlank { LekhaDao.newId() },
+              userId = userId, businessId = bizId,
+              itemId = o.optString("itemId"), variantName = o.optString("variantName"),
+              sku = o.optString("sku"), barcodeValue = o.optString("barcodeValue"),
+              salePricePaise = o.optLong("salePricePaise", 0L), purchasePricePaise = o.optLong("purchasePricePaise", 0L),
+              stockQtyMilli = o.optLong("stockQtyMilli", 0L), syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now,
+            )
+          )
+          extras++
+        }
+      }
+
+      root.optJSONArray("expenseLines")?.let { arr ->
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          dao.upsertExpenseLine(
+            ExpenseLineEntity(
+              id = o.optString("id").ifBlank { LekhaDao.newId() },
+              userId = userId, businessId = bizId,
+              expenseId = o.optString("expenseId"), itemName = o.optString("itemName"),
+              qtyMilli = o.optLong("qtyMilli", 1000L), ratePaise = o.optLong("ratePaise", 0L),
+              taxRateBps = o.optInt("taxRateBps", 0), amountPaise = o.optLong("amountPaise", 0L),
+              syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now,
+            )
+          )
+          extras++
         }
       }
 

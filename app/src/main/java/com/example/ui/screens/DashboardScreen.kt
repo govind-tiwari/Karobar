@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -46,12 +48,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +94,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
   activeBusiness: BusinessEntity,
@@ -121,12 +126,14 @@ fun DashboardScreen(
   onOpenPartiesFiltered: (String) -> Unit = { onOpenCashBank() },
   onOpenInvoices: () -> Unit = {},
   strings: AppStrings = AppLocalization.forLang("en"),
+  onOpenCaExport: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM", Locale.ENGLISH) }
   var switcherExpanded by remember { mutableStateOf(false) }
   var metricsExpanded by remember { mutableStateOf(false) }
+  var quickActionsExpanded by remember { mutableStateOf(true) }
 
   val nowMs = remember(recentInvoices) { System.currentTimeMillis() }
   val overdueCount =
@@ -140,6 +147,11 @@ fun DashboardScreen(
       }
     }
 
+  PullToRefreshBox(
+    isRefreshing = syncState is SyncUiState.Syncing,
+    onRefresh = onSyncNow,
+    modifier = Modifier.fillMaxSize(),
+  ) {
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding =
@@ -426,7 +438,31 @@ fun DashboardScreen(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text(strings.quickActions, style = MaterialTheme.typography.titleMedium)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            modifier = Modifier.clickable { quickActionsExpanded = !quickActionsExpanded }.testTag("five_cta_toggle"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(strings.quickActions, style = MaterialTheme.typography.titleMedium)
+            Icon(
+              if (quickActionsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+              contentDescription = "Toggle Quick Actions",
+              modifier = Modifier.size(18.dp),
+            )
+          }
+          TextButton(
+            onClick = onOpenCaExport,
+            modifier = Modifier.testTag("dashboard_ca_export_btn"),
+          ) {
+            Text("CA Export")
+          }
+        }
+        if (quickActionsExpanded) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -513,6 +549,7 @@ fun DashboardScreen(
             onClick = onOpenExpenses,
             modifier = Modifier.weight(1f),
           )
+        }
         }
       }
     }
@@ -675,6 +712,7 @@ fun DashboardScreen(
       }
     }
   }
+  }
 }
 
 @Composable
@@ -790,16 +828,16 @@ private fun QuickActionTile(
     color = MaterialTheme.colorScheme.surface,
     shape = RoundedCornerShape(14.dp),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = modifier.height(74.dp),
+    modifier = modifier.heightIn(min = 74.dp),
   ) {
     Column(
-      modifier = Modifier.fillMaxSize().padding(6.dp),
+      modifier = Modifier.fillMaxSize().padding(8.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.Center,
     ) {
       Icon(
         imageVector = icon,
-        contentDescription = label,
+        contentDescription = null,
         tint = MaterialTheme.colorScheme.primary,
         modifier = Modifier.size(22.dp),
       )
@@ -807,7 +845,8 @@ private fun QuickActionTile(
       Text(
         text = label,
         style = MaterialTheme.typography.labelMedium,
-        maxLines = 1,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
     }

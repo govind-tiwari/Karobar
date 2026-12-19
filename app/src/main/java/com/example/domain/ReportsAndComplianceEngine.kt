@@ -8,11 +8,14 @@ import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PaymentEntity
+import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -1251,5 +1254,88 @@ object ReportsAndComplianceEngine {
           netBalanceDuePaise = netDue,
         )
       }
+  }
+
+  /**
+   * Generates an offline CA / Accountant ZIP archive containing GSTR-1 JSON, multi-sheet Excel,
+   * Tally XML, CSVs, and a summary cover note using standard `ZipOutputStream`.
+   */
+  fun buildCaBundleZip(
+    business: BusinessEntity,
+    periodLabel: String,
+    caName: String,
+    caEmail: String,
+    vouchers: List<InvoiceWithLines>,
+    expenses: List<ExpenseEntity>,
+    parties: List<PartyEntity>,
+    items: List<ItemEntity>,
+    bankAccounts: List<BankAccountEntity>,
+    partyBalances: List<Long>,
+    includeGstr1: Boolean = true,
+    includeExcel: Boolean = true,
+    includeTallyXml: Boolean = true,
+    includeCsvs: Boolean = true,
+  ): ByteArray {
+    val bos = ByteArrayOutputStream()
+    val itemsById = items.associateBy { it.id }
+    val pnl = computeProfitAndLoss(vouchers, expenses, itemsById)
+    val hsn = computeHsnSummary(vouchers)
+    val ageing = computePartyAgeing(parties, vouchers)
+    val gstr3b = computeGstr3bSummary(business, vouchers, expenses)
+    val df = SimpleDateFormat("MMyyyy", Locale.ENGLISH)
+    val fp = df.format(Date())
+
+    ZipOutputStream(bos).use { zip ->
+      fun addEntry(name: String, bytes: ByteArray) {
+        zip.putNextEntry(ZipEntry(name))
+        zip.write(bytes)
+        zip.closeEntry()
+      }
+
+      val cover = buildString {
+        appendLine("KAROBAR / LEKHABILL — CA COMPLIANCE PACK")
+        appendLine("Business: ${business.legalName} (GSTIN: ${business.gstin.ifBlank { "Unregistered" }})")
+        appendLine("Period: $periodLabel")
+        if (caName.isNotBlank()) appendLine("Prepared For CA: $caName ${caEmail.takeIf { it.isNotBlank() }?.let { "<$it>" } ?: ""}")
+        appendLine("---")
+        appendLine("Gross Sales: ${GstCalculator.formatInr(pnl.grossSalesPaise)}")
+        appendLine("Net Profit: ${GstCalculator.formatInr(pnl.netProfitPaise)}")
+        appendLine("Outward GST: ${GstCalculator.formatInr(gstr3b.outwardTaxPaise)}")
+        appendLine("Eligible ITC: ${GstCalculator.formatInr(gstr3b.inwardItcEligibleTaxPaise)}")
+        appendLine("Net GST Payable: ${GstCalculator.formatInr(gstr3b.netGstPayablePaise)}")
+        appendLine("Closing Stock (Cost): ${GstCalculator.formatInr(computeBalanceSheet(bankAccounts, partyBalances, items).closingStockCostPaise)}")
+      }
+      addEntry("00_CA_Summary.txt", cover.toByteArray(Charsets.UTF_8))
+
+      if (includeGstr1) {
+        addEntry("01_GSTR1_OfficialSchema_$fp.json", buildGstr1Json(business, vouchers, fp).toByteArray(Charsets.UTF_8))
+      }
+      if (includeTallyXml) {
+        addEntry("02_TallyPrime_Vouchers.xml", buildTallyXml(business, vouchers).toByteArray(Charsets.UTF_8))
+      }
+      if (includeExcel) {
+        val sheets = listOf(
+          XlsxSheet("P&L", listOf("Metric", "Amount"), listOf(
+            listOf("Net Sales", GstCalculator.paiseToPlainRupees(pnl.netSalesPaise)),
+            listOf("COGS", GstCalculator.paiseToPlainRupees(pnl.estimatedCogsPaise)),
+            listOf("Expenses", GstCalculator.paiseToPlainRupees(pnl.totalExpensesPaise)),
+            listOf("Net Profit", GstCalculator.paiseToPlainRupees(pnl.netProfitPaise)),
+          )),
+          XlsxSheet("HSN Summary", listOf("HSN", "Qty", "Taxable", "Tax", "Total"), hsn.map {
+            listOf(it.hsnSac, GstCalculator.formatQty(it.totalQtyMilli), GstCalculator.paiseToPlainRupees(it.taxablePaise), GstCalculator.paiseToPlainRupees(it.taxPaise), GstCalculator.paiseToPlainRupees(it.totalValuePaise))
+          }),
+          XlsxSheet("Ageing", listOf("Party", "0-30d", "31-60d", "61-90d", "90+d", "Total"), ageing.map {
+            listOf(it.partyName, GstCalculator.paiseToPlainRupees(it.bucket0To30Paise), GstCalculator.paiseToPlainRupees(it.bucket31To60Paise), GstCalculator.paiseToPlainRupees(it.bucket61To90Paise), GstCalculator.paiseToPlainRupees(it.bucketOver90Paise), GstCalculator.paiseToPlainRupees(it.totalOutstandingPaise))
+          }),
+        )
+        addEntry("03_Financial_Reports.xlsx", XlsxWorkbookWriter.writeWorkbookBytes(sheets))
+      }
+      if (includeCsvs) {
+        addEntry("04_Vouchers.csv", buildVouchersCsv(vouchers).toByteArray(Charsets.UTF_8))
+        addEntry("05_Items.csv", buildItemsCsv(items).toByteArray(Charsets.UTF_8))
+        addEntry("06_Parties.csv", buildPartiesCsv(parties).toByteArray(Charsets.UTF_8))
+      }
+    }
+    return bos.toByteArray()
   }
 }

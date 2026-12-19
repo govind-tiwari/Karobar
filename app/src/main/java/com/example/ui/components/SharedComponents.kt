@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,13 +22,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -33,6 +41,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -41,6 +50,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +63,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,14 +129,17 @@ fun SyncStatusBadge(
   Surface(
     color = tint.copy(alpha = 0.12f),
     shape = RoundedCornerShape(20.dp),
-    modifier = Modifier.clickable(onClick = onClick),
+    modifier = Modifier
+      .minimumInteractiveComponentSize()
+      .semantics(mergeDescendants = true) {}
+      .clickable(onClick = onClick),
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(5.dp),
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-      Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(15.dp))
+      Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
       Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
     }
   }
@@ -203,7 +219,7 @@ fun FlobizFilterChip(
   FilterChip(
     selected = selected,
     onClick = onClick,
-    label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+    label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) },
     leadingIcon = leadingIcon,
     shape = RoundedCornerShape(18.dp),
     colors = FilterChipDefaults.filterChipColors(
@@ -218,7 +234,7 @@ fun FlobizFilterChip(
       borderColor = ledgerColors.cardBorder,
       selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
     ),
-    modifier = modifier.height(32.dp),
+    modifier = modifier.minimumInteractiveComponentSize().defaultMinSize(minHeight = 36.dp),
   )
 }
 
@@ -279,11 +295,24 @@ fun ActionTileRow(
   showDivider: Boolean = false,
 ) {
   val ledgerColors = LocalLedgerColors.current
+  val isRowSwitch = checked != null && onCheckedChange != null && onClick == null
+  val rowInteractionMod =
+    when {
+      isRowSwitch ->
+        Modifier.toggleable(
+          value = checked!!,
+          role = Role.Switch,
+          onValueChange = onCheckedChange!!,
+        )
+      onClick != null -> Modifier.clickable(onClick = onClick)
+      else -> Modifier
+    }
   Column(modifier = modifier.fillMaxWidth()) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .minimumInteractiveComponentSize()
+        .then(rowInteractionMod)
         .padding(horizontal = 14.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -317,6 +346,9 @@ fun ActionTileRow(
         )
       }
       when {
+        isRowSwitch -> {
+          Switch(checked = checked!!, onCheckedChange = null)
+        }
         checked != null && onCheckedChange != null -> {
           Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
@@ -464,6 +496,13 @@ fun IndianStatePicker(
           value = searchQuery,
           onValueChange = { searchQuery = it },
           placeholder = { Text("Search state or GST code (e.g. 27)") },
+          trailingIcon = {
+            if (searchQuery.isNotBlank()) {
+              IconButton(onClick = { searchQuery = "" }) {
+                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+              }
+            }
+          },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -479,6 +518,7 @@ fun IndianStatePicker(
             Row(
               modifier = Modifier
                 .fillMaxWidth()
+                .minimumInteractiveComponentSize()
                 .clickable {
                   onStateSelected(state)
                   showSheet = false
@@ -496,6 +536,60 @@ fun IndianStatePicker(
           }
         }
         Spacer(modifier = Modifier.height(16.dp))
+      }
+    }
+  }
+}
+
+fun openAppPermissionSettings(context: Context) {
+  runCatching {
+    val intent =
+      Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null),
+      ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    context.startActivity(intent)
+  }
+}
+
+@Composable
+fun PermissionDeniedRecoveryCard(
+  title: String,
+  rationale: String,
+  onRetry: () -> Unit,
+  onOpenSettings: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.errorContainer,
+    shape = RoundedCornerShape(12.dp),
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier.padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+      )
+      Text(
+        text = rationale,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) {
+          Text("Try Again")
+        }
+        Button(onClick = onOpenSettings, modifier = Modifier.weight(1f)) {
+          Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("App Settings")
+        }
       }
     }
   }

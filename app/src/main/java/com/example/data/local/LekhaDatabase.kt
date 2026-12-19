@@ -31,8 +31,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     AuditLogEntity::class,
     StaffAttendanceEntity::class,
     StaffSalaryPaymentEntity::class,
+    PartyAddressEntity::class,
+    ItemVariantEntity::class,
+    ExpenseLineEntity::class,
   ],
-  version = 4,
+  version = 5,
   exportSchema = false,
 )
 abstract class LekhaDatabase : RoomDatabase() {
@@ -369,6 +372,61 @@ abstract class LekhaDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_4_5 =
+      object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE invoices ADD COLUMN createdByStaffId TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE invoices ADD COLUMN createdByStaffName TEXT NOT NULL DEFAULT ''")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `party_addresses` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `partyId` TEXT NOT NULL, `label` TEXT NOT NULL, `addressLine` TEXT NOT NULL,
+              `city` TEXT NOT NULL, `stateCode` TEXT NOT NULL, `pincode` TEXT NOT NULL,
+              `isDefault` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL,
+              `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_party_addresses_businessId` ON `party_addresses` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_party_addresses_partyId` ON `party_addresses` (`partyId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_party_addresses_userId` ON `party_addresses` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `item_variants` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `itemId` TEXT NOT NULL, `variantName` TEXT NOT NULL, `sku` TEXT NOT NULL,
+              `barcodeValue` TEXT NOT NULL, `salePricePaise` INTEGER NOT NULL, `purchasePricePaise` INTEGER NOT NULL,
+              `stockQtyMilli` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL,
+              `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_variants_businessId` ON `item_variants` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_variants_itemId` ON `item_variants` (`itemId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_item_variants_userId` ON `item_variants` (`userId`)")
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `expense_lines` (
+              `id` TEXT NOT NULL, `userId` TEXT NOT NULL, `businessId` TEXT NOT NULL,
+              `expenseId` TEXT NOT NULL, `itemName` TEXT NOT NULL, `qtyMilli` INTEGER NOT NULL,
+              `ratePaise` INTEGER NOT NULL, `taxRateBps` INTEGER NOT NULL, `amountPaise` INTEGER NOT NULL,
+              `deleted` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `clientUpdatedAtMs` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_lines_businessId` ON `expense_lines` (`businessId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_lines_expenseId` ON `expense_lines` (`expenseId`)")
+          db.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_lines_userId` ON `expense_lines` (`userId`)")
+        }
+      }
+
     @Volatile private var instance: LekhaDatabase? = null
 
     fun getInstance(context: Context): LekhaDatabase {
@@ -380,7 +438,7 @@ abstract class LekhaDatabase : RoomDatabase() {
                 LekhaDatabase::class.java,
                 "lekhabill.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
               .build()
               .also { instance = it }
         }

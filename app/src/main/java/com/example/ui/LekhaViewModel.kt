@@ -27,6 +27,9 @@ import com.example.data.local.StaffAttendanceEntity
 import com.example.data.local.StaffMemberEntity
 import com.example.data.local.StaffSalaryPaymentEntity
 import com.example.data.local.StockMovementEntity
+import com.example.data.local.PartyAddressEntity
+import com.example.data.local.ItemVariantEntity
+import com.example.data.local.ExpenseLineEntity
 import com.example.data.local.SyncStatus
 import com.example.data.local.UserPreferences
 import com.example.data.local.VoucherSequenceEntity
@@ -231,13 +234,6 @@ class LekhaViewModel(
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-  val voucherSequences: StateFlow<List<VoucherSequenceEntity>> =
-    activeBusinessIdFlow
-      .flatMapLatest { bizId ->
-        if (bizId == null) flowOf(emptyList()) else dao.observeVoucherSequences(currentUserId, bizId)
-      }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
   val recurringTemplates: StateFlow<List<RecurringTemplateEntity>> =
     activeBusinessIdFlow
       .flatMapLatest { bizId ->
@@ -270,6 +266,34 @@ class LekhaViewModel(
     activeBusinessIdFlow
       .flatMapLatest { bizId ->
         if (bizId == null) flowOf(emptyList()) else dao.observeStaffSalaryPayments(currentUserId, bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val partyAddresses: StateFlow<List<PartyAddressEntity>> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(emptyList()) else dao.observePartyAddresses(currentUserId, bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val itemVariants: StateFlow<List<ItemVariantEntity>> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(emptyList()) else dao.observeItemVariants(currentUserId, bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val expenseLines: StateFlow<List<ExpenseLineEntity>> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(emptyList()) else dao.observeExpenseLines(currentUserId, bizId)
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val voucherSequences: StateFlow<List<VoucherSequenceEntity>> =
+    activeBusinessIdFlow
+      .flatMapLatest { bizId ->
+        if (bizId == null) flowOf(emptyList()) else dao.observeVoucherSequences(currentUserId, bizId)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -488,6 +512,7 @@ class LekhaViewModel(
     terms: String,
     referredByCode: String = "",
     allowNegativeStock: Boolean = false,
+    initialStarterTemplates: List<com.example.domain.StarterProductTemplate> = emptyList(),
     onDone: () -> Unit = {},
   ) {
     val cleanName = legalName.trim()
@@ -555,6 +580,24 @@ class LekhaViewModel(
             clientUpdatedAtMs = now,
           )
         )
+        for (t in initialStarterTemplates) {
+          dao.upsertItem(
+            ItemEntity(
+              id = LekhaDao.newId(),
+              userId = currentUserId,
+              businessId = id,
+              name = t.name,
+              itemType = if (t.isService) "SERVICE" else "PRODUCT",
+              hsnSac = t.hsnSac,
+              unit = t.unit,
+              salePricePaise = t.salePricePaise,
+              purchasePricePaise = t.purchasePricePaise,
+              taxRateBps = t.taxRateBps,
+              syncStatus = SyncStatus.PENDING_UPSERT,
+              clientUpdatedAtMs = now,
+            )
+          )
+        }
       }
       prefs.setActiveBusinessId(currentUserId, id)
       recordAuditInternal(id, if (existingId == null) "CREATE_BUSINESS" else "UPDATE_BUSINESS", "Business", id, cleanName)
@@ -1159,6 +1202,8 @@ class LekhaViewModel(
           vehicleNo = vehicleNo.trim().uppercase().take(32),
           transporterName = transporterName.trim().take(120),
           transportDistanceKm = transportDistanceKm.coerceAtLeast(0),
+          createdByStaffId = activeStaffMember.value?.id.orEmpty(),
+          createdByStaffName = activeStaffMember.value?.name ?: "Owner",
         )
 
       val lineEntities =
@@ -1313,6 +1358,8 @@ class LekhaViewModel(
           vehicleNo = vehicleNo.trim().uppercase().take(32),
           transporterName = transporterName.trim().take(120),
           transportDistanceKm = transportDistanceKm.coerceAtLeast(0),
+          createdByStaffId = activeStaffMember.value?.id.orEmpty(),
+          createdByStaffName = activeStaffMember.value?.name ?: "Owner",
         )
       val newLineEntities =
         calc.lines.map { c ->
@@ -1897,6 +1944,20 @@ class LekhaViewModel(
       bankAccounts = bankAccounts.value,
       godowns = godowns.value,
       categories = categories.value,
+      itemGodownStocks = itemGodownStocks.value,
+      stockMovements = stockMovements.value,
+      itemSerials = itemSerials.value,
+      partyItemPrices = partyItemPrices.value,
+      cashBankTxns = cashBankTxns.value,
+      partyReminders = partyReminders.value,
+      voucherSequences = voucherSequences.value,
+      recurringTemplates = recurringTemplates.value,
+      staffMembers = staffMembers.value,
+      staffAttendance = staffAttendance.value,
+      staffSalaryPayments = staffSalaryPayments.value,
+      partyAddresses = partyAddresses.value,
+      itemVariants = itemVariants.value,
+      expenseLines = expenseLines.value,
     )
   }
 
@@ -2289,6 +2350,276 @@ class LekhaViewModel(
       )
       syncNow(silent = true)
       _snackbarMessage.value = "Serial $clean added"
+    }
+  }
+
+  /** Saves a named secondary/delivery address for a party. */
+  fun savePartyAddress(
+    partyId: String,
+    label: String,
+    addressLine: String,
+    city: String,
+    stateCode: String,
+    pincode: String,
+    isDefault: Boolean,
+  ) {
+    val biz = activeBusiness.value ?: return
+    if (addressLine.isBlank()) return
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      dao.upsertPartyAddress(
+        PartyAddressEntity(
+          id = LekhaDao.newId(),
+          userId = currentUserId,
+          businessId = biz.id,
+          partyId = partyId,
+          label = label.trim().ifBlank { "Branch" }.take(60),
+          addressLine = addressLine.trim().take(240),
+          city = city.trim().take(60),
+          stateCode = stateCode.take(2),
+          pincode = pincode.trim().take(12),
+          isDefault = isDefault,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = now,
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Party address saved"
+    }
+  }
+
+  fun deletePartyAddress(address: PartyAddressEntity) {
+    viewModelScope.launch {
+      dao.upsertPartyAddress(address.copy(deleted = true, syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = System.currentTimeMillis()))
+      syncNow(silent = true)
+    }
+  }
+
+  /** Saves a sub-item / variant under a parent catalog item. */
+  fun saveItemVariant(
+    itemId: String,
+    variantName: String,
+    sku: String,
+    barcodeValue: String,
+    salePricePaise: Long,
+    purchasePricePaise: Long,
+    stockQtyMilli: Long,
+  ) {
+    val biz = activeBusiness.value ?: return
+    if (variantName.isBlank()) return
+    viewModelScope.launch {
+      dao.upsertItemVariant(
+        ItemVariantEntity(
+          id = LekhaDao.newId(),
+          userId = currentUserId,
+          businessId = biz.id,
+          itemId = itemId,
+          variantName = variantName.trim().take(80),
+          sku = sku.trim().take(40),
+          barcodeValue = barcodeValue.trim().take(64),
+          salePricePaise = salePricePaise.coerceAtLeast(0L),
+          purchasePricePaise = purchasePricePaise.coerceAtLeast(0L),
+          stockQtyMilli = stockQtyMilli.coerceAtLeast(0L),
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Variant '$variantName' added"
+    }
+  }
+
+  fun deleteItemVariant(variant: ItemVariantEntity) {
+    viewModelScope.launch {
+      dao.upsertItemVariant(variant.copy(deleted = true, syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = System.currentTimeMillis()))
+      syncNow(silent = true)
+    }
+  }
+
+  /** Records an expense with optional itemized line rows atomically. */
+  fun saveExpenseWithLines(
+    categoryName: String,
+    partyName: String,
+    paymentMode: String,
+    accountId: String,
+    flatAmountPaise: Long,
+    gstRateBps: Int,
+    notes: String,
+    lines: List<Triple<String, Long, Long>>, // (itemName, qtyMilli, ratePaise)
+  ) {
+    val biz = activeBusiness.value ?: return
+    val computedFromLines = lines.sumOf { (_, q, r) -> (q * r) / 1000L }
+    val finalTotal = if (lines.isNotEmpty() && computedFromLines > 0L) computedFromLines else flatAmountPaise
+    if (finalTotal <= 0L) {
+      _snackbarMessage.value = "Enter expense amount"
+      return
+    }
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val clampedBps = gstRateBps.coerceIn(0, 2800)
+      val gstPaise = if (clampedBps > 0) (finalTotal * clampedBps) / (10000 + clampedBps) else 0L
+      val num = "EXP-${(expenses.value.size + 1).toString().padStart(4, '0')}"
+      val expId = LekhaDao.newId()
+      dao.recordExpenseAtomically(
+        ExpenseEntity(
+          id = expId,
+          userId = currentUserId,
+          businessId = biz.id,
+          expenseNumber = num,
+          categoryName = categoryName.trim().ifBlank { "General Expense" }.take(80),
+          partyName = partyName.trim().take(120),
+          paymentMode = paymentMode,
+          accountId = accountId,
+          amountPaise = finalTotal,
+          gstPaise = gstPaise,
+          gstRateBps = clampedBps,
+          notes = notes.trim().take(500),
+          expenseDateMs = now,
+        )
+      )
+      for ((lineName, qtyM, rateP) in lines) {
+        if (lineName.isBlank()) continue
+        val lineAmt = (qtyM * rateP) / 1000L
+        dao.upsertExpenseLine(
+          ExpenseLineEntity(
+            id = LekhaDao.newId(),
+            userId = currentUserId,
+            businessId = biz.id,
+            expenseId = expId,
+            itemName = lineName.trim().take(100),
+            qtyMilli = qtyM,
+            ratePaise = rateP,
+            taxRateBps = clampedBps,
+            amountPaise = lineAmt,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = now,
+          )
+        )
+      }
+      syncNow(silent = true)
+      _snackbarMessage.value = "Expense $num saved"
+    }
+  }
+
+  /** Adjusts cash/bank balance via delta entry (`AdjustBalanceBottomSheet` parity). */
+  fun adjustCashBankBalance(account: BankAccountEntity, newBalancePaise: Long, notes: String) {
+    val delta = newBalancePaise - account.currentBalancePaise
+    if (delta == 0L) return
+    val txnType = if (delta > 0L) "ADD" else "REDUCE"
+    recordCashBankTxn(account.id, "", txnType, kotlin.math.abs(delta), notes.ifBlank { "Balance Adjustment" })
+  }
+
+  /** Links unlinked payments (blank `accountId`) to a selected Cash/Bank account and reconciles balance. */
+  fun linkPaymentsToAccount(paymentIds: List<String>, targetAccountId: String) {
+    if (paymentIds.isEmpty() || targetAccountId.isBlank()) return
+    viewModelScope.launch {
+      val acc = dao.getBankAccountById(targetAccountId) ?: return@launch
+      var delta = 0L
+      val now = System.currentTimeMillis()
+      for (pid in paymentIds) {
+        val pay = dao.getPaymentById(pid) ?: continue
+        if (pay.accountId.isNotBlank() || pay.deleted || pay.chequeStatus != "CLEARED") continue
+        dao.upsertPayment(pay.copy(accountId = acc.id, syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now))
+        delta += if (pay.direction == "IN") pay.amountPaise else -pay.amountPaise
+      }
+      if (delta != 0L) {
+        dao.upsertBankAccount(acc.copy(currentBalancePaise = acc.currentBalancePaise + delta, syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now))
+      }
+      syncNow(silent = true)
+      _snackbarMessage.value = "Linked ${paymentIds.size} payment(s) to ${acc.aliasName}"
+    }
+  }
+
+  /** Updates custom voucher numbering prefix & starting seq per voucher type (`UpdatePrefixesFragment` parity). */
+  fun saveVoucherPrefixRule(voucherType: VoucherType, prefix: String, nextSeq: Long) {
+    val biz = activeBusiness.value ?: return
+    val cleanPrefix = prefix.trim().ifBlank { voucherType.defaultPrefix }.take(16)
+    val fy = currentFiscalYearLabel(biz.fyStartMonth)
+    viewModelScope.launch {
+      val seqId = "${biz.id}:${voucherType.code}:$fy"
+      dao.upsertVoucherSequence(
+        VoucherSequenceEntity(
+          id = seqId,
+          userId = currentUserId,
+          businessId = biz.id,
+          voucherType = voucherType.code,
+          fiscalYear = fy,
+          prefix = cleanPrefix,
+          nextSeq = nextSeq.coerceAtLeast(1L),
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      if (voucherType == VoucherType.SALES_INVOICE) {
+        dao.upsertBusiness(
+          biz.copy(
+            invoicePrefix = cleanPrefix,
+            nextInvoiceNumber = nextSeq.coerceAtLeast(1L),
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = System.currentTimeMillis(),
+          )
+        )
+      }
+      syncNow(silent = true)
+      _snackbarMessage.value = "${voucherType.shortLabel} prefix updated to $cleanPrefix"
+    }
+  }
+
+  /** Transfers multiple items atomically between two godowns (`BulkItemGodownTransferFragment` parity). */
+  fun transferBulkGodownStock(transfers: List<Pair<String, Long>>, fromGodownId: String, toGodownId: String, remarks: String) {
+    val biz = activeBusiness.value ?: return
+    if (transfers.isEmpty() || fromGodownId == toGodownId) return
+    viewModelScope.launch {
+      var moved = 0
+      for ((itemId, qtyM) in transfers) {
+        if (qtyM > 0L) {
+          dao.transferGodownStockAtomically(
+            userId = currentUserId,
+            businessId = biz.id,
+            itemId = itemId,
+            fromGodownId = fromGodownId,
+            toGodownId = toGodownId,
+            qtyMilli = qtyM,
+            remarks = remarks.ifBlank { "Bulk Godown Transfer" },
+          )
+          moved++
+        }
+      }
+      syncNow(silent = true)
+      _snackbarMessage.value = "Transferred $moved SKU(s) between godowns"
+    }
+  }
+
+  /** Imports offline curated starter catalog templates (`OfflineProductLibrary`). */
+  fun importStarterTemplates(templates: List<com.example.domain.StarterProductTemplate>) {
+    val biz = activeBusiness.value ?: return
+    if (templates.isEmpty()) return
+    viewModelScope.launch {
+      val existingNames = items.value.map { it.name.lowercase() }.toSet()
+      val now = System.currentTimeMillis()
+      var added = 0
+      for (t in templates) {
+        if (t.name.lowercase() in existingNames) continue
+        dao.upsertItem(
+          ItemEntity(
+            id = LekhaDao.newId(),
+            userId = currentUserId,
+            businessId = biz.id,
+            name = t.name,
+            itemType = if (t.isService) "SERVICE" else "PRODUCT",
+            hsnSac = t.hsnSac,
+            unit = t.unit,
+            salePricePaise = t.salePricePaise,
+            purchasePricePaise = t.purchasePricePaise,
+            taxRateBps = t.taxRateBps,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = now,
+          )
+        )
+        added++
+      }
+      syncNow(silent = true)
+      _snackbarMessage.value = "Added $added catalog item(s) from Starter Library"
     }
   }
 

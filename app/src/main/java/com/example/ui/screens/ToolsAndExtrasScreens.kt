@@ -42,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,11 +118,13 @@ fun ToolsHubScreen(
   onOpenLoyalty: () -> Unit = {},
   onOpenGstFinder: () -> Unit = {},
   onOpenInvoiceSettings: () -> Unit = onOpenSettings,
+  onOpenCaExport: () -> Unit = {},
 ) {
   val cards =
     listOf(
       ToolEntry(strings.posCounterLabel, "Fast retail counter checkout with quick items & UPI", Icons.Filled.PointOfSale, onOpenPosCounter),
       ToolEntry(strings.reports, "P&L, Balance Sheet, GSTR-1/2/3B, HSN, Ageing, Excel & Tally", Icons.Filled.Assessment, onOpenReports),
+      ToolEntry("CA & Auditor Export Pack", "One-click GSTR-1, GSTR-3B, Daybook & Ledger ZIP for CA", Icons.Filled.Assessment, onOpenCaExport),
       ToolEntry(strings.cashAndBank, "Accounts, Loans, IFSC lookup, CSV Recon & Cheques", Icons.Filled.AccountBalance, onOpenCashBank),
       ToolEntry(strings.expenses, "Categorized expenses with GST ITC & account link", Icons.Filled.Receipt, onOpenExpenses),
       ToolEntry(strings.godowns, "Multi-warehouse stock & movement timeline", Icons.Filled.Warehouse, onOpenGodowns),
@@ -203,6 +207,7 @@ fun SmartCalculatorScreen(
   onBack: () -> Unit,
   soundEnabled: Boolean = true,
   strings: AppStrings = AppLocalization.forLang("en"),
+  onToggleSound: ((Boolean) -> Unit)? = null,
 ) {
   val view = LocalView.current
   val haptic = LocalHapticFeedback.current
@@ -210,9 +215,11 @@ fun SmartCalculatorScreen(
   var pendingOp by remember { mutableStateOf<String?>(null) }
   var operand by remember { mutableStateOf<Double?>(null) }
   var resetNext by remember { mutableStateOf(false) }
+  var calcSound by remember(soundEnabled) { mutableStateOf(soundEnabled) }
+  var decimalPlaces by remember { mutableIntStateOf(2) }
 
   fun playClickFeedback() {
-    if (soundEnabled) {
+    if (calcSound) {
       runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) }
       haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
@@ -221,7 +228,8 @@ fun SmartCalculatorScreen(
   fun currentNum(): Double = display.toDoubleOrNull() ?: 0.0
   fun formatNum(v: Double): String {
     val l = v.toLong()
-    return if (v == l.toDouble()) l.toString() else String.format(Locale.ENGLISH, "%.2f", v).trimEnd('0').trimEnd('.')
+    return if (v == l.toDouble()) l.toString()
+    else String.format(Locale.ENGLISH, "%.${decimalPlaces}f", v).trimEnd('0').trimEnd('.')
   }
 
   fun pressDigit(d: String) {
@@ -288,6 +296,27 @@ fun SmartCalculatorScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           Text(display, style = TabularMoneyLarge, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth())
+        }
+      }
+
+      Row(
+        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        FilterChip(
+          selected = calcSound,
+          onClick = {
+            calcSound = !calcSound
+            onToggleSound?.invoke(calcSound)
+          },
+          label = { Text(if (calcSound) "Click Sound: On" else "Click Sound: Off") },
+        )
+        listOf(2, 3, 4).forEach { dec ->
+          FilterChip(
+            selected = decimalPlaces == dec,
+            onClick = { decimalPlaces = dec },
+            label = { Text("${dec} dec") },
+          )
         }
       }
 

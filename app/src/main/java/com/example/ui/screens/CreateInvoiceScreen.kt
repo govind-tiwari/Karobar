@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,6 +80,8 @@ import com.example.data.local.GodownEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.ItemEntity
 import com.example.data.local.ItemSerialEntity
+import com.example.data.local.ItemVariantEntity
+import com.example.data.local.PartyAddressEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PartyItemPriceEntity
 import com.example.domain.GstCalculator
@@ -213,6 +217,8 @@ fun CreateInvoiceScreen(
     chequeDateMs: Long?,
     bankName: String,
   ) -> Unit)? = null,
+  partyAddresses: List<PartyAddressEntity> = emptyList(),
+  itemVariants: List<ItemVariantEntity> = emptyList(),
   onUpdateVoucherFull: ((
     invoiceId: String,
     party: PartyEntity,
@@ -391,9 +397,14 @@ fun CreateInvoiceScreen(
     }
   }
 
-  LaunchedEffect(selectedParty?.id) {
+  LaunchedEffect(selectedParty?.id, partyAddresses) {
     if (editingInvoice == null) {
-      val ship = selectedParty?.shippingAddress.orEmpty().ifBlank { selectedParty?.billingAddress.orEmpty() }
+      val defAddr =
+        partyAddresses
+          .firstOrNull { it.partyId == selectedParty?.id && it.isDefault }
+          ?.let { listOf(it.addressLine, it.city, it.pincode).filter { s -> s.isNotBlank() }.joinToString(", ") }
+          .orEmpty()
+      val ship = defAddr.ifBlank { selectedParty?.shippingAddress.orEmpty() }.ifBlank { selectedParty?.billingAddress.orEmpty() }
       shippingAddress = ship
       val days = selectedParty?.creditPeriodDays ?: 15
       if (days > 0) {
@@ -516,6 +527,152 @@ fun CreateInvoiceScreen(
     } else {
       "${voucherType.defaultPrefix}AUTO"
     }
+  val canSaveVoucher = selectedParty != null && lines.isNotEmpty()
+  val saveDisabledHint =
+    when {
+      selectedParty == null -> "Select or create a party to continue"
+      lines.isEmpty() -> "Add at least 1 item line to save"
+      else -> null
+    }
+  val curSymFooter = SupportedCurrencies.find(currencyCode).symbol
+
+  fun performSaveVoucher() {
+    val party = selectedParty ?: return
+    // Normalize foreign currency inputs to INR paise for consistent accounting (B-09)
+    val normalizedLines =
+      if (currencyCode == "INR") lines.toList()
+      else lines.map { l ->
+        l.copy(
+          ratePaise = GstCalculator.foreignMinorToInrPaise(l.ratePaise, fxMicros),
+          discountPaise = GstCalculator.foreignMinorToInrPaise(l.discountPaise, fxMicros),
+        )
+      }
+    val invDiscInr =
+      if (currencyCode == "INR") GstCalculator.parseRupeesToPaise(discountRupees)
+      else GstCalculator.foreignMinorToInrPaise(GstCalculator.parseRupeesToPaise(discountRupees), fxMicros)
+    val extraInr =
+      if (currencyCode == "INR") GstCalculator.parseRupeesToPaise(extraChargesRupees)
+      else GstCalculator.foreignMinorToInrPaise(GstCalculator.parseRupeesToPaise(extraChargesRupees), fxMicros)
+    val distKm = transportDistanceKmText.toIntOrNull() ?: 0
+
+    if (editingInvoice != null && onUpdateVoucherFull != null) {
+      onUpdateVoucherFull(
+        editingInvoice.invoice.id,
+        party,
+        normalizedLines,
+        effectiveGstFlag,
+        invDiscInr,
+        extraInr,
+        autoRoundOff,
+        notes,
+        tdsRateBps,
+        tcsRateBps,
+        selectedTaxRule?.name.orEmpty(),
+        currencyCode,
+        fxRate,
+        selectedGodownId,
+        invoiceDateMs,
+        dueDateMs,
+        shippingAddress,
+        poNumber,
+        ewayBillNo,
+        vehicleNo,
+        transporterName,
+        distKm,
+      )
+      return
+    }
+
+    val paidInr = if (voucherType.partyBalanceSign == 0) 0L else GstCalculator.parseRupeesToPaise(paidRupees)
+    val fullHandler = onSaveVoucherFull
+    val loyaltyHandler = onSaveVoucherWithLoyalty
+    val handler = onSaveVoucher
+    if (fullHandler != null) {
+      fullHandler(
+        voucherType.code,
+        party,
+        normalizedLines,
+        effectiveGstFlag,
+        invDiscInr,
+        extraInr,
+        autoRoundOff,
+        paidInr,
+        paymentMode,
+        notes,
+        tdsRateBps,
+        tcsRateBps,
+        selectedTaxRule?.name.orEmpty(),
+        currencyCode,
+        fxRate,
+        selectedGodownId,
+        selectedAccountId,
+        sourceVoucherId,
+        redeemedLoyaltyPts,
+        invoiceDateMs,
+        dueDateMs,
+        shippingAddress,
+        poNumber,
+        ewayBillNo,
+        vehicleNo,
+        transporterName,
+        distKm,
+        if (paymentMode == "CHEQUE" && chequePending) "PENDING" else "CLEARED",
+        if (paymentMode == "CHEQUE") chequeDateMs else null,
+        if (paymentMode == "CHEQUE") chequeBankName else "",
+      )
+    } else if (loyaltyHandler != null) {
+      loyaltyHandler(
+        voucherType.code,
+        party,
+        normalizedLines,
+        effectiveGstFlag,
+        invDiscInr,
+        extraInr,
+        autoRoundOff,
+        paidInr,
+        paymentMode,
+        notes,
+        tdsRateBps,
+        tcsRateBps,
+        selectedTaxRule?.name.orEmpty(),
+        currencyCode,
+        fxRate,
+        selectedGodownId,
+        redeemedLoyaltyPts,
+      )
+    } else if (handler != null) {
+      handler(
+        voucherType.code,
+        party,
+        normalizedLines,
+        effectiveGstFlag,
+        invDiscInr + (redeemedLoyaltyPts * 100L),
+        extraInr,
+        autoRoundOff,
+        paidInr,
+        paymentMode,
+        notes,
+        tdsRateBps,
+        tcsRateBps,
+        selectedTaxRule?.name.orEmpty(),
+        currencyCode,
+        fxRate,
+        selectedGodownId,
+      )
+    } else {
+      onSaveInvoice(
+        party,
+        normalizedLines,
+        effectiveGstFlag,
+        invDiscInr + (redeemedLoyaltyPts * 100L),
+        extraInr,
+        autoRoundOff,
+        paidInr,
+        paymentMode,
+        notes,
+      )
+    }
+  }
 
   Scaffold(
     topBar = {
@@ -554,7 +711,58 @@ fun CreateInvoiceScreen(
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
       )
-    }
+    },
+    bottomBar = {
+      Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        shadowElevation = 6.dp,
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          HorizontalDivider()
+          saveDisabledHint?.let { hint ->
+            Text(
+              hint,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.testTag("create_invoice_disabled_hint"),
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                "${lines.size} item(s) • Grand Total",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                GstCalculator.formatCurrency(calculation.grandTotalPaise, curSymFooter),
+                style = TabularMoneyMedium,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            Button(
+              onClick = { performSaveVoucher() },
+              enabled = canSaveVoucher,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.height(50.dp).testTag("save_invoice_button"),
+            ) {
+              Text(
+                if (editingInvoice != null) "Update ${voucherType.shortLabel}" else "Save ${voucherType.shortLabel}",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+              )
+            }
+          }
+        }
+      }
+    },
   ) { innerPadding ->
     Column(
       modifier =
@@ -1191,6 +1399,30 @@ fun CreateInvoiceScreen(
               )
             }
             if (showLogisticsCard) {
+              val savedAddrs =
+                remember(partyAddresses, selectedParty?.id) {
+                  partyAddresses.filter { it.partyId == selectedParty?.id }
+                }
+              if (savedAddrs.isNotEmpty()) {
+                Text(
+                  "Saved Delivery Addresses",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  savedAddrs.forEach { addr ->
+                    val formatted = listOf(addr.addressLine, addr.city, addr.pincode).filter { it.isNotBlank() }.joinToString(", ")
+                    FilterChip(
+                      selected = shippingAddress == formatted,
+                      onClick = { shippingAddress = formatted },
+                      label = { Text(addr.label.ifBlank { addr.city.ifBlank { "Address" } }) },
+                    )
+                  }
+                }
+              }
               OutlinedTextField(
                 value = shippingAddress,
                 onValueChange = { shippingAddress = it },
@@ -1301,154 +1533,6 @@ fun CreateInvoiceScreen(
               SummaryLine("INR Ledger Equivalent (1 $currencyCode = ₹${String.format("%.2f", fxRate)})", GstCalculator.formatInr(inrTotalPaise))
             }
           }
-        }
-
-        Button(
-          onClick = {
-            val party = selectedParty ?: return@Button
-            // Normalize foreign currency inputs to INR paise for consistent accounting (B-09)
-            val normalizedLines =
-              if (currencyCode == "INR") lines.toList()
-              else lines.map { l ->
-                l.copy(
-                  ratePaise = GstCalculator.foreignMinorToInrPaise(l.ratePaise, fxMicros),
-                  discountPaise = GstCalculator.foreignMinorToInrPaise(l.discountPaise, fxMicros),
-                )
-              }
-            val invDiscInr =
-              if (currencyCode == "INR") GstCalculator.parseRupeesToPaise(discountRupees)
-              else GstCalculator.foreignMinorToInrPaise(GstCalculator.parseRupeesToPaise(discountRupees), fxMicros)
-            val extraInr =
-              if (currencyCode == "INR") GstCalculator.parseRupeesToPaise(extraChargesRupees)
-              else GstCalculator.foreignMinorToInrPaise(GstCalculator.parseRupeesToPaise(extraChargesRupees), fxMicros)
-            val distKm = transportDistanceKmText.toIntOrNull() ?: 0
-
-            if (editingInvoice != null && onUpdateVoucherFull != null) {
-              onUpdateVoucherFull(
-                editingInvoice.invoice.id,
-                party,
-                normalizedLines,
-                effectiveGstFlag,
-                invDiscInr,
-                extraInr,
-                autoRoundOff,
-                notes,
-                tdsRateBps,
-                tcsRateBps,
-                selectedTaxRule?.name.orEmpty(),
-                currencyCode,
-                fxRate,
-                selectedGodownId,
-                invoiceDateMs,
-                dueDateMs,
-                shippingAddress,
-                poNumber,
-                ewayBillNo,
-                vehicleNo,
-                transporterName,
-                distKm,
-              )
-              return@Button
-            }
-
-            val paidInr = if (voucherType.partyBalanceSign == 0) 0L else GstCalculator.parseRupeesToPaise(paidRupees)
-            val fullHandler = onSaveVoucherFull
-            val loyaltyHandler = onSaveVoucherWithLoyalty
-            val handler = onSaveVoucher
-            if (fullHandler != null) {
-              fullHandler(
-                voucherType.code,
-                party,
-                normalizedLines,
-                effectiveGstFlag,
-                invDiscInr,
-                extraInr,
-                autoRoundOff,
-                paidInr,
-                paymentMode,
-                notes,
-                tdsRateBps,
-                tcsRateBps,
-                selectedTaxRule?.name.orEmpty(),
-                currencyCode,
-                fxRate,
-                selectedGodownId,
-                selectedAccountId,
-                sourceVoucherId,
-                redeemedLoyaltyPts,
-                invoiceDateMs,
-                dueDateMs,
-                shippingAddress,
-                poNumber,
-                ewayBillNo,
-                vehicleNo,
-                transporterName,
-                distKm,
-                if (paymentMode == "CHEQUE" && chequePending) "PENDING" else "CLEARED",
-                if (paymentMode == "CHEQUE") chequeDateMs else null,
-                if (paymentMode == "CHEQUE") chequeBankName else "",
-              )
-            } else if (loyaltyHandler != null) {
-              loyaltyHandler(
-                voucherType.code,
-                party,
-                normalizedLines,
-                effectiveGstFlag,
-                invDiscInr,
-                extraInr,
-                autoRoundOff,
-                paidInr,
-                paymentMode,
-                notes,
-                tdsRateBps,
-                tcsRateBps,
-                selectedTaxRule?.name.orEmpty(),
-                currencyCode,
-                fxRate,
-                selectedGodownId,
-                redeemedLoyaltyPts,
-              )
-            } else if (handler != null) {
-              handler(
-                voucherType.code,
-                party,
-                normalizedLines,
-                effectiveGstFlag,
-                invDiscInr + (redeemedLoyaltyPts * 100L),
-                extraInr,
-                autoRoundOff,
-                paidInr,
-                paymentMode,
-                notes,
-                tdsRateBps,
-                tcsRateBps,
-                selectedTaxRule?.name.orEmpty(),
-                currencyCode,
-                fxRate,
-                selectedGodownId,
-              )
-            } else {
-              onSaveInvoice(
-                party,
-                normalizedLines,
-                effectiveGstFlag,
-                invDiscInr + (redeemedLoyaltyPts * 100L),
-                extraInr,
-                autoRoundOff,
-                paidInr,
-                paymentMode,
-                notes,
-              )
-            }
-          },
-          enabled = selectedParty != null && lines.isNotEmpty(),
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().height(54.dp).testTag("save_invoice_button"),
-        ) {
-          Text(
-            if (editingInvoice != null) "Update ${voucherType.shortLabel}" else "Save ${voucherType.shortLabel}",
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-          )
         }
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -1609,6 +1693,7 @@ fun CreateInvoiceScreen(
       isPurchaseVoucher = voucherType == VoucherType.PURCHASE || voucherType == VoucherType.PURCHASE_ORDER || voucherType == VoucherType.DEBIT_NOTE,
       partyItemPrices = partyItemPrices,
       itemSerials = itemSerials,
+      itemVariants = itemVariants,
       godownId = selectedGodownId,
       strings = strings,
       editingLine = editTarget,
@@ -1765,6 +1850,7 @@ private fun AddInvoiceLineBottomSheet(
   isPurchaseVoucher: Boolean = false,
   partyItemPrices: List<PartyItemPriceEntity> = emptyList(),
   itemSerials: List<ItemSerialEntity> = emptyList(),
+  itemVariants: List<ItemVariantEntity> = emptyList(),
   godownId: String = "",
   strings: AppStrings = AppLocalization.forLang("en"),
   editingLine: InvoiceLineInput? = null,
@@ -1911,6 +1997,42 @@ private fun AddInvoiceLineBottomSheet(
                 )
               }
             }
+          }
+        }
+      }
+
+      val variantsForSelected =
+        remember(itemVariants, selectedItemId) {
+          if (selectedItemId.isBlank()) emptyList() else itemVariants.filter { it.itemId == selectedItemId }
+        }
+      if (variantsForSelected.isNotEmpty()) {
+        var selectedVariantId by remember(selectedItemId) { mutableStateOf("") }
+        Text(
+          "Item Variants (${variantsForSelected.size})",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          variantsForSelected.forEach { v ->
+            val vRate =
+              if (isPurchaseVoucher && v.purchasePricePaise > 0L) v.purchasePricePaise
+              else if (!isPurchaseVoucher && v.salePricePaise > 0L) v.salePricePaise
+              else (selectedCatItem?.salePricePaise ?: 0L)
+            FilterChip(
+              selected = selectedVariantId == v.id,
+              onClick = {
+                selectedVariantId = v.id
+                selectedCatItem?.let { cat ->
+                  name = "${cat.name} (${v.variantName})"
+                  rateText = GstCalculator.paiseToPlainRupees(vRate)
+                  rateManuallyEdited = true
+                }
+              },
+              label = { Text("${v.variantName} • ${GstCalculator.formatInr(vRate)}") },
+            )
           }
         }
       }

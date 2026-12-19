@@ -50,8 +50,8 @@ val BorderLight = Color(0xFFEBEFF5)
 val DividerLight = Color(0xFFDCDCE2)
 val InputBorder = Color(0xFFD3D3D3)
 val InkPrimary = Color(0xFF353452)
-val InkSecondary = Color(0xFF767587)
-val InkMuted = Color(0xFFA1A1AB)
+val InkSecondary = Color(0xFF5E5D70)
+val InkMuted = Color(0xFF6B6A7E)
 
 // Harmonized Dark Mode Surfaces & Tokens
 val DarkBg = Color(0xFF0E101A)

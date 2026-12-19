@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -24,8 +26,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -54,7 +59,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
+import com.example.data.local.VoucherSequenceEntity
 import com.example.domain.InvoiceTheme
+import com.example.domain.VoucherType
 import com.example.ui.components.ActionTileRow
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSectionCard
@@ -83,6 +90,8 @@ fun InvoiceSettingsScreen(
   ) -> Unit,
   onOpenSignaturePad: () -> Unit,
   onBack: () -> Unit,
+  voucherSequences: List<VoucherSequenceEntity> = emptyList(),
+  onSaveVoucherPrefix: ((VoucherType, String, Long) -> Unit)? = null,
 ) {
   var prefix by remember(business) { mutableStateOf(business?.invoicePrefix ?: "INV") }
   var terms by remember(business) { mutableStateOf(business?.termsAndConditions ?: "") }
@@ -92,6 +101,7 @@ fun InvoiceSettingsScreen(
   var showBank by remember(initialShowBank) { mutableStateOf(initialShowBank) }
   var showSignature by remember(initialShowSignature) { mutableStateOf(initialShowSignature) }
   var showFreeQty by remember(initialShowFreeQty) { mutableStateOf(initialShowFreeQty) }
+  var editingVoucherSeq by remember { mutableStateOf<VoucherType?>(null) }
 
   val paletteSwatches = listOf("#4C3CCE", "#DB631A", "#0B6A9F", "#407400", "#840BB2", "#C11111", "#111827")
   val previewAccent = remember(selectedColorHex) {
@@ -108,12 +118,31 @@ fun InvoiceSettingsScreen(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
       )
     },
+    bottomBar = {
+      Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        shadowElevation = 6.dp,
+      ) {
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
+          Button(
+            onClick = {
+              onSaveSettings(prefix, terms, showHsn, showBank, showSignature, showFreeQty, selectedThemeId, selectedColorHex)
+            },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().testTag("save_invoice_settings_btn"),
+          ) {
+            Text("Save Invoice Settings")
+          }
+        }
+      }
+    },
   ) { innerPadding ->
     LazyColumn(
       modifier = Modifier.fillMaxSize(),
       contentPadding = PaddingValues(
         top = innerPadding.calculateTopPadding() + 10.dp,
-        bottom = innerPadding.calculateBottomPadding() + 24.dp,
+        bottom = innerPadding.calculateBottomPadding() + 16.dp,
         start = 16.dp,
         end = 16.dp,
       ),
@@ -219,6 +248,51 @@ fun InvoiceSettingsScreen(
 
       item {
         FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Voucher Prefixes & FY Series", style = MaterialTheme.typography.titleMedium)
+            Text(
+              "Customise starting number and FY prefix per voucher type.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            VoucherType.entries.forEach { vt ->
+              val seq = voucherSequences.firstOrNull { it.voucherType == vt.code }
+              val curPrefix =
+                when {
+                  seq != null && seq.prefix.isNotBlank() -> seq.prefix
+                  vt == VoucherType.SALES_INVOICE -> prefix.ifBlank { vt.defaultPrefix }
+                  else -> vt.defaultPrefix
+                }
+              val curNext =
+                seq?.nextSeq
+                  ?: if (vt == VoucherType.SALES_INVOICE) (business?.nextInvoiceNumber ?: 1L) else 1L
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(vt.label, style = MaterialTheme.typography.titleSmall)
+                  Text(
+                    "Prefix: $curPrefix • Next #: $curNext",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                IconButton(
+                  onClick = { editingVoucherSeq = vt },
+                  modifier = Modifier.testTag("edit_prefix_${vt.code}"),
+                ) {
+                  Icon(Icons.Filled.Edit, contentDescription = "Edit ${vt.label} series")
+                }
+              }
+            }
+          }
+        }
+      }
+
+      item {
+        FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
           ActionTileRow(
             icon = Icons.Filled.Tag,
             title = "Show HSN / SAC Column",
@@ -253,18 +327,62 @@ fun InvoiceSettingsScreen(
           )
         }
       }
+    }
+  }
 
-      item {
+  editingVoucherSeq?.let { vt ->
+    val existing = voucherSequences.firstOrNull { it.voucherType == vt.code }
+    var pfx by remember(vt, existing) {
+      mutableStateOf(
+        existing?.prefix?.ifBlank { vt.defaultPrefix }
+          ?: if (vt == VoucherType.SALES_INVOICE) prefix else vt.defaultPrefix
+      )
+    }
+    var seqText by remember(vt, existing) {
+      mutableStateOf(
+        (existing?.nextSeq
+          ?: if (vt == VoucherType.SALES_INVOICE) (business?.nextInvoiceNumber ?: 1L) else 1L).toString()
+      )
+    }
+    AlertDialog(
+      onDismissRequest = { editingVoucherSeq = null },
+      title = { Text("${vt.label} Prefix & Series") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          OutlinedTextField(
+            value = pfx,
+            onValueChange = { pfx = it.take(16) },
+            label = { Text("Prefix (e.g. QTN-25-)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("voucher_prefix_dialog_input"),
+          )
+          OutlinedTextField(
+            value = seqText,
+            onValueChange = { s -> seqText = s.filter { ch -> ch.isDigit() } },
+            label = { Text("Next Sequence Number") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("voucher_seq_dialog_input"),
+          )
+        }
+      },
+      confirmButton = {
         Button(
           onClick = {
-            onSaveSettings(prefix, terms, showHsn, showBank, showSignature, showFreeQty, selectedThemeId, selectedColorHex)
+            val nextSeq = seqText.toLongOrNull()?.coerceAtLeast(1L) ?: 1L
+            if (vt == VoucherType.SALES_INVOICE && pfx.isNotBlank()) {
+              prefix = pfx.trim()
+            }
+            onSaveVoucherPrefix?.invoke(vt, pfx.trim().ifBlank { vt.defaultPrefix }, nextSeq)
+            editingVoucherSeq = null
           },
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("save_invoice_settings_btn"),
+          modifier = Modifier.testTag("save_voucher_prefix_btn"),
         ) {
-          Text("Save Invoice Settings")
+          Text("Save")
         }
-      }
-    }
+      },
+      dismissButton = {
+        TextButton(onClick = { editingVoucherSeq = null }) { Text("Cancel") }
+      },
+    )
   }
 }
