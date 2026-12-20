@@ -291,6 +291,7 @@ fun DashboardScreen(
             syncState = syncState,
             pendingCount = metrics.pendingSyncCount,
             onClick = onSyncNow,
+            strings = strings,
           )
         }
       }

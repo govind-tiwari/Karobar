@@ -340,7 +340,7 @@ class AuditCoverageTest {
 
     // B-11 v3 Backup JSON preserves v3 fields
     val bJson = BackupAndImportManager.buildFullBackupJson(biz, listOf(party), listOf(ItemEntity(id = "i1", userId = uid, businessId = bid, name = "Paper Ream", expiryMs = nowMs, purchaseTaxInclusive = true)), listOf(iw), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
-    assertEquals(4, JSONObject(bJson).getInt("schemaVersion"))
+    assertEquals(5, JSONObject(bJson).getInt("schemaVersion"))
     val restore = BackupAndImportManager.restoreFullBackupJson(bJson, uid, biz, dao)
     assertTrue(restore.isSuccess)
     assertEquals("Vikas K", dao.getPartyById(party.id)?.contactPerson)
