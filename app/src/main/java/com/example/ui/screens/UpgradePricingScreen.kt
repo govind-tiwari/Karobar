@@ -131,6 +131,16 @@ fun UpgradePricingScreen(
     checkoutCycleId = offer?.cycle?.id
   }
   val activeTier = entitlement.effectiveTier()
+  var selectedTierName by rememberSaveable(initialFocusTier, activeTier) {
+    mutableStateOf(
+      if (activeTier == PlanTier.BUSINESS && entitlement.isPaidPlanActive()) {
+        PlanTier.BUSINESS.name
+      } else {
+        initialFocusTier.name
+      }
+    )
+  }
+  val selectedTier = PlanTier.fromCode(selectedTierName)
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
 
   Scaffold(
@@ -359,8 +369,9 @@ fun UpgradePricingScreen(
           dailyText = "${plusOffer.monthlyEquivalentText} • ${plusOffer.dailyEquivalentText}",
           strikeText = plusOffer.originalAnnualInr?.let { "₹$it" },
           anchorText = "vs myBillBook Diamond ₹2,599/yr • Vyapar Gold ₹799/yr",
-          badge = plusOffer.badge ?: "Most Popular",
-          highlighted = initialFocusTier == PlanTier.PLUS || activeTier == PlanTier.PLUS,
+          badge = if (activeTier == PlanTier.PLUS && entitlement.isPaidPlanActive()) "CURRENT PLAN" else (plusOffer.badge ?: "Most Popular"),
+          highlighted = selectedTier == PlanTier.PLUS,
+          onSelect = { selectedTierName = PlanTier.PLUS.name },
           bullets = listOf(
             "Everything in Free + up to 2 Businesses & Auto Cloud Sync",
             "All 11 executive PDF themes + remove Karobar footer",
@@ -394,8 +405,9 @@ fun UpgradePricingScreen(
           dailyText = "${bizOffer.monthlyEquivalentText} • ${bizOffer.dailyEquivalentText}",
           strikeText = bizOffer.originalAnnualInr?.let { "₹$it" },
           anchorText = "vs myBillBook Enterprise ₹4,999/yr • Swipe Rise ₹5,499/yr",
-          badge = bizOffer.badge ?: "Best for Teams",
-          highlighted = initialFocusTier == PlanTier.BUSINESS && activeTier != PlanTier.PLUS,
+          badge = if (activeTier == PlanTier.BUSINESS && entitlement.isPaidPlanActive()) "CURRENT PLAN" else (bizOffer.badge ?: "Best for Teams"),
+          highlighted = selectedTier == PlanTier.BUSINESS,
+          onSelect = { selectedTierName = PlanTier.BUSINESS.name },
           bullets = listOf(
             "Everything in Plus + Unlimited Businesses & GSTINs",
             "Up to 5 Staff / CA users with PIN RBAC & Audit Trail",
@@ -626,21 +638,18 @@ private fun PlanCard(
   onCta: () -> Unit,
   secondaryLabel: String? = null,
   onSecondary: (() -> Unit)? = null,
+  onSelect: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val ledgerColors = LocalLedgerColors.current
-  Card(
-    colors = CardDefaults.cardColors(
-      containerColor = if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
-    ),
-    shape = RoundedCornerShape(16.dp),
-    border = BorderStroke(
-      if (highlighted) 2.dp else 1.dp,
-      if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-    ),
-    modifier = modifier.fillMaxWidth(),
-  ) {
-    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  val cardColors = CardDefaults.cardColors(
+    containerColor = if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
+  )
+  val cardBorder = BorderStroke(
+    if (highlighted) 2.dp else 1.dp,
+    if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+  )
+  val cardContent: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -720,6 +729,25 @@ private fun PlanCard(
           Text(secondaryLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
       }
+  }
+  if (onSelect != null) {
+    Card(
+      onClick = onSelect,
+      colors = cardColors,
+      shape = RoundedCornerShape(16.dp),
+      border = cardBorder,
+      modifier = modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = cardContent)
+    }
+  } else {
+    Card(
+      colors = cardColors,
+      shape = RoundedCornerShape(16.dp),
+      border = cardBorder,
+      modifier = modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = cardContent)
     }
   }
 }

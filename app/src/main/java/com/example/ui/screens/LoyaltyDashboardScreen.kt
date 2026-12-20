@@ -92,9 +92,13 @@ fun LoyaltyDashboardScreen(
           FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                  modifier = Modifier.weight(1f),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                   Icon(Icons.Filled.CardGiftcard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                  Column {
+                  Column(modifier = Modifier.weight(1f)) {
                     Text(strings.loyaltyProgram, style = MaterialTheme.typography.titleMedium)
                     Text(strings.loyaltyProgramSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                   }
@@ -106,7 +110,7 @@ fun LoyaltyDashboardScreen(
               }
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                  "Earn Rate: ${business.loyaltyPointsPer100Rs} pts per ₹100",
+                  "Earn Rate: ${business.loyaltyPointsPer100Rs} ${if (business.loyaltyPointsPer100Rs == 1) "pt" else "pts"} per ₹100",
                   style = MaterialTheme.typography.bodyMedium,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
@@ -127,7 +131,7 @@ fun LoyaltyDashboardScreen(
           FlobizSectionCard(modifier = Modifier.weight(1f)) {
             Column(modifier = Modifier.padding(14.dp)) {
               Text(strings.activePointsPoolLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              Text("$totalActivePoints pts", style = TabularMoneyLarge, color = MaterialTheme.colorScheme.primary)
+              Text("$totalActivePoints ${if (totalActivePoints == 1L) "pt" else "pts"}", style = TabularMoneyLarge, color = MaterialTheme.colorScheme.primary)
             }
           }
           FlobizSectionCard(modifier = Modifier.weight(1f)) {
@@ -169,7 +173,7 @@ fun LoyaltyDashboardScreen(
                 }
               }
               StatusPill(
-                text = "${row.party.loyaltyPoints} pts",
+                text = "${row.party.loyaltyPoints} ${if (row.party.loyaltyPoints == 1L) "pt" else "pts"}",
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.primary,
               )

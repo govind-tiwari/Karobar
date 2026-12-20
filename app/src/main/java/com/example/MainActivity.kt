@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import com.example.notifications.KarobarMessagingService
+import com.example.notifications.NotificationHelper
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -181,17 +183,21 @@ private data class TopTabItem(
 
 class MainActivity : FragmentActivity(), CFCheckoutResponseCallback {
   private val sharedImageUriState = mutableStateOf<Uri?>(null)
+  private val notificationRouteState = mutableStateOf<String?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     runCatching { CFPaymentGatewayService.getInstance().setCheckoutCallback(this) }
       .onFailure { android.util.Log.w("MainActivity", "Cashfree callback setup failed: ${it.message}") }
     extractSharedImageUri(intent)?.let { sharedImageUriState.value = it }
+    extractNotificationRoute(intent)?.let { notificationRouteState.value = it }
     enableEdgeToEdge()
     setContent {
       LekhaRoot(
         sharedImageUri = sharedImageUriState.value,
         onConsumeSharedImageUri = { sharedImageUriState.value = null },
+        notificationRoute = notificationRouteState.value,
+        onConsumeNotificationRoute = { notificationRouteState.value = null },
       )
     }
   }
@@ -207,6 +213,12 @@ class MainActivity : FragmentActivity(), CFCheckoutResponseCallback {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     extractSharedImageUri(intent)?.let { sharedImageUriState.value = it }
+    extractNotificationRoute(intent)?.let { notificationRouteState.value = it }
+  }
+
+  private fun extractNotificationRoute(intent: Intent?): String? {
+    val route = intent?.getStringExtra(NotificationHelper.EXTRA_NAV_ROUTE)?.trim()
+    return route?.takeIf { it.isNotBlank() }
   }
 
   private fun extractSharedImageUri(intent: Intent?): Uri? {
@@ -224,6 +236,8 @@ class MainActivity : FragmentActivity(), CFCheckoutResponseCallback {
 fun LekhaRoot(
   sharedImageUri: Uri? = null,
   onConsumeSharedImageUri: () -> Unit = {},
+  notificationRoute: String? = null,
+  onConsumeNotificationRoute: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val prefs = remember(context) { UserPreferences(context.applicationContext) }
@@ -430,6 +444,7 @@ private fun LekhaAuthenticatedShell(
   LaunchedEffect(activeBusiness?.id) {
     if (activeBusiness != null) {
       NotificationScheduler.schedulePeriodic(context)
+      KarobarMessagingService.syncCurrentToken(context)
     }
   }
 
@@ -619,6 +634,23 @@ private fun LekhaAuthenticatedShell(
     }
   }
 
+  LaunchedEffect(notificationRoute) {
+    val target = notificationRoute ?: return@LaunchedEffect
+    val allowedRoutes = setOf(
+      ROUTE_DASHBOARD,
+      ROUTE_PARTIES,
+      ROUTE_ITEMS,
+      ROUTE_INVOICES,
+      ROUTE_TOOLS,
+      ROUTE_PRICING,
+      ROUTE_STAFF_ATTENDANCE,
+    )
+    if (target in allowedRoutes) {
+      runCatching { navController.navigate(target) { launchSingleTop = true } }
+    }
+    onConsumeNotificationRoute()
+  }
+
   val topTabs =
     remember(strings) {
       listOf(
@@ -761,6 +793,7 @@ private fun LekhaAuthenticatedShell(
                 }
               },
               onCreateInvoice = { navController.navigate(ROUTE_CREATE_INVOICE) },
+              entitlement = entitlement,
               showKarobarFooter = com.example.domain.FeatureGate.showKarobarFooter(entitlement),
               onPdfShared = {
                 viewModel.onBillShared {
@@ -2154,7 +2187,7 @@ private fun LekhaAuthenticatedShell(
             val hostActivity = LocalContext.current as? androidx.activity.ComponentActivity
             com.example.ui.screens.UpgradePricingScreen(
               entitlement = entitlement,
-              referralCode = activeBiz.referralCode.ifBlank { "LB-${activeBiz.id.take(6).uppercase()}" },
+              referralCode = activeBiz.referralCode.ifBlank { "KB-${activeBiz.id.replace("-", "").take(6).uppercase()}" },
               userEmail = userEmail.orEmpty(),
               userId = activeBiz.userId,
               defaultCustomerPhone = activeBiz.phone,

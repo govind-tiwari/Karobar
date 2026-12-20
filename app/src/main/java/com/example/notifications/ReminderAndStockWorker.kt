@@ -30,11 +30,20 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.first
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object NotificationHelper {
   const val CHANNEL_ID = "lekhabill_alerts"
+  const val EXTRA_NAV_ROUTE = "karobar_nav_route"
+  private const val ROUTE_DASHBOARD = "dashboard"
+  private const val ROUTE_INVOICES = "invoices"
+  private const val ROUTE_ITEMS = "items"
+  private const val ROUTE_STAFF_ATTENDANCE = "staff_attendance"
+  private const val ROUTE_PRICING = "pricing"
   private const val NOTIFICATION_ID_REMINDER = 1001
   private const val NOTIFICATION_ID_LOW_STOCK = 1002
   private const val NOTIFICATION_ID_EXPIRY = 1003
@@ -42,6 +51,7 @@ object NotificationHelper {
   private const val NOTIFICATION_ID_RECURRING = 1005
   private const val NOTIFICATION_ID_DAILY_SUMMARY = 1006
   private const val NOTIFICATION_ID_STAFF_REMINDER = 1007
+  private const val NOTIFICATION_ID_SUB_EXPIRY = 1008
 
   fun hasNotificationPermission(context: Context): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -71,12 +81,22 @@ object NotificationHelper {
   }
 
   @SuppressLint("MissingPermission")
-  private fun postAlert(context: Context, id: Int, title: String, text: String) {
+  private fun postAlert(
+    context: Context,
+    id: Int,
+    title: String,
+    text: String,
+    targetRoute: String? = null,
+  ) {
     if (!hasNotificationPermission(context)) return
+    if (title.isBlank() && text.isBlank()) return
     ensureChannel(context)
     val intent =
       Intent(context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        if (!targetRoute.isNullOrBlank()) {
+          putExtra(EXTRA_NAV_ROUTE, targetRoute)
+        }
       }
     val pending =
       PendingIntent.getActivity(
@@ -103,35 +123,73 @@ object NotificationHelper {
     val text =
       if (dueCount == 1) titlePreview
       else "$dueCount follow-up reminders due (incl. $titlePreview)"
-    postAlert(context, NOTIFICATION_ID_REMINDER, "Karobar Follow-up Due", text)
+    postAlert(context, NOTIFICATION_ID_REMINDER, "Karobar Follow-up Due", text, ROUTE_INVOICES)
   }
 
   fun showLowStockAlert(context: Context, lowStockCount: Int, itemNamesPreview: String) {
     if (lowStockCount <= 0) return
-    postAlert(context, NOTIFICATION_ID_LOW_STOCK, "Low Stock Alert", "$lowStockCount items low on stock: $itemNamesPreview")
+    postAlert(
+      context,
+      NOTIFICATION_ID_LOW_STOCK,
+      "Low Stock Alert",
+      "$lowStockCount items low on stock: $itemNamesPreview",
+      ROUTE_ITEMS,
+    )
   }
 
   fun showExpiryAlert(context: Context, count: Int, itemNamesPreview: String) {
     if (count <= 0) return
-    postAlert(context, NOTIFICATION_ID_EXPIRY, "Batch Expiry Alert", "$count items expiring soon or expired: $itemNamesPreview")
+    postAlert(
+      context,
+      NOTIFICATION_ID_EXPIRY,
+      "Batch Expiry Alert",
+      "$count items expiring soon or expired: $itemNamesPreview",
+      ROUTE_ITEMS,
+    )
   }
 
   fun showOverdueAlert(context: Context, count: Int, partyPreview: String) {
     if (count <= 0) return
-    postAlert(context, NOTIFICATION_ID_OVERDUE, "Overdue Invoices Alert", "$count overdue bills (incl. $partyPreview)")
+    postAlert(
+      context,
+      NOTIFICATION_ID_OVERDUE,
+      "Overdue Invoices Alert",
+      "$count overdue bills (incl. $partyPreview)",
+      ROUTE_INVOICES,
+    )
   }
 
   fun showRecurringIssuedAlert(context: Context, count: Int) {
     if (count <= 0) return
-    postAlert(context, NOTIFICATION_ID_RECURRING, "Recurring Invoices Issued", "$count scheduled recurring invoice(s) generated automatically.")
+    postAlert(
+      context,
+      NOTIFICATION_ID_RECURRING,
+      "Recurring Invoices Issued",
+      "$count scheduled recurring invoice(s) generated automatically.",
+      ROUTE_INVOICES,
+    )
   }
 
-  fun showDailySummaryAlert(context: Context, overdueCount: Int, dueFollowups: Int) {
+  fun showDailySummaryAlert(
+    context: Context,
+    overdueCount: Int,
+    dueFollowups: Int,
+    lowStockCount: Int = 0,
+  ) {
+    val parts = buildList {
+      if (overdueCount > 0) add("$overdueCount overdue bill${if (overdueCount == 1) "" else "s"}")
+      if (dueFollowups > 0) add("$dueFollowups follow-up reminder${if (dueFollowups == 1) "" else "s"}")
+      if (lowStockCount > 0) add("$lowStockCount low stock item${if (lowStockCount == 1) "" else "s"}")
+    }
+    val text =
+      if (parts.isEmpty()) "All clear: no overdue bills, due follow-ups, or low stock items."
+      else "Pending checks: ${parts.joinToString(", ")}."
     postAlert(
       context,
       NOTIFICATION_ID_DAILY_SUMMARY,
       "Karobar Daily Digest",
-      "Pending checks: $overdueCount overdue bills, $dueFollowups follow-up reminders.",
+      text,
+      ROUTE_DASHBOARD,
     )
   }
 
@@ -141,6 +199,17 @@ object NotificationHelper {
       NOTIFICATION_ID_STAFF_REMINDER,
       "Staff Attendance Reminder",
       "Don't forget to mark today's staff attendance & overtime in Karobar.",
+      ROUTE_STAFF_ATTENDANCE,
+    )
+  }
+
+  fun showSubscriptionExpiryAlert(context: Context, title: String, body: String) {
+    postAlert(
+      context,
+      NOTIFICATION_ID_SUB_EXPIRY,
+      title,
+      body,
+      ROUTE_PRICING,
     )
   }
 }
@@ -153,19 +222,30 @@ class ReminderAndStockWorker(
   override suspend fun doWork(): Result {
     return try {
       val dao = LekhaDatabase.getInstance(applicationContext).lekhaDao()
+      val prefs = UserPreferences(applicationContext)
       val now = System.currentTimeMillis()
+      val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+      val canNotify = NotificationHelper.hasNotificationPermission(applicationContext)
+
       val dueReminders = dao.getDueReminders(now)
       if (dueReminders.isNotEmpty()) {
         val first = dueReminders.first()
+        val party = first.partyName.ifBlank { "Customer" }
+        val title = first.title.ifBlank { "Payment follow-up" }
         NotificationHelper.showReminderAlert(
           context = applicationContext,
           dueCount = dueReminders.size,
-          titlePreview = "${first.partyName}: ${first.title}",
+          titlePreview = "$party: $title",
         )
       }
       val lowStock = dao.getLowStockItems()
       if (lowStock.isNotEmpty()) {
-        val preview = lowStock.take(3).joinToString(", ") { it.name }
+        val preview =
+          lowStock
+            .mapNotNull { it.name.takeIf(String::isNotBlank) }
+            .take(3)
+            .joinToString(", ")
+            .ifBlank { "check inventory" }
         NotificationHelper.showLowStockAlert(
           context = applicationContext,
           lowStockCount = lowStock.size,
@@ -174,32 +254,87 @@ class ReminderAndStockWorker(
       }
       val expiring = dao.getExpiringItems(now + 30L * 86_400_000L)
       if (expiring.isNotEmpty()) {
+        val preview =
+          expiring
+            .mapNotNull { it.name.takeIf(String::isNotBlank) }
+            .take(3)
+            .joinToString(", ")
+            .ifBlank { "check batches" }
         NotificationHelper.showExpiryAlert(
           context = applicationContext,
           count = expiring.size,
-          itemNamesPreview = expiring.take(3).joinToString(", ") { it.name },
+          itemNamesPreview = preview,
         )
       }
-      val prefs = UserPreferences(applicationContext)
+
       val overdueEnabled = prefs.overdueAlertsEnabled.first()
       val dailySummaryOn = prefs.dailySummaryEnabled.first()
       val staffReminderOn = prefs.staffReminderEnabled.first()
 
       val overdue = dao.getOverdueInvoices(now)
       if (overdueEnabled && overdue.isNotEmpty()) {
+        val partyPreview = overdue.firstOrNull { it.partyName.isNotBlank() }?.partyName ?: "customer"
         NotificationHelper.showOverdueAlert(
           context = applicationContext,
           count = overdue.size,
-          partyPreview = overdue.first().partyName,
+          partyPreview = partyPreview,
         )
       }
-      if (dailySummaryOn && (overdue.isNotEmpty() || dueReminders.isNotEmpty())) {
-        NotificationHelper.showDailySummaryAlert(applicationContext, overdue.size, dueReminders.size)
+      if (
+        dailySummaryOn &&
+          prefs.getLastDailySummaryDay() != today &&
+          (overdue.isNotEmpty() || dueReminders.isNotEmpty() || lowStock.isNotEmpty())
+      ) {
+        NotificationHelper.showDailySummaryAlert(
+          context = applicationContext,
+          overdueCount = overdue.size,
+          dueFollowups = dueReminders.size,
+          lowStockCount = lowStock.size,
+        )
+        if (canNotify) {
+          prefs.setLastDailySummaryDay(today)
+        }
       }
-      if (staffReminderOn) {
-        val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+      if (staffReminderOn && prefs.getLastStaffReminderDay() != today) {
+        val hr = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
         if (hr >= 9) {
           NotificationHelper.showStaffAttendanceAlert(applicationContext)
+          if (canNotify) {
+            prefs.setLastStaffReminderDay(today)
+          }
+        }
+      }
+      val ent = prefs.entitlementState.first()
+      if (ent.billingEnforcementEnabled && prefs.getLastSubExpiryAlertDay() != today) {
+        val trialDays = ent.trialDaysRemaining(now)
+        val paidDays = ent.daysUntilExpiry(now)
+        val subAlert: Pair<String, String>? =
+          when {
+            ent.isPaidPlanActive(now) && paidDays != null && paidDays in 1..3 -> {
+              val dLabel = if (paidDays == 1) "1 day" else "$paidDays days"
+              "Plan Expiring in $dLabel" to
+                "Your ${ent.planTier.displayName} plan expires in $dLabel. Renew now to keep all pro features active."
+            }
+            ent.isTrialActive(now) && trialDays in 1..3 -> {
+              val dLabel = if (trialDays == 1) "1 day" else "$trialDays days"
+              "Free Trial Ending in $dLabel" to
+                "Your Karobar Plus trial ends in $dLabel. Upgrade to keep cloud sync, pro themes & reports."
+            }
+            !ent.isPaidPlanActive(now) && !ent.isTrialActive(now) && paidDays == 0 -> {
+              "${ent.planTier.displayName} Plan Expired" to
+                "Your ${ent.planTier.displayName} plan has expired. Renew in Plans & Pricing to restore pro features."
+            }
+            else -> null
+          }
+        if (subAlert != null) {
+          NotificationHelper.showSubscriptionExpiryAlert(
+            context = applicationContext,
+            title = subAlert.first,
+            body = subAlert.second,
+          )
+          if (canNotify) {
+            prefs.setLastSubExpiryAlertDay(today)
+          }
         }
       }
       val issued = RecurringScheduleHelper.processDueTemplates(dao, now)

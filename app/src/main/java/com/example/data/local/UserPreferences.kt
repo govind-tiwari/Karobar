@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "lekhabill_prefs")
@@ -93,6 +94,9 @@ class UserPreferences(context: Context) {
   private val lastPaymentUtrKey = stringPreferencesKey("sub_last_payment_utr")
   private val billingEnforcementKey = booleanPreferencesKey("sub_billing_enforcement")
   private val sharedBillCountKey = intPreferencesKey("sub_shared_bill_count")
+  private val lastDailySummaryDayKey = stringPreferencesKey("last_daily_summary_day")
+  private val lastStaffReminderDayKey = stringPreferencesKey("last_staff_reminder_day")
+  private val lastSubExpiryAlertDayKey = stringPreferencesKey("last_sub_expiry_alert_day")
   private val trialNudgeShownKey = booleanPreferencesKey("sub_trial_nudge_shown")
   private val lastCashfreeOrderIdKey = stringPreferencesKey("sub_last_cashfree_order_id")
 
@@ -139,6 +143,33 @@ class UserPreferences(context: Context) {
 
   suspend fun setStaffReminderEnabled(enabled: Boolean) {
     appContext.dataStore.edit { prefs -> prefs[staffReminderKey] = enabled }
+  }
+
+  val lastDailySummaryDay: Flow<String> =
+    appContext.dataStore.data.map { prefs -> prefs[lastDailySummaryDayKey] ?: "" }
+
+  suspend fun getLastDailySummaryDay(): String = lastDailySummaryDay.first()
+
+  suspend fun setLastDailySummaryDay(day: String) {
+    appContext.dataStore.edit { prefs -> prefs[lastDailySummaryDayKey] = day }
+  }
+
+  val lastStaffReminderDay: Flow<String> =
+    appContext.dataStore.data.map { prefs -> prefs[lastStaffReminderDayKey] ?: "" }
+
+  suspend fun getLastStaffReminderDay(): String = lastStaffReminderDay.first()
+
+  suspend fun setLastStaffReminderDay(day: String) {
+    appContext.dataStore.edit { prefs -> prefs[lastStaffReminderDayKey] = day }
+  }
+
+  val lastSubExpiryAlertDay: Flow<String> =
+    appContext.dataStore.data.map { prefs -> prefs[lastSubExpiryAlertDayKey] ?: "" }
+
+  suspend fun getLastSubExpiryAlertDay(): String = lastSubExpiryAlertDay.first()
+
+  suspend fun setLastSubExpiryAlertDay(day: String) {
+    appContext.dataStore.edit { prefs -> prefs[lastSubExpiryAlertDayKey] = day }
   }
 
   val showHsnOnInvoice: Flow<Boolean> =

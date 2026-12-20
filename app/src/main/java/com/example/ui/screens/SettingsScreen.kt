@@ -342,8 +342,24 @@ fun SettingsScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
+                  val planSubtitle = when {
+                    entitlement.isPaidPlanActive() && (entitlement.planTier == com.example.domain.PlanTier.BUSINESS || entitlement.planTier == com.example.domain.PlanTier.PLUS) -> {
+                      val expiryPart = if (entitlement.expiresAtMs > 0L) {
+                        val fmt = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.ENGLISH)
+                        " • Valid till ${fmt.format(java.util.Date(entitlement.expiresAtMs))}"
+                      } else {
+                        " • Manage plan & invoices"
+                      }
+                      "Active • ${entitlement.planTier.displayName}$expiryPart"
+                    }
+                    entitlement.isTrialActive() -> {
+                      val days = entitlement.trialDaysRemaining()
+                      "Trial active ($days day${if (days == 1) "" else "s"} left)"
+                    }
+                    else -> "Upgrade • Founder ₹99 Yr 1 • Refer & Earn (+1 mo free)"
+                  }
                   Text(
-                    "Upgrade • Founder ₹99 Yr 1 • Refer & Earn (+1 mo free)",
+                    planSubtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     maxLines = 1,
@@ -1001,15 +1017,28 @@ fun SettingsScreen(
             },
             modifier = Modifier.fillMaxWidth(),
           ) { Text("Invite Fellow Businesses") }
+          val referralLocked = activeBusiness.referredByCode.isNotBlank()
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-              value = referredByDraft,
-              onValueChange = { referredByDraft = it.uppercase().take(12) },
+              value = if (referralLocked) activeBusiness.referredByCode else referredByDraft,
+              onValueChange = { if (!referralLocked) referredByDraft = it.uppercase().take(24) },
               label = { Text("Referred By Code") },
               singleLine = true,
+              readOnly = referralLocked,
+              enabled = !referralLocked,
               modifier = Modifier.weight(1f),
             )
-            OutlinedButton(onClick = { onUpdateReferredByCode(referredByDraft) }) { Text(strings.applyLabel) }
+            OutlinedButton(
+              onClick = { onUpdateReferredByCode(referredByDraft) },
+              enabled = !referralLocked,
+            ) { Text(strings.applyLabel) }
+          }
+          if (referralLocked) {
+            Text(
+              "Referral code locked for this business",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
       }

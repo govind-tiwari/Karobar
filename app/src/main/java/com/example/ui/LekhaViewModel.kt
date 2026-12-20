@@ -914,7 +914,7 @@ class LekhaViewModel(
       val now = System.currentTimeMillis()
       val refCode =
         existing?.referralCode?.takeIf { it.isNotBlank() }
-          ?: "LB-${id.replace("-", "").take(6).uppercase()}"
+          ?: "KB-${id.replace("-", "").take(6).uppercase()}"
       val parsedCfg = BusinessConfigCodec.parseCustomConfig(existing?.customFieldsConfigJson.orEmpty())
       val updatedCfgJson =
         if (businessType.isNotBlank()) {
@@ -950,7 +950,7 @@ class LekhaViewModel(
           stateCode = state.code,
           stateName = state.name,
           address = address.trim().take(300),
-          invoicePrefix = invoicePrefix.trim().ifBlank { "LB-" }.take(16),
+          invoicePrefix = invoicePrefix.trim().ifBlank { "INV-" }.take(16),
           nextInvoiceNumber = nextInvoiceNumber.coerceAtLeast(1L),
           upiId = upiId.trim().take(100),
           termsAndConditions = terms.trim().take(500),
@@ -1056,6 +1056,15 @@ class LekhaViewModel(
         )
       )
       syncNow(silent = true)
+      if (cashfreeClient.isConfigured && referredByCode != null && referredByCode.isNotBlank()) {
+        val cleanRef = referredByCode.trim().uppercase().take(24)
+        cashfreeClient.registerReferral(myCode = biz.referralCode.ifBlank { "KB-${biz.id.replace("-", "").take(6).uppercase()}" }, referredByCode = cleanRef)
+          .onSuccess { res ->
+            if (!res.ok && res.message.isNotBlank()) {
+              _snackbarMessage.value = res.message
+            }
+          }
+      }
       _snackbarMessage.value = "Business preferences updated"
     }
   }
@@ -1145,7 +1154,7 @@ class LekhaViewModel(
   fun closeFinancialYear(newPrefix: String) {
     val biz = activeBusiness.value ?: return
     viewModelScope.launch {
-      val cleanPrefix = newPrefix.trim().ifBlank { "LB-FY-" }.take(16)
+      val cleanPrefix = newPrefix.trim().ifBlank { "INV-FY-" }.take(16)
       dao.upsertBusiness(
         biz.copy(
           invoicePrefix = cleanPrefix,
@@ -1733,6 +1742,19 @@ class LekhaViewModel(
         redeemedLoyaltyPoints = effectiveRedeemedPts,
       )
       recordAuditInternal(biz.id, "CREATE_VOUCHER", voucherType.code, invId, "$invNumber (${party.name})")
+      if (cashfreeClient.isConfigured && biz.referredByCode.isNotBlank()) {
+        val totalBills = invoices.value.count { !it.invoice.deleted } + 1
+        if (totalBills >= 3) {
+          cashfreeClient.claimReferralReward(billCount = totalBills).onSuccess { res ->
+            if (res.rewarded && !res.alreadyRewarded) {
+              syncRepo.fetchEntitlement(currentUserId).getOrNull()?.let { remote ->
+                prefs.applyRemoteEntitlement(remote)
+              }
+              _snackbarMessage.value = "Referral bonus unlocked! +${res.bonusDays} days of Karobar Plus added."
+            }
+          }
+        }
+      }
       syncNow(silent = true)
       _snackbarMessage.value = "${voucherType.shortLabel} $invNumber saved"
       onCreated(invId)

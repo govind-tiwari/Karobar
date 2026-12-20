@@ -99,6 +99,7 @@ object BackupAndImportManager {
         put("loyaltyPointsPer100Rs", business.loyaltyPointsPer100Rs)
         put("allowNegativeStock", business.allowNegativeStock)
         put("referralCode", business.referralCode)
+        put("referredByCode", business.referredByCode)
         put("customFieldsConfigJson", business.customFieldsConfigJson)
         put("invoiceSettingsJson", business.invoiceSettingsJson)
       },
@@ -616,7 +617,7 @@ object BackupAndImportManager {
               bizObj.optString("stateName").ifBlank { IndianStates.findByCode(mergedStateCode)?.name ?: "Maharashtra" }
             },
             address = business.address.ifBlank { bizObj.optString("address", business.address) },
-            invoicePrefix = business.invoicePrefix.ifBlank { bizObj.optString("invoicePrefix", "LB-") },
+            invoicePrefix = business.invoicePrefix.ifBlank { bizObj.optString("invoicePrefix", "INV-") },
             upiId = business.upiId.ifBlank { bizObj.optString("upiId", business.upiId) },
             termsAndConditions = business.termsAndConditions.ifBlank { bizObj.optString("termsAndConditions", business.termsAndConditions) },
             fyStartMonth = bizObj.optInt("fyStartMonth", business.fyStartMonth),
@@ -627,6 +628,7 @@ object BackupAndImportManager {
             loyaltyEnabled = bizObj.optBoolean("loyaltyEnabled", business.loyaltyEnabled),
             loyaltyPointsPer100Rs = bizObj.optInt("loyaltyPointsPer100Rs", business.loyaltyPointsPer100Rs),
             allowNegativeStock = bizObj.optBoolean("allowNegativeStock", business.allowNegativeStock),
+            referredByCode = business.referredByCode.ifBlank { bizObj.optString("referredByCode", "") },
             customFieldsConfigJson = bizObj.optString("customFieldsConfigJson", business.customFieldsConfigJson),
             invoiceSettingsJson = bizObj.optString("invoiceSettingsJson", business.invoiceSettingsJson),
             nextInvoiceNumber = maxOf(business.nextInvoiceNumber, bizObj.optLong("nextInvoiceNumber", 1L)),

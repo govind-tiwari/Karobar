@@ -3,6 +3,7 @@ package com.example
 import com.example.billing.CashfreeBillingClient
 import com.example.billing.CashfreeCheckoutBridge
 import com.example.billing.CashfreeVerifyResult
+import com.example.billing.ReferralActionResult
 import com.example.billing.TrialStartResult
 import org.json.JSONObject
 import org.junit.After
@@ -207,6 +208,71 @@ class CashfreeBillingClientTest {
         message = "",
       ),
       CashfreeBillingClient.parseTrialStartResult(JSONObject(), 200),
+    )
+  }
+
+  @Test
+  fun parseReferralResult_handlesRewardedAlreadyRewardedErrorsAndDefaults() {
+    val rewardedJson = JSONObject().apply {
+      put("rewarded", true)
+      put("alreadyRewarded", false)
+      put("bonusDays", 30)
+      put("reason", "")
+    }
+    assertEquals(
+      ReferralActionResult(
+        ok = true,
+        rewarded = true,
+        alreadyRewarded = false,
+        bonusDays = 30,
+        reason = "",
+        message = "",
+      ),
+      CashfreeBillingClient.parseReferralResult(rewardedJson, ok = true),
+    )
+
+    val errorJson = JSONObject().apply {
+      put("error", "You cannot use your own referral code.")
+      put("reason", "self_referral")
+    }
+    assertEquals(
+      ReferralActionResult(
+        ok = false,
+        rewarded = false,
+        alreadyRewarded = false,
+        bonusDays = 0,
+        reason = "self_referral",
+        message = "You cannot use your own referral code.",
+      ),
+      CashfreeBillingClient.parseReferralResult(errorJson, ok = false),
+    )
+
+    val alreadyJson = JSONObject().apply {
+      put("rewarded", true)
+      put("alreadyRewarded", true)
+    }
+    assertEquals(
+      ReferralActionResult(
+        ok = true,
+        rewarded = true,
+        alreadyRewarded = true,
+        bonusDays = 0,
+        reason = "",
+        message = "",
+      ),
+      CashfreeBillingClient.parseReferralResult(alreadyJson, ok = true),
+    )
+
+    assertEquals(
+      ReferralActionResult(
+        ok = false,
+        rewarded = false,
+        alreadyRewarded = false,
+        bonusDays = 0,
+        reason = "",
+        message = "",
+      ),
+      CashfreeBillingClient.parseReferralResult(null, ok = false),
     )
   }
 }

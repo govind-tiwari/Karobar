@@ -26,7 +26,7 @@ data class BusinessEntity(
   val stateCode: String = "27",
   val stateName: String = "Maharashtra",
   val address: String = "",
-  val invoicePrefix: String = "LB-",
+  val invoicePrefix: String = "INV-",
   val nextInvoiceNumber: Long = 1L,
   val upiId: String = "",
   val termsAndConditions: String = "Goods once sold will not be taken back. Subject to local jurisdiction.",

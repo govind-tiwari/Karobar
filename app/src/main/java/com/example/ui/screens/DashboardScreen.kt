@@ -86,7 +86,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.PartyEntity
+import com.example.domain.EntitlementState
 import com.example.domain.GstCalculator
+import com.example.domain.PlanTier
 import com.example.pdf.InvoicePdfGenerator
 import com.example.pdf.InvoiceRenderOptions
 import com.example.ui.AppLocalization
@@ -143,6 +145,7 @@ fun DashboardScreen(
   onMarkReminded: (String) -> Unit = {},
   showKarobarFooter: Boolean = false,
   onPdfShared: (() -> Unit)? = null,
+  entitlement: EntitlementState? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -216,12 +219,88 @@ fun DashboardScreen(
                   modifier = Modifier.size(20.dp),
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = activeBusiness.legalName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Text(
+                      text = activeBusiness.legalName,
+                      style = MaterialTheme.typography.titleMedium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f),
+                    )
+                    if (entitlement != null && entitlement.billingEnforcementEnabled) {
+                      when {
+                        entitlement.isPaidPlanActive() && entitlement.planTier == PlanTier.BUSINESS -> {
+                          Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(6.dp),
+                          ) {
+                            Text(
+                              text = "BUSINESS",
+                              style = MaterialTheme.typography.labelSmall,
+                              fontWeight = FontWeight.SemiBold,
+                              color = MaterialTheme.colorScheme.onPrimaryContainer,
+                              maxLines = 1,
+                              softWrap = false,
+                              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                          }
+                        }
+                        entitlement.isPaidPlanActive() && entitlement.planTier == PlanTier.PLUS -> {
+                          Surface(
+                            color = ledgerColors.collectContainer,
+                            shape = RoundedCornerShape(6.dp),
+                          ) {
+                            Text(
+                              text = "PLUS",
+                              style = MaterialTheme.typography.labelSmall,
+                              fontWeight = FontWeight.SemiBold,
+                              color = ledgerColors.onCollectContainer,
+                              maxLines = 1,
+                              softWrap = false,
+                              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                          }
+                        }
+                        entitlement.isTrialActive() -> {
+                          Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp),
+                          ) {
+                            Text(
+                              text = "TRIAL",
+                              style = MaterialTheme.typography.labelSmall,
+                              fontWeight = FontWeight.SemiBold,
+                              color = MaterialTheme.colorScheme.onSecondaryContainer,
+                              maxLines = 1,
+                              softWrap = false,
+                              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                          }
+                        }
+                        else -> {
+                          Surface(
+                            color = Color.Transparent,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                          ) {
+                            Text(
+                              text = "FREE",
+                              style = MaterialTheme.typography.labelSmall,
+                              fontWeight = FontWeight.Medium,
+                              color = MaterialTheme.colorScheme.onSurfaceVariant,
+                              maxLines = 1,
+                              softWrap = false,
+                              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
                   Text(
                     text =
                       if (activeBusiness.gstin.isNotBlank()) "GSTIN: ${activeBusiness.gstin}"

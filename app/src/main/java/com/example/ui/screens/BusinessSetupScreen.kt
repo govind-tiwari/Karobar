@@ -183,7 +183,7 @@ fun BusinessSetupScreen(
   }
   var address by remember(existingBusiness) { mutableStateOf(existingBusiness?.address ?: "") }
   var invoicePrefix by remember(existingBusiness) {
-    mutableStateOf(existingBusiness?.invoicePrefix ?: "LB-")
+    mutableStateOf(existingBusiness?.invoicePrefix ?: "INV-")
   }
   var nextNumberText by remember(existingBusiness) {
     mutableStateOf((existingBusiness?.nextInvoiceNumber ?: 1L).toString())
@@ -389,9 +389,9 @@ fun BusinessSetupScreen(
             OutlinedButton(
               onClick = { currentStep -= 1 },
               shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.weight(1f).height(52.dp),
+              modifier = Modifier.weight(if (currentStep == 2 || existingBusiness != null) 0.35f else 1f).height(52.dp),
             ) {
-              Text(strings.backLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(strings.backLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
           }
           if (currentStep < 2) {
@@ -420,11 +420,12 @@ fun BusinessSetupScreen(
                 performSave()
               },
               shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.weight(1f).height(52.dp).testTag("save_business_button"),
+              modifier = Modifier.weight(if (currentStep > 0) 0.65f else 1f).height(52.dp).testTag("save_business_button"),
             ) {
               Text(
                 if (existingBusiness == null) strings.saveOpenDashboardLabel else strings.updateBusinessLabel,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
               )
             }
@@ -451,10 +452,10 @@ fun BusinessSetupScreen(
         )
 
         Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          listOf("1. Tax & Name", "2. Contact & UPI", "3. Billing & Referral").forEachIndexed { idx, label ->
+          listOf("1. Tax", "2. Contact", "3. Billing").forEachIndexed { idx, label ->
             FilterChip(
               selected = currentStep == idx,
               onClick = {
@@ -464,8 +465,15 @@ fun BusinessSetupScreen(
                   showValidationError = true
                 }
               },
-              label = { Text(label, maxLines = 1, softWrap = false) },
-              modifier = Modifier.testTag("business_step_chip_$idx"),
+              label = {
+                Text(
+                  label,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              },
+              modifier = Modifier.weight(1f).testTag("business_step_chip_$idx"),
             )
           }
         }
@@ -863,7 +871,7 @@ fun BusinessSetupScreen(
                   value = referredByCode,
                   onValueChange = { referredByCode = it.uppercase().take(24) },
                   label = { Text("Referral Code (Optional)") },
-                  placeholder = { Text("e.g. LB-A1B2C3") },
+                  placeholder = { Text("e.g. KB-A1B2C3") },
                   keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next),
                   keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                   singleLine = true,

@@ -10,7 +10,7 @@ enum class VoucherType(
   val isGstDocument: Boolean,
   val convertsTo: String? = null,
 ) {
-  SALES_INVOICE("SALES_INVOICE", "Sales Invoice", "Invoice", "LB-", -1, +1, true),
+  SALES_INVOICE("SALES_INVOICE", "Sales Invoice", "Invoice", "INV-", -1, +1, true),
   QUOTATION("QUOTATION", "Quotation / Estimate", "Quotation", "QT-", 0, 0, true, "SALES_INVOICE"),
   PROFORMA("PROFORMA", "Proforma Invoice", "Proforma", "PF-", 0, 0, true, "SALES_INVOICE"),
   SALES_ORDER("SALES_ORDER", "Sales Order", "Sales Order", "SO-", 0, 0, true, "SALES_INVOICE"),

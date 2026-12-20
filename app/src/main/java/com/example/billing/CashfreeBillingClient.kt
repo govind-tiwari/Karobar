@@ -44,6 +44,15 @@ data class TrialStartResult(
   val message: String = "",
 )
 
+data class ReferralActionResult(
+  val ok: Boolean,
+  val rewarded: Boolean = false,
+  val alreadyRewarded: Boolean = false,
+  val bonusDays: Int = 0,
+  val reason: String = "",
+  val message: String = "",
+)
+
 sealed interface CashfreeCheckoutStatus {
   data object Idle : CashfreeCheckoutStatus
   data class CreatingOrder(val tier: PlanTier, val cycle: BillingCycle) : CashfreeCheckoutStatus
@@ -255,7 +264,79 @@ class CashfreeBillingClient(
     }
   }
 
+  suspend fun registerReferral(
+    myCode: String,
+    referredByCode: String = "",
+  ): Result<ReferralActionResult> = withContext(Dispatchers.IO) {
+    runCatching {
+      check(isConfigured) { "Referral server is not configured yet." }
+      val idToken = fetchFirebaseIdToken()
+      val payload = JSONObject().apply {
+        put("myCode", myCode)
+        if (referredByCode.isNotBlank()) put("referredByCode", referredByCode)
+      }
+      val req = Request.Builder()
+        .url("${backendBaseUrl.trimEnd('/')}/register-referral")
+        .header("Authorization", "Bearer $idToken")
+        .header("Content-Type", "application/json")
+        .post(payload.toString().toRequestBody(jsonMedia))
+        .build()
+
+      http.newCall(req).execute().use { res ->
+        val raw = res.body?.string().orEmpty()
+        val json = runCatching { JSONObject(raw) }.getOrNull()
+        if (res.isSuccessful || res.code in setOf(400, 404, 409)) {
+          parseReferralResult(json, res.isSuccessful)
+        } else {
+          throw IllegalStateException(
+            json?.optString("error")?.takeIf { it.isNotBlank() }
+              ?: "Could not register referral code (HTTP ${res.code}).",
+          )
+        }
+      }
+    }
+  }
+
+  suspend fun claimReferralReward(billCount: Int): Result<ReferralActionResult> = withContext(Dispatchers.IO) {
+    runCatching {
+      check(isConfigured) { "Referral server is not configured yet." }
+      val idToken = fetchFirebaseIdToken()
+      val payload = JSONObject().apply { put("billCount", billCount) }
+      val req = Request.Builder()
+        .url("${backendBaseUrl.trimEnd('/')}/claim-referral-reward")
+        .header("Authorization", "Bearer $idToken")
+        .header("Content-Type", "application/json")
+        .post(payload.toString().toRequestBody(jsonMedia))
+        .build()
+
+      http.newCall(req).execute().use { res ->
+        val raw = res.body?.string().orEmpty()
+        val json = runCatching { JSONObject(raw) }.getOrNull()
+        if (res.isSuccessful || res.code == 409) {
+          parseReferralResult(json, res.isSuccessful)
+        } else {
+          throw IllegalStateException(
+            json?.optString("error")?.takeIf { it.isNotBlank() }
+              ?: "Could not claim referral reward (HTTP ${res.code}).",
+          )
+        }
+      }
+    }
+  }
+
   companion object {
+    internal fun parseReferralResult(json: JSONObject?, ok: Boolean): ReferralActionResult {
+      val message = json?.optString("error").orEmpty()
+        .ifBlank { json?.optString("message").orEmpty() }
+      return ReferralActionResult(
+        ok = ok,
+        rewarded = json?.optBoolean("rewarded", false) ?: false,
+        alreadyRewarded = json?.optBoolean("alreadyRewarded", false) ?: false,
+        bonusDays = json?.optInt("bonusDays", 0) ?: 0,
+        reason = json?.optString("reason").orEmpty(),
+        message = message,
+      )
+    }
     internal fun parseVerifyResult(json: JSONObject?, fallbackOrderId: String): CashfreeVerifyResult =
       CashfreeVerifyResult(
         orderId = json?.optString("orderId").orEmpty().ifBlank { fallbackOrderId },

@@ -1006,3 +1006,106 @@ test("canSyncCloud: denies writes for expired paid, expired/missing FREE trial, 
   }
 });
 
+test("fcmTokens: strict owner-only CRUD and schema validation", async () => {
+  const tokenId = "tok_android_001";
+  const validToken = "fcm_valid_token_1234567890";
+  const ts = validPastDate();
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const aliceTokenRef = aliceDb.collection("users").doc(ALICE_UID).collection("fcmTokens").doc(tokenId);
+  const bobTokenRef = bobDb.collection("users").doc(ALICE_UID).collection("fcmTokens").doc(tokenId);
+  const unauthTokenRef = unauthDb.collection("users").doc(ALICE_UID).collection("fcmTokens").doc(tokenId);
+
+  // Owner create, read, list, update
+  await assertSucceeds(
+    aliceTokenRef.set({
+      token: validToken,
+      platform: "android",
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(aliceTokenRef.get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("fcmTokens").get());
+  await assertSucceeds(
+    aliceTokenRef.update({
+      token: "fcm_updated_token_9876543210",
+      platform: "web",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Schema & constraint validation on create/update
+  await assertFails(
+    aliceTokenRef.update({
+      token: "short",
+      platform: "android",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(
+    aliceTokenRef.update({
+      token: "x".repeat(4097),
+      platform: "android",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(
+    aliceTokenRef.update({
+      token: validToken,
+      platform: "desktop",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(
+    aliceTokenRef.update({
+      token: validToken,
+      platform: "android",
+      updatedAt: new Date(Date.now() - 100),
+      extraField: true,
+    })
+  );
+  await assertFails(
+    aliceTokenRef.update({
+      token: validToken,
+      platform: "android",
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_missing_ts").set({
+      token: validToken,
+      platform: "ios",
+    })
+  );
+
+  // Non-owner and unauthenticated users strictly denied
+  for (const [db, ref] of [
+    [bobDb, bobTokenRef],
+    [unauthDb, unauthTokenRef],
+  ]) {
+    await assertFails(ref.get());
+    await assertFails(db.collection("users").doc(ALICE_UID).collection("fcmTokens").get());
+    await assertFails(
+      ref.set({
+        token: validToken,
+        platform: "android",
+        updatedAt: ts,
+      })
+    );
+    await assertFails(
+      ref.update({
+        token: "fcm_hijacked_token_1234567890",
+        platform: "android",
+        updatedAt: ts,
+      })
+    );
+    await assertFails(ref.delete());
+  }
+
+  // Owner delete
+  await assertSucceeds(aliceTokenRef.delete());
+});
+

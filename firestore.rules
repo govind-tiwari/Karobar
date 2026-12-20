@@ -10,6 +10,8 @@ rules_version = '2';
 //   - Invited staff redeem the code using their own Google Sign-In UID, creating:
 //       1) /users/{ownerUid}/businesses/{businessId}/staffGrants/{staffUid}
 //       2) /users/{staffUid}/joinedBusinesses/{businessId}
+//   - /users/{userId}/fcmTokens/{tokenId}: owner-only FCM device token registry
+//       Fields: token (string, 10..4096 chars), platform ('android'|'ios'|'web'), updatedAt (timestamp)
 //   - Every operational subcollection grants access to the Owner OR an active
 //     staffGrant member, enforcing StaffRole (ADMIN, MANAGER, CASHIER, ACCOUNTANT)
 //     for writes and restricting hard deletes strictly to the business owner.
@@ -117,6 +119,14 @@ service cloud.firestore {
              isOptStr(data, 'email', 200) &&
              isOptStr(data, 'displayName', 120) &&
              isOptStr(data, 'activeBusinessId', 128);
+    }
+
+    function isValidFcmToken(data) {
+      return data.keys().hasAll(['token', 'platform', 'updatedAt']) &&
+             data.keys().hasOnly(['token', 'platform', 'updatedAt']) &&
+             data.token is string && data.token.size() >= 10 && data.token.size() <= 4096 &&
+             data.platform is string && data.platform in ['android', 'ios', 'web'] &&
+             isValidTs(data.updatedAt);
     }
 
     function isValidBusiness(data, userId) {
@@ -536,6 +546,12 @@ service cloud.firestore {
                        isValidTs(incoming().updatedAt) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'activeBusinessId', 'updatedAt']);
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Owner-only FCM device tokens for push notifications
+      match /fcmTokens/{tokenId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidFcmToken(incoming());
+      }
 
       // Staff user's directory of remote businesses joined via invite code
       match /joinedBusinesses/{bizId} {
