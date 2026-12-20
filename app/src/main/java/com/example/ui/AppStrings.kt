@@ -124,6 +124,7 @@ data class AppStrings(
   val wave5: Wave5Strings = Wave5Strings(),
   val wave6: Wave6Strings = Wave6Strings(),
   val wave7: Wave7Strings = Wave7Strings(),
+  val wave8: Wave8Strings = Wave8Strings(),
 ) {
   val joinBusinessLabel: String get() = wave5.joinBusinessLabel
   val joinBusinessHint: String get() = wave5.joinBusinessHint
@@ -282,6 +283,50 @@ data class AppStrings(
   val enterBarcodeManualHint: String get() = wave7.enterBarcodeManualHint
   val speakInvoiceHint: String get() = wave7.speakInvoiceHint
   val parseVoiceDraftLabel: String get() = wave7.parseVoiceDraftLabel
+  // Wave 8 getters
+  val syncCloudSynced: String get() = wave8.syncCloudSynced
+  val syncOffline: String get() = wave8.syncOffline
+  val syncPendingCount: String get() = wave8.syncPendingCount
+  val syncSyncing: String get() = wave8.syncSyncing
+  val pdfViewInvoice: String get() = wave8.pdfViewInvoice
+  val pdfDownload: String get() = wave8.pdfDownload
+  val pdfSharePdf: String get() = wave8.pdfSharePdf
+  val pdfPrev: String get() = wave8.pdfPrev
+  val pdfNext: String get() = wave8.pdfNext
+  val pdfPageOf: String get() = wave8.pdfPageOf
+  val pdfClose: String get() = wave8.pdfClose
+  val pdfZoom: String get() = wave8.pdfZoom
+  val pdfLivePreview: String get() = wave8.pdfLivePreview
+  val pricingTitle: String get() = wave8.pricingTitle
+  val pricingCurrentPlan: String get() = wave8.pricingCurrentPlan
+  val pricingAllowances: String get() = wave8.pricingAllowances
+  val pricingCompareFeatures: String get() = wave8.pricingCompareFeatures
+  val pricingSecureCheckout: String get() = wave8.pricingSecureCheckout
+  val pricingPaySecurely: String get() = wave8.pricingPaySecurely
+  val pricingStartTrial: String get() = wave8.pricingStartTrial
+  val pricingPlanActivated: String get() = wave8.pricingPlanActivated
+  val pricingVerifyingPayment: String get() = wave8.pricingVerifyingPayment
+  val pricingCreatingOrder: String get() = wave8.pricingCreatingOrder
+  val pricingOpeningCheckout: String get() = wave8.pricingOpeningCheckout
+  val pricingCheckStatus: String get() = wave8.pricingCheckStatus
+  val pricingMobileReceiptLabel: String get() = wave8.pricingMobileReceiptLabel
+  val pricingZeroRiskTitle: String get() = wave8.pricingZeroRiskTitle
+  val pricingAskWhatsApp: String get() = wave8.pricingAskWhatsApp
+  val pricingReferTitle: String get() = wave8.pricingReferTitle
+  val pricingShareReferral: String get() = wave8.pricingShareReferral
+  val pricingAddOnsTitle: String get() = wave8.pricingAddOnsTitle
+  val pricingOneTimeNoAutopay: String get() = wave8.pricingOneTimeNoAutopay
+  val pricingDone: String get() = wave8.pricingDone
+  val pricingRetryPayment: String get() = wave8.pricingRetryPayment
+  val pricingRetry: String get() = wave8.pricingRetry
+  val commonSave: String get() = wave8.commonSave
+  val commonCancel: String get() = wave8.commonCancel
+  val commonDelete: String get() = wave8.commonDelete
+  val commonEdit: String get() = wave8.commonEdit
+  val commonSearch: String get() = wave8.commonSearch
+  val commonFilter: String get() = wave8.commonFilter
+  val commonAll: String get() = wave8.commonAll
+  val commonRequiredField: String get() = wave8.commonRequiredField
 }
 
 data class Wave5Strings(
@@ -446,6 +491,56 @@ data class Wave7Strings(
   val enterBarcodeManualHint: String = "Or enter barcode / SKU manually",
   val speakInvoiceHint: String = "Speak or type items (e.g. '2 kg sugar for Ramesh')",
   val parseVoiceDraftLabel: String = "Create Draft Bill",
+)
+
+data class Wave8Strings(
+  // Sync pill
+  val syncCloudSynced: String = "Cloud Synced",
+  val syncOffline: String = "Offline",
+  val syncPendingCount: String = "%d pending",
+  val syncSyncing: String = "Syncing...",
+  // Viewer / preview
+  val pdfViewInvoice: String = "View Invoice",
+  val pdfDownload: String = "Download",
+  val pdfSharePdf: String = "Share PDF",
+  val pdfPrev: String = "Prev",
+  val pdfNext: String = "Next",
+  val pdfPageOf: String = "Page %1\$d of %2\$d",
+  val pdfClose: String = "Close",
+  val pdfZoom: String = "Zoom",
+  val pdfLivePreview: String = "LIVE PREVIEW",
+  // Pricing / checkout
+  val pricingTitle: String = "Plans & Pricing",
+  val pricingCurrentPlan: String = "Current: %s",
+  val pricingAllowances: String = "Your Plan Allowances (%s)",
+  val pricingCompareFeatures: String = "Compare All Features",
+  val pricingSecureCheckout: String = "Secure Checkout",
+  val pricingPaySecurely: String = "Pay ₹%d Securely",
+  val pricingStartTrial: String = "Start 14-Day Free Trial (No Card)",
+  val pricingPlanActivated: String = "Plan Activated!",
+  val pricingVerifyingPayment: String = "Verifying payment automatically…",
+  val pricingCreatingOrder: String = "Creating secure order…",
+  val pricingOpeningCheckout: String = "Opening Cashfree checkout…",
+  val pricingCheckStatus: String = "Check Payment Status",
+  val pricingMobileReceiptLabel: String = "10-digit Mobile Number (for receipt)",
+  val pricingZeroRiskTitle: String = "Zero-Risk Guarantee",
+  val pricingAskWhatsApp: String = "Ask on WhatsApp (%s)",
+  val pricingReferTitle: String = "Refer a Shop Owner → Both Get 1 Free Month!",
+  val pricingShareReferral: String = "Share Referral Code (%s)",
+  val pricingAddOnsTitle: String = "Optional Pay-As-You-Go Add-Ons",
+  val pricingOneTimeNoAutopay: String = "₹%d one-time • No autopay",
+  val pricingDone: String = "Done",
+  val pricingRetryPayment: String = "Retry Payment — ₹%d",
+  val pricingRetry: String = "Retry",
+  // Common form / validation
+  val commonSave: String = "Save",
+  val commonCancel: String = "Cancel",
+  val commonDelete: String = "Delete",
+  val commonEdit: String = "Edit",
+  val commonSearch: String = "Search",
+  val commonFilter: String = "Filter",
+  val commonAll: String = "All",
+  val commonRequiredField: String = "Required field",
 )
 
 object AppLocalization {
@@ -731,6 +826,51 @@ object AppLocalization {
             speakInvoiceHint = "बोलें या लिखें (जैसे 'रमेश के लिए 2 किलो चीनी')",
             parseVoiceDraftLabel = "ड्राफ्ट बिल बनाएं",
           ),
+          wave8 = Wave8Strings(
+            syncCloudSynced = "क्लाउड सिंक है",
+            syncOffline = "ऑफ़लाइन",
+            syncPendingCount = "%d बाकी",
+            syncSyncing = "सिंक हो रहा है...",
+            pdfViewInvoice = "इनवॉइस देखें",
+            pdfDownload = "डाउनलोड",
+            pdfSharePdf = "PDF शेयर करें",
+            pdfPrev = "पिछला",
+            pdfNext = "अगला",
+            pdfPageOf = "पेज %1\$d / %2\$d",
+            pdfClose = "बंद करें",
+            pdfZoom = "ज़ूम",
+            pdfLivePreview = "लाइव प्रीव्यू",
+            pricingTitle = "प्लान और कीमतें",
+            pricingCurrentPlan = "वर्तमान: %s",
+            pricingAllowances = "आपके प्लान की सीमा (%s)",
+            pricingCompareFeatures = "सभी फ़ीचर्स की तुलना करें",
+            pricingSecureCheckout = "सुरक्षित भुगतान",
+            pricingPaySecurely = "₹%d सुरक्षित भुगतान करें",
+            pricingStartTrial = "14 दिन का मुफ़्त ट्रायल शुरू करें",
+            pricingPlanActivated = "प्लान चालू हो गया!",
+            pricingVerifyingPayment = "भुगतान की पुष्टि हो रही है…",
+            pricingCreatingOrder = "सुरक्षित ऑर्डर बन रहा है…",
+            pricingOpeningCheckout = "Cashfree पेमेंट खुल रहा है…",
+            pricingCheckStatus = "भुगतान स्थिति जांचें",
+            pricingMobileReceiptLabel = "10 अंकों का मोबाइल नंबर (रसीद के लिए)",
+            pricingZeroRiskTitle = "जीरो-रिस्क गारंटी",
+            pricingAskWhatsApp = "WhatsApp पर पूछें (%s)",
+            pricingReferTitle = "दुकानदार दोस्त को रेफ़र करें → दोनों को 1 महीना मुफ़्त!",
+            pricingShareReferral = "रेफ़रल कोड शेयर करें (%s)",
+            pricingAddOnsTitle = "वैकल्पिक पे-ऐज़-यू-गो ऐड-ऑन",
+            pricingOneTimeNoAutopay = "₹%d एक बार • कोई ऑटोपे नहीं",
+            pricingDone = "हो गया",
+            pricingRetryPayment = "पुनः भुगतान करें — ₹%d",
+            pricingRetry = "पुनः प्रयास",
+            commonSave = "सेव करें",
+            commonCancel = "रद्द करें",
+            commonDelete = "हटाएं",
+            commonEdit = "संपादित करें",
+            commonSearch = "खोजें",
+            commonFilter = "फ़िल्टर",
+            commonAll = "सभी",
+            commonRequiredField = "आवश्यक फ़ील्ड",
+          ),
         )
       "gu" ->
         AppStrings(
@@ -1011,6 +1151,51 @@ object AppLocalization {
             enterBarcodeManualHint = "અથવા બારકોડ / SKU જાતે લખો",
             speakInvoiceHint = "બોલો અથવા લખો (દા.ત. 'રમેશ માટે 2 કિલો ખાંડ')",
             parseVoiceDraftLabel = "ડ્રાફ્ટ બિલ બનાવો",
+          ),
+          wave8 = Wave8Strings(
+            syncCloudSynced = "ક્લાઉડ સિંક છે",
+            syncOffline = "ઓફલાઇન",
+            syncPendingCount = "%d બાકી",
+            syncSyncing = "સિંક થઈ રહ્યું છે...",
+            pdfViewInvoice = "ઇન્વોઇસ જુઓ",
+            pdfDownload = "ડાઉનલોડ",
+            pdfSharePdf = "PDF શેર કરો",
+            pdfPrev = "પાછળ",
+            pdfNext = "આગળ",
+            pdfPageOf = "પેજ %1\$d / %2\$d",
+            pdfClose = "બંધ કરો",
+            pdfZoom = "ઝૂમ",
+            pdfLivePreview = "લાઇવ પ્રિવ્યૂ",
+            pricingTitle = "પ્લાન અને કિંમત",
+            pricingCurrentPlan = "હાલનું: %s",
+            pricingAllowances = "તમારા પ્લાનની મર્યાદા (%s)",
+            pricingCompareFeatures = "બધા ફીચર્સની તુલના કરો",
+            pricingSecureCheckout = "સુરક્ષિત ચુકવણી",
+            pricingPaySecurely = "₹%d સુરક્ષિત ચૂકવો",
+            pricingStartTrial = "14 દિવસનો મફત ટ્રાયલ શરૂ કરો",
+            pricingPlanActivated = "પ્લાન સક્રિય થયો!",
+            pricingVerifyingPayment = "ચુકવણીની ચકાસણી થઈ રહી છે…",
+            pricingCreatingOrder = "સુરક્ષિત ઓર્ડર બની રહ્યો છે…",
+            pricingOpeningCheckout = "Cashfree ચેકઆઉટ ખુલી રહ્યું છે…",
+            pricingCheckStatus = "ચુકવણી સ્થિતિ તપાસો",
+            pricingMobileReceiptLabel = "10 અંકનો મોબાઇલ નંબર (રસીદ માટે)",
+            pricingZeroRiskTitle = "ઝીરો-રિસ્ક ગેરંટી",
+            pricingAskWhatsApp = "WhatsApp પર પૂછો (%s)",
+            pricingReferTitle = "વેપારી મિત્રને રેફર કરો → બંનેને 1 મહિનો મફત!",
+            pricingShareReferral = "રેફરલ કોડ શેર કરો (%s)",
+            pricingAddOnsTitle = "વૈકલ્પિક પે-એઝ-યુ-ગો એડ-ઓન",
+            pricingOneTimeNoAutopay = "₹%d એક વાર • ઓટોપે નથી",
+            pricingDone = "પૂર્ણ",
+            pricingRetryPayment = "ફરી ચૂકવો — ₹%d",
+            pricingRetry = "ફરી પ્રયાસ",
+            commonSave = "સેવ કરો",
+            commonCancel = "રદ કરો",
+            commonDelete = "કાઢી નાખો",
+            commonEdit = "સુધારો",
+            commonSearch = "શોધો",
+            commonFilter = "ફિલ્ટર",
+            commonAll = "બધા",
+            commonRequiredField = "જરૂરી ફીલ્ડ",
           ),
         )
       "hig" ->
@@ -1293,6 +1478,51 @@ object AppLocalization {
             speakInvoiceHint = "Bolein ya type karein (e.g. '2 kg sugar for Ramesh')",
             parseVoiceDraftLabel = "Draft Bill Banao",
           ),
+          wave8 = Wave8Strings(
+            syncCloudSynced = "Cloud Synced",
+            syncOffline = "Offline",
+            syncPendingCount = "%d baaki",
+            syncSyncing = "Sync ho raha hai...",
+            pdfViewInvoice = "Invoice Dekhein",
+            pdfDownload = "Download",
+            pdfSharePdf = "PDF Share Karein",
+            pdfPrev = "Pichla",
+            pdfNext = "Agla",
+            pdfPageOf = "Page %1\$d / %2\$d",
+            pdfClose = "Band Karein",
+            pdfZoom = "Zoom",
+            pdfLivePreview = "LIVE PREVIEW",
+            pricingTitle = "Plans & Pricing",
+            pricingCurrentPlan = "Abhi: %s",
+            pricingAllowances = "Aapke Plan Ki Limit (%s)",
+            pricingCompareFeatures = "Saare Features Compare Karein",
+            pricingSecureCheckout = "Secure Checkout",
+            pricingPaySecurely = "₹%d Securely Pay Karein",
+            pricingStartTrial = "14-Day Free Trial Shuru Karein",
+            pricingPlanActivated = "Plan Active Ho Gaya!",
+            pricingVerifyingPayment = "Payment verify ho raha hai…",
+            pricingCreatingOrder = "Secure order ban raha hai…",
+            pricingOpeningCheckout = "Cashfree checkout khul raha hai…",
+            pricingCheckStatus = "Payment Status Check Karein",
+            pricingMobileReceiptLabel = "10-digit Mobile Number (receipt ke liye)",
+            pricingZeroRiskTitle = "Zero-Risk Guarantee",
+            pricingAskWhatsApp = "WhatsApp par poochein (%s)",
+            pricingReferTitle = "Dukandaar Dost ko Refer Karein → Dono ko 1 Month Free!",
+            pricingShareReferral = "Referral Code Share Karein (%s)",
+            pricingAddOnsTitle = "Optional Pay-As-You-Go Add-Ons",
+            pricingOneTimeNoAutopay = "₹%d one-time • No autopay",
+            pricingDone = "Ho Gaya",
+            pricingRetryPayment = "Dobara Pay Karein — ₹%d",
+            pricingRetry = "Retry",
+            commonSave = "Save",
+            commonCancel = "Cancel",
+            commonDelete = "Delete",
+            commonEdit = "Edit",
+            commonSearch = "Search",
+            commonFilter = "Filter",
+            commonAll = "Sabhi",
+            commonRequiredField = "Zaroori field",
+          ),
         )
       else ->
         AppStrings(
@@ -1550,6 +1780,7 @@ object AppLocalization {
           shareLabel = "Share",
           ),
           wave7 = Wave7Strings(),
+          wave8 = Wave8Strings(),
         )
     }
 

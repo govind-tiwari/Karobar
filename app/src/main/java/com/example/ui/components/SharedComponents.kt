@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.domain.IndianState
 import com.example.domain.IndianStates
+import com.example.ui.AppStrings
 import com.example.ui.SyncUiState
 import com.example.ui.theme.LocalLedgerColors
 
@@ -192,15 +193,17 @@ fun SyncStatusBadge(
   syncState: SyncUiState,
   pendingCount: Int,
   onClick: () -> Unit,
+  strings: AppStrings? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
   val isSyncing = syncState is SyncUiState.Syncing
+  val pendingLabel = strings?.syncPendingCount?.let { String.format(it, pendingCount) } ?: "$pendingCount pending"
   val (icon, label, tint) =
     when {
-      isSyncing -> Triple(Icons.Filled.CloudSync, "Syncing...", MaterialTheme.colorScheme.primary)
-      syncState is SyncUiState.OfflineOrError -> Triple(Icons.Filled.CloudOff, if (pendingCount > 0) "$pendingCount pending" else "Offline", ledgerColors.gstBadge)
-      pendingCount > 0 -> Triple(Icons.Filled.CloudOff, "$pendingCount pending", ledgerColors.gstBadge)
-      else -> Triple(Icons.Filled.CloudDone, "Cloud Synced", ledgerColors.collect)
+      isSyncing -> Triple(Icons.Filled.CloudSync, strings?.syncSyncing ?: "Syncing...", MaterialTheme.colorScheme.primary)
+      syncState is SyncUiState.OfflineOrError -> Triple(Icons.Filled.CloudOff, if (pendingCount > 0) pendingLabel else (strings?.syncOffline ?: "Offline"), ledgerColors.gstBadge)
+      pendingCount > 0 -> Triple(Icons.Filled.CloudOff, pendingLabel, ledgerColors.gstBadge)
+      else -> Triple(Icons.Filled.CloudDone, strings?.syncCloudSynced ?: "Cloud Synced", ledgerColors.collect)
     }
   Surface(
     color = tint.copy(alpha = 0.12f),

@@ -95,14 +95,150 @@ internal data class PdfLabels(
   val grandTotal: String,
   val paid: String,
   val balanceDue: String,
+  val billTo: String = "BILL TO",
+  val placeOfSupply: String = "PLACE OF SUPPLY & META",
+  val invoiceNumber: String = "Invoice #",
+  val invoiceDate: String = "Invoice Date",
+  val dueDate: String = "Due Date",
+  val validTill: String = "Valid Till",
+  val gstin: String = "GSTIN",
+  val phone: String = "Ph",
+  val authorizedSignatory: String = "Authorized Signatory",
+  val hsnSac: String = "HSN/SAC",
+  val page: String = "Page",
+  val of: String = "of",
+  val continuedOnPage: String = "Continued on page",
+  val paymentReceipt: String = "PAYMENT RECEIPT",
+  val receiptNumber: String = "Receipt No",
+  val amountReceived: String = "Amount",
+  val paymentMode: String = "Mode",
+  val createdFreeWithKarobar: String = "Created free with Karobar — Free GST Billing App",
+  val amountInWords: String = "AMOUNT IN WORDS",
+  val termsAndConditions: String = "TERMS & CONDITIONS",
+  val forLabel: String = "For",
+  val signature: String = "Signature",
+  val originalForRecipient: String = "ORIGINAL FOR RECIPIENT",
 )
 
 internal fun pdfLabelsFor(lang: String): PdfLabels =
   when (lang) {
-    "hi" -> PdfLabels("आइटम", "मात्रा", "दर", "कर", "कुल", "कर योग्य योग", "छूट", "कुल राशि (INR)", "भुगतान", "शेष देय")
-    "gu" -> PdfLabels("આઇટમ", "જથ્થો", "ભાવ", "ટેક્સ", "કુલ", "કરપાત્ર કુલ", "ડિસ્કાઉન્ટ", "કુલ રકમ (INR)", "ચૂકવેલ", "બાકી રકમ")
-    "hig" -> PdfLabels("Item", "Qty", "Rate", "Tax", "Total", "Taxable Subtotal", "Discount", "GRAND TOTAL (INR)", "Paid", "Baaki Balance")
-    else -> PdfLabels("Item", "Qty", "Rate", "Tax", "Total", "Taxable Subtotal", "Discount", "GRAND TOTAL (INR)", "Paid", "Balance Due")
+    "hi" -> PdfLabels(
+      item = "आइटम",
+      qty = "मात्रा",
+      rate = "दर",
+      tax = "कर",
+      total = "कुल",
+      subtotal = "कर योग्य योग",
+      discount = "छूट",
+      grandTotal = "कुल राशि (INR)",
+      paid = "भुगतान",
+      balanceDue = "शेष देय",
+      billTo = "बिल प्राप्तकर्ता",
+      placeOfSupply = "आपूर्ति का स्थान",
+      invoiceNumber = "बिल संख्या",
+      invoiceDate = "बिल तिथि",
+      dueDate = "देय तिथि",
+      validTill = "वैधता तिथि",
+      gstin = "GSTIN",
+      phone = "फ़ोन",
+      authorizedSignatory = "अधिकृत हस्ताक्षरकर्ता",
+      hsnSac = "HSN/SAC",
+      page = "पेज",
+      of = "में से",
+      continuedOnPage = "अगले पेज पर जारी",
+      paymentReceipt = "भुगतान रसीद",
+      receiptNumber = "रसीद संख्या",
+      amountReceived = "प्राप्त राशि",
+      paymentMode = "भुगतान माध्यम",
+      createdFreeWithKarobar = "Karobar से मुफ़्त बनाया गया — मुफ़्त GST बिलिंग ऐप",
+      amountInWords = "राशि शब्दों में",
+      termsAndConditions = "नियम एवं शर्तें",
+      forLabel = "वास्ते",
+      signature = "हस्ताक्षर",
+      originalForRecipient = "प्राप्तकर्ता हेतु मूल प्रति",
+    )
+    "gu" -> PdfLabels(
+      item = "આઇટમ",
+      qty = "જથ્થો",
+      rate = "ભાવ",
+      tax = "ટેક્સ",
+      total = "કુલ",
+      subtotal = "કરપાત્ર કુલ",
+      discount = "ડિસ્કાઉન્ટ",
+      grandTotal = "કુલ રકમ (INR)",
+      paid = "ચૂકવેલ",
+      balanceDue = "બાકી રકમ",
+      billTo = "બિલ મેળવનાર",
+      placeOfSupply = "સપ્લાયનું સ્થળ",
+      invoiceNumber = "બિલ નંબર",
+      invoiceDate = "બિલ તારીખ",
+      dueDate = "છેલ્લી તારીખ",
+      validTill = "માન્ય તારીખ",
+      gstin = "GSTIN",
+      phone = "ફોન",
+      authorizedSignatory = "અધિકૃત સહી કરનાર",
+      hsnSac = "HSN/SAC",
+      page = "પેજ",
+      of = "માંથી",
+      continuedOnPage = "આગળના પેજ પર ચાલુ",
+      paymentReceipt = "પેમેન્ટ રસીદ",
+      receiptNumber = "રસીદ નંબર",
+      amountReceived = "મળેલ રકમ",
+      paymentMode = "ચુકવણી પદ્ધતિ",
+      createdFreeWithKarobar = "Karobar થી મફત બનાવેલ — મફત GST બિલિંગ એપ",
+      amountInWords = "રકમ શબ્દોમાં",
+      termsAndConditions = "નિયમો અને શરતો",
+      forLabel = "વતી",
+      signature = "સહી",
+      originalForRecipient = "મેળવનાર માટે મૂળ પ્રત",
+    )
+    "hig" -> PdfLabels(
+      item = "Item",
+      qty = "Qty",
+      rate = "Rate",
+      tax = "Tax",
+      total = "Total",
+      subtotal = "Taxable Subtotal",
+      discount = "Discount",
+      grandTotal = "GRAND TOTAL (INR)",
+      paid = "Paid",
+      balanceDue = "Baaki Balance",
+      billTo = "BILL TO",
+      placeOfSupply = "PLACE OF SUPPLY",
+      invoiceNumber = "Bill No #",
+      invoiceDate = "Bill Date",
+      dueDate = "Due Date",
+      validTill = "Valid Till",
+      gstin = "GSTIN",
+      phone = "Phone",
+      authorizedSignatory = "Authorized Signatory",
+      hsnSac = "HSN/SAC",
+      page = "Page",
+      of = "of",
+      continuedOnPage = "Agle page par jaari",
+      paymentReceipt = "PAYMENT RASEED",
+      receiptNumber = "Raseed No",
+      amountReceived = "Mili Raqam",
+      paymentMode = "Payment Mode",
+      createdFreeWithKarobar = "Karobar se free banaya gaya — Free GST Billing App",
+      amountInWords = "RAQAM SHABDON MEIN",
+      termsAndConditions = "SHARTEIN (TERMS & CONDITIONS)",
+      forLabel = "For",
+      signature = "Signature",
+      originalForRecipient = "ORIGINAL FOR RECIPIENT",
+    )
+    else -> PdfLabels(
+      item = "Item",
+      qty = "Qty",
+      rate = "Rate",
+      tax = "Tax",
+      total = "Total",
+      subtotal = "Taxable Subtotal",
+      discount = "Discount",
+      grandTotal = "GRAND TOTAL (INR)",
+      paid = "Paid",
+      balanceDue = "Balance Due",
+    )
   }
 
 internal data class HsnTaxSummaryRow(
@@ -1101,8 +1237,10 @@ object InvoicePdfGenerator {
     business: BusinessEntity,
     payment: PaymentEntity,
     party: PartyEntity?,
+    languageCode: String = "en",
   ): Result<Uri> {
     return try {
+      val pdfLbl = pdfLabelsFor(languageCode)
       val df = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH)
       val doc = PdfDocument()
       val pageInfo = PdfDocument.PageInfo.Builder(420, 420, 1).create()
@@ -1117,36 +1255,36 @@ object InvoicePdfGenerator {
 
       c.drawRect(18f, 18f, 402f, 402f, borderP)
       var y = 44f
-      val title = if (payment.direction == "IN") "PAYMENT RECEIPT" else "PAYMENT VOUCHER"
+      val title = if (payment.direction == "IN") pdfLbl.paymentReceipt else "PAYMENT VOUCHER"
       c.drawText(title, 30f, y, titleP)
       y += 18f
       c.drawText(business.legalName, 30f, y, headP); y += 13f
-      if (business.gstin.isNotBlank()) { c.drawText("GSTIN: ${business.gstin}", 30f, y, mutedP); y += 12f }
-      if (business.phone.isNotBlank()) { c.drawText("Ph: ${business.phone}", 30f, y, mutedP); y += 12f }
+      if (business.gstin.isNotBlank()) { c.drawText("${pdfLbl.gstin}: ${business.gstin}", 30f, y, mutedP); y += 12f }
+      if (business.phone.isNotBlank()) { c.drawText("${pdfLbl.phone}: ${business.phone}", 30f, y, mutedP); y += 12f }
       y += 6f
       c.drawLine(30f, y, 390f, y, mutedP); y += 18f
 
       c.drawText(if (payment.direction == "IN") "Received From:" else "Paid To:", 30f, y, mutedP); y += 13f
       c.drawText(payment.partyName, 30f, y, headP); y += 13f
-      party?.phone?.takeIf { it.isNotBlank() }?.let { c.drawText("Phone: $it", 30f, y, mutedP); y += 12f }
+      party?.phone?.takeIf { it.isNotBlank() }?.let { c.drawText("${pdfLbl.phone}: $it", 30f, y, mutedP); y += 12f }
       y += 8f
 
-      if (payment.receiptNumber.isNotBlank()) { c.drawText("Receipt No: ${payment.receiptNumber}", 30f, y, headP); y += 15f }
+      if (payment.receiptNumber.isNotBlank()) { c.drawText("${pdfLbl.receiptNumber}: ${payment.receiptNumber}", 30f, y, headP); y += 15f }
       c.drawText("Date: ${df.format(Date(payment.paymentDateMs))}", 30f, y, bodyP); y += 15f
-      c.drawText("Mode: ${payment.paymentMode} (${payment.chequeStatus})", 30f, y, bodyP); y += 15f
+      c.drawText("${pdfLbl.paymentMode}: ${payment.paymentMode} (${payment.chequeStatus})", 30f, y, bodyP); y += 15f
       if (payment.referenceNo.isNotBlank()) { c.drawText("Ref / Cheque No: ${payment.referenceNo}", 30f, y, bodyP); y += 15f }
       if (payment.bankName.isNotBlank()) { c.drawText("Bank: ${payment.bankName}", 30f, y, bodyP); y += 15f }
       if (payment.tdsPaise > 0L) { c.drawText("TDS Deducted: ${GstCalculator.formatInr(payment.tdsPaise)}", 30f, y, bodyP); y += 15f }
       if (payment.discountPaise > 0L) { c.drawText("Settlement Discount: ${GstCalculator.formatInr(payment.discountPaise)}", 30f, y, bodyP); y += 15f }
       y += 8f
-      c.drawText("Amount: ${GstCalculator.formatInr(payment.amountPaise)}", 30f, y, titleP); y += 16f
+      c.drawText("${pdfLbl.amountReceived}: ${GstCalculator.formatInr(payment.amountPaise)}", 30f, y, titleP); y += 16f
       if (payment.discountPaise > 0L) {
         c.drawText("Total Settled: ${GstCalculator.formatInr(payment.amountPaise + payment.discountPaise)}", 30f, y, bodyP); y += 14f
       }
       c.drawText(GstCalculator.amountInWords(payment.amountPaise), 30f, y, mutedP); y += 18f
       if (payment.notes.isNotBlank()) { c.drawText("Notes: ${payment.notes.take(64)}", 30f, y, mutedP); y += 16f }
 
-      c.drawText("Authorized Signatory • ${business.legalName}", 30f, 382f, mutedP)
+      c.drawText("${pdfLbl.authorizedSignatory} • ${business.legalName}", 30f, 382f, mutedP)
       doc.finishPage(page)
 
       val outDir = File(context.filesDir, "exports").apply { mkdirs() }
@@ -1555,7 +1693,7 @@ object InvoicePdfGenerator {
         }
       }
       if (business.gstin.isNotBlank()) {
-        canvas.drawText("GSTIN: ${business.gstin}", textX, sy, gstP); sy += 9.2f * scale
+        canvas.drawText("${pdfLbl.gstin}: ${business.gstin}", textX, sy, gstP); sy += 9.2f * scale
       }
       if (complianceFootnote.isNotBlank()) {
         wrapLinesSimple(complianceFootnote, infoP, availW, 1).forEach { ln ->
@@ -1563,7 +1701,7 @@ object InvoicePdfGenerator {
         }
       }
       val contact = listOfNotNull(
-        business.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" },
+        business.phone.takeIf { it.isNotBlank() }?.let { "${pdfLbl.phone}: $it" },
         business.email.takeIf { it.isNotBlank() },
       ).joinToString("  •  ")
       if (contact.isNotBlank()) {
@@ -1608,14 +1746,14 @@ object InvoicePdfGenerator {
         canvas.drawLine(midX, topY + 6f, midX, topY + infoH - 6f, lightDividerPaint)
       }
       var ly = topY + 11f * scale
-      canvas.drawText("BILL TO", margin + 8f, ly, Paint(smallBoldPaint).apply { color = accent }); ly += 10.5f * scale
+      canvas.drawText(pdfLbl.billTo, margin + 8f, ly, Paint(smallBoldPaint).apply { color = accent }); ly += 10.5f * scale
       partyNameLines.forEach { ln -> canvas.drawText(ln, margin + 8f, ly, headerPaint); ly += 10.5f * scale }
-      if (inv.partyGstin.isNotBlank()) { canvas.drawText("GSTIN: ${inv.partyGstin}", margin + 8f, ly, bodyPaint); ly += 9.5f * scale }
-      if (!party?.phone.isNullOrBlank()) { canvas.drawText("Ph: ${party.phone}", margin + 8f, ly, mutedPaint); ly += 9.2f * scale }
+      if (inv.partyGstin.isNotBlank()) { canvas.drawText("${pdfLbl.gstin}: ${inv.partyGstin}", margin + 8f, ly, bodyPaint); ly += 9.5f * scale }
+      if (!party?.phone.isNullOrBlank()) { canvas.drawText("${pdfLbl.phone}: ${party.phone}", margin + 8f, ly, mutedPaint); ly += 9.2f * scale }
       billAddrLines.forEach { ln -> canvas.drawText(ln, margin + 8f, ly, mutedPaint); ly += 9f * scale }
 
       var ry = topY + 11f * scale
-      canvas.drawText("PLACE OF SUPPLY & META", midX + 8f, ry, Paint(smallBoldPaint).apply { color = accent }); ry += 10.5f * scale
+      canvas.drawText(pdfLbl.placeOfSupply, midX + 8f, ry, Paint(smallBoldPaint).apply { color = accent }); ry += 10.5f * scale
       canvas.drawText(supplyLabel, midX + 8f, ry, bodyPaint); ry += 9.8f * scale
       canvas.drawText("State: $pState (${inv.partyStateCode})", midX + 8f, ry, mutedPaint); ry += 9.2f * scale
       if (inv.poNumber.isNotBlank()) { canvas.drawText("PO / Ref #: ${inv.poNumber}", midX + 8f, ry, mutedPaint); ry += 9.2f * scale }
@@ -1632,21 +1770,21 @@ object InvoicePdfGenerator {
       titlePaint.textAlign = Paint.Align.LEFT
       y += 14f
       mutedPaint.textAlign = Paint.Align.CENTER
-      if (business.gstin.isNotBlank()) { canvas.drawText("GSTIN: ${business.gstin}", pageW / 2f, y, mutedPaint); y += 9f }
-      if (business.phone.isNotBlank()) { canvas.drawText("Ph: ${business.phone}", pageW / 2f, y, mutedPaint); y += 9f }
+      if (business.gstin.isNotBlank()) { canvas.drawText("${pdfLbl.gstin}: ${business.gstin}", pageW / 2f, y, mutedPaint); y += 9f }
+      if (business.phone.isNotBlank()) { canvas.drawText("${pdfLbl.phone}: ${business.phone}", pageW / 2f, y, mutedPaint); y += 9f }
       canvas.drawText("$docTitle  #${inv.invoiceNumber}", pageW / 2f, y, smallBoldPaint.apply { textAlign = Paint.Align.CENTER }); smallBoldPaint.textAlign = Paint.Align.LEFT; y += 9f
       canvas.drawText(dateFmt.format(Date(inv.invoiceDateMs)), pageW / 2f, y, mutedPaint); y += 8f
       mutedPaint.textAlign = Paint.Align.LEFT
       val dashP = Paint(linePaint).apply { pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f, 3f), 0f) }
       canvas.drawLine(margin, y, rightX, y, dashP); y += 9f
-      canvas.drawText("Bill To: ${inv.partyName.take(24)}", margin, y, bodyPaint); y += 9f
-      if (inv.partyGstin.isNotBlank()) { canvas.drawText("GSTIN: ${inv.partyGstin}", margin, y, mutedPaint); y += 8f }
+      canvas.drawText("${pdfLbl.billTo}: ${inv.partyName.take(24)}", margin, y, bodyPaint); y += 9f
+      if (inv.partyGstin.isNotBlank()) { canvas.drawText("${pdfLbl.gstin}: ${inv.partyGstin}", margin, y, mutedPaint); y += 8f }
     } else if (!isFirstPage) {
       // Sleek continuation page header
       val contBarH = 20f * scale
       canvas.drawRoundRect(RectF(margin, y, rightX, y + contBarH), 3f, 3f, headerFillPaint)
       val rightLbl = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
-      val rightText = ellipsizeToWidth("Continued — Page $pageNumber of $totalPages", rightLbl, (rightX - margin) * 0.42f)
+      val rightText = ellipsizeToWidth("Continued — ${pdfLbl.page} $pageNumber ${pdfLbl.of} $totalPages", rightLbl, (rightX - margin) * 0.42f)
       val rightW = rightLbl.measureText(rightText)
       val leftMaxW = (rightX - margin - 24f - rightW).coerceAtLeast(60f)
       canvas.drawText(ellipsizeToWidth("${business.legalName}  •  $docTitle #${inv.invoiceNumber}", smallBoldPaint, leftMaxW), margin + 8f, y + 13f * scale, smallBoldPaint)
@@ -1672,7 +1810,7 @@ object InvoicePdfGenerator {
           canvas.drawText(ellipsizeToWidth("# ${inv.invoiceNumber}", wn, pillInnerW), pillRect.right - 8f, pillRect.top + 28f * scale, wn)
           canvas.drawText(ellipsizeToWidth("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", ws, pillInnerW), pillRect.right - 8f, pillRect.top + 39f * scale, ws)
           if (inv.dueDateMs != null) {
-            val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due"
+            val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) pdfLbl.validTill else pdfLbl.dueDate
             canvas.drawText(ellipsizeToWidth("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", ws, pillInnerW), pillRect.right - 8f, pillRect.top + 49f * scale, ws)
           }
           y = bandRect.bottom + 10f * scale
@@ -1697,8 +1835,8 @@ object InvoicePdfGenerator {
           wrapLinesSimple(business.legalName.uppercase(), crestTitle, crestMaxW, 2).forEach { ln ->
             canvas.drawText(ln, centerX, y + 12f * scale, crestTitle); y += 16f * scale
           }
-          if (business.gstin.isNotBlank()) { canvas.drawText(ellipsizeToWidth("GSTIN: ${business.gstin}", subSerif, crestMaxW), centerX, y + 6f * scale, subSerif); y += 10f * scale }
-          val metaLine = listOfNotNull(business.address.takeIf { it.isNotBlank() }, business.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" }).joinToString("  •  ")
+          if (business.gstin.isNotBlank()) { canvas.drawText(ellipsizeToWidth("${pdfLbl.gstin}: ${business.gstin}", subSerif, crestMaxW), centerX, y + 6f * scale, subSerif); y += 10f * scale }
+          val metaLine = listOfNotNull(business.address.takeIf { it.isNotBlank() }, business.phone.takeIf { it.isNotBlank() }?.let { "${pdfLbl.phone}: $it" }).joinToString("  •  ")
           if (metaLine.isNotBlank()) {
             wrapLinesSimple(metaLine, subSerif, (rightX - margin - 32f).coerceAtLeast(80f), 1).forEach { ln -> canvas.drawText(ln, centerX, y + 6f * scale, subSerif); y += 10f * scale }
           }
@@ -1727,7 +1865,7 @@ object InvoicePdfGenerator {
           canvas.drawText(ellipsizeToWidth("# ${inv.invoiceNumber}", mpNum, rightColMaxW), rightX, ry, mpNum); ry += 11f * scale
           canvas.drawText(ellipsizeToWidth("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", mpSub, rightColMaxW), rightX, ry, mpSub); ry += 10f * scale
           if (inv.dueDateMs != null) {
-            val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due Date"
+            val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) pdfLbl.validTill else pdfLbl.dueDate
             canvas.drawText(ellipsizeToWidth("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", mpSub, rightColMaxW), rightX, ry, mpSub); ry += 10f * scale
           }
           y = maxOf(leftEnd, ry) + 6f * scale
@@ -1764,9 +1902,9 @@ object InvoicePdfGenerator {
             my += 12.5f * scale
             canvas.drawLine(midX, my - 8.5f * scale, rightX, my - 8.5f * scale, lightDividerPaint)
           }
-          drawMeta("Invoice #", inv.invoiceNumber)
-          drawMeta("Invoice Date", dateFmt.format(Date(inv.invoiceDateMs)))
-          if (inv.dueDateMs != null) drawMeta(if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due Date", dateFmt.format(Date(inv.dueDateMs)))
+          drawMeta(pdfLbl.invoiceNumber, inv.invoiceNumber)
+          drawMeta(pdfLbl.invoiceDate, dateFmt.format(Date(inv.invoiceDateMs)))
+          if (inv.dueDateMs != null) drawMeta(if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) pdfLbl.validTill else pdfLbl.dueDate, dateFmt.format(Date(inv.dueDateMs)))
           if (inv.poNumber.isNotBlank()) drawMeta("PO / Ref #", inv.poNumber)
           val gridBot = maxOf(sellerEnd + 6f * scale, my)
           canvas.drawRect(margin, boxTop, rightX, gridBot, Paint().apply { color = accent; style = Paint.Style.STROKE; strokeWidth = 0.9f })
@@ -1788,7 +1926,7 @@ object InvoicePdfGenerator {
           val left1MaxW = (rightX - margin - 26f - rightHdrP.measureText(r1)).coerceAtLeast(60f)
           val left2MaxW = (rightX - margin - 26f - if (r2.isNotEmpty()) rightCopyP.measureText(r2) else 0f).coerceAtLeast(60f)
           canvas.drawText(ellipsizeToWidth("${business.legalName}  •  $docTitle", leftHdrP, left1MaxW), margin + 10f, y + 13f * scale, leftHdrP)
-          val bizMeta = listOfNotNull(business.gstin.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" }, business.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" }).joinToString("  •  ")
+          val bizMeta = listOfNotNull(business.gstin.takeIf { it.isNotBlank() }?.let { "${pdfLbl.gstin}: $it" }, business.phone.takeIf { it.isNotBlank() }?.let { "${pdfLbl.phone}: $it" }).joinToString("  •  ")
           canvas.drawText(ellipsizeToWidth(bizMeta, mutedPaint, left2MaxW), margin + 10f, y + 23f * scale, mutedPaint)
           canvas.drawText(r1, rightX - 8f, y + 13f * scale, rightHdrP)
           if (r2.isNotEmpty()) canvas.drawText(r2, rightX - 8f, y + 23f * scale, rightCopyP)
@@ -1807,7 +1945,7 @@ object InvoicePdfGenerator {
           val rNum = ellipsizeToWidth("# ${inv.invoiceNumber}", rNumP, rightColMaxW)
           val rDate = ellipsizeToWidth("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", rSubP, rightColMaxW)
           val rDue = inv.dueDateMs?.let {
-            val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due Date"
+            val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) pdfLbl.validTill else pdfLbl.dueDate
             ellipsizeToWidth("$dLbl: ${dateFmt.format(Date(it))}", rSubP, rightColMaxW)
           }
           val maxRightW = maxOf(rNumP.measureText(rNum), rSubP.measureText(rDate), rDue?.let { rSubP.measureText(it) } ?: 0f)
@@ -1906,7 +2044,7 @@ object InvoicePdfGenerator {
 
       if (!isLastPage && !theme.isThermal) {
         mutedPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("Continued on page ${pageNumber + 1} of $totalPages…", rightX, y + 14f * scale, mutedPaint)
+        canvas.drawText("${pdfLbl.continuedOnPage} ${pageNumber + 1} ${pdfLbl.of} $totalPages…", rightX, y + 14f * scale, mutedPaint)
         mutedPaint.textAlign = Paint.Align.LEFT
       }
     } else {
@@ -1956,7 +2094,7 @@ object InvoicePdfGenerator {
             val cSgst = margin + (rightX - margin) * 0.68f
             val cIgst = margin + (rightX - margin) * 0.84f
             val cTot = rightX - 5f
-            canvas.drawText("HSN/SAC", cHsn, y + 11f * scale, hp)
+            canvas.drawText(pdfLbl.hsnSac, cHsn, y + 11f * scale, hp)
             hp.textAlign = Paint.Align.RIGHT
             canvas.drawText("Taxable", cTaxable, y + 11f * scale, hp)
             canvas.drawText("CGST", cCgst, y + 11f * scale, hp)
@@ -1991,7 +2129,7 @@ object InvoicePdfGenerator {
         val wordsLines = wrapLinesSimple(GstCalculator.amountInWords(inv.grandTotalPaise), smallBoldPaint, wordsBoxW - 14f, 3)
         val wordsH = (16f + wordsLines.size * 10f) * scale
         canvas.drawRoundRect(RectF(margin, summaryStartY, colSplitX, summaryStartY + wordsH), 4f, 4f, boxFillSoft)
-        canvas.drawText("AMOUNT IN WORDS", margin + 7f, summaryStartY + 10f * scale, Paint(mutedPaint).apply { color = accent })
+        canvas.drawText(pdfLbl.amountInWords, margin + 7f, summaryStartY + 10f * scale, Paint(mutedPaint).apply { color = accent })
         var wy = summaryStartY + 20f * scale
         wordsLines.forEach { wLn -> canvas.drawText(wLn, margin + 7f, wy, smallBoldPaint); wy += 10f * scale }
 
@@ -2020,7 +2158,7 @@ object InvoicePdfGenerator {
               addAll(wrapLinesSimple(para, mutedPaint, wordsBoxW - 6f, 4))
             }
           }.take(10)
-          canvas.drawText("TERMS & CONDITIONS", margin, leftY + 8f * scale, smallBoldPaint)
+          canvas.drawText(pdfLbl.termsAndConditions, margin, leftY + 8f * scale, smallBoldPaint)
           var tty = leftY + 18f * scale
           termLines.forEach { tLn ->
             if (tty < bottomLimit) {
@@ -2091,7 +2229,7 @@ object InvoicePdfGenerator {
             val sigBoxH = minOf(66f * scale, availSigH)
             val sigBox = RectF(totalsLeft, minSigTop, rightX, minSigTop + sigBoxH)
             canvas.drawRoundRect(sigBox, 4f, 4f, Paint(linePaint).apply { style = Paint.Style.STROKE })
-            val forLabel = wrapLinesSimple("For ${business.legalName}", smallBoldPaint, sigBox.width() - 12f, 1).firstOrNull() ?: "Authorized"
+            val forLabel = wrapLinesSimple("${pdfLbl.forLabel} ${business.legalName}", smallBoldPaint, sigBox.width() - 12f, 1).firstOrNull() ?: pdfLbl.signature
             smallBoldPaint.textAlign = Paint.Align.CENTER
             canvas.drawText(forLabel, sigBox.centerX(), sigBox.top + 10.5f * scale, smallBoldPaint)
             smallBoldPaint.textAlign = Paint.Align.LEFT
@@ -2123,7 +2261,7 @@ object InvoicePdfGenerator {
               }
             }
             mutedPaint.textAlign = Paint.Align.CENTER
-            canvas.drawText("Authorized Signatory", sigBox.centerX(), sigBox.bottom - 4.5f * scale, mutedPaint)
+            canvas.drawText(pdfLbl.authorizedSignatory, sigBox.centerX(), sigBox.bottom - 4.5f * scale, mutedPaint)
             mutedPaint.textAlign = Paint.Align.LEFT
           }
         }
@@ -2133,7 +2271,7 @@ object InvoicePdfGenerator {
     // Bottom Optional Custom Footer Image + Text + Page Number Bar
     if (!theme.isThermal) {
       var fy = pageH - margin - 4f * scale
-      val pageLabel = "Page $pageNumber of $totalPages • ${theme.displayName}"
+      val pageLabel = "${pdfLbl.page} $pageNumber ${pdfLbl.of} $totalPages • ${theme.displayName}"
       val pageLabelMaxW = (rightX - margin) * (if (options.showKarobarFooter) 0.48f else 1f)
       val drawnPageLabel = ellipsizeToWidth(pageLabel, mutedPaint, pageLabelMaxW)
       val pageLabelW = mutedPaint.measureText(drawnPageLabel)
@@ -2142,7 +2280,7 @@ object InvoicePdfGenerator {
       mutedPaint.textAlign = Paint.Align.LEFT
       if (options.showKarobarFooter) {
         val karobarMaxW = (rightX - margin - pageLabelW - 10f * scale).coerceAtLeast(40f)
-        canvas.drawText(ellipsizeToWidth("Created free with Karobar — Free GST Billing App", mutedPaint, karobarMaxW), margin, fy, mutedPaint)
+        canvas.drawText(ellipsizeToWidth(pdfLbl.createdFreeWithKarobar, mutedPaint, karobarMaxW), margin, fy, mutedPaint)
       }
       fy -= 11f * scale
       canvas.drawLine(margin, fy, rightX, fy, lightDividerPaint)
@@ -2175,7 +2313,7 @@ object InvoicePdfGenerator {
         tfy += 10f
       }
       if (options.showKarobarFooter) {
-        canvas.drawText(ellipsizeToWidth("Created free with Karobar", mutedPaint, thermalMaxW), pageW / 2f, tfy.coerceAtMost(pageH - margin), mutedPaint)
+        canvas.drawText(ellipsizeToWidth(pdfLbl.createdFreeWithKarobar.substringBefore(" — "), mutedPaint, thermalMaxW), pageW / 2f, tfy.coerceAtMost(pageH - margin), mutedPaint)
       }
       mutedPaint.textAlign = Paint.Align.LEFT
     }

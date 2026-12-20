@@ -104,6 +104,7 @@ import com.example.domain.InvoiceTheme
 import com.example.domain.VoucherType
 import com.example.pdf.InvoicePdfGenerator
 import com.example.pdf.InvoiceRenderOptions
+import com.example.ui.AppStrings
 import java.io.File
 
 /**
@@ -123,6 +124,7 @@ fun InvoiceThemeLivePreviewCard(
   modifier: Modifier = Modifier,
   maxPreviewHeight: Dp = 420.dp,
   showZoomButton: Boolean = true,
+  strings: AppStrings? = null,
 ) {
   val accentColor = remember(colorHex, theme) {
     val effectiveHex =
@@ -221,6 +223,7 @@ fun InvoiceThemeLivePreviewCard(
       totalPages = totalPages,
       initialPage = currentPageIndex,
       onDismiss = { showFullZoom = false },
+      strings = strings,
     )
   }
 
@@ -238,7 +241,7 @@ fun InvoiceThemeLivePreviewCard(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "LIVE PREVIEW • ${theme.displayName}",
+          text = "${strings?.pdfLivePreview ?: "LIVE PREVIEW"} • ${theme.displayName}",
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Bold,
           color = accentColor,
@@ -304,10 +307,11 @@ fun InvoiceThemeLivePreviewCard(
             modifier = Modifier.testTag("preview_prev_page_btn"),
           ) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text("Prev", maxLines = 1, softWrap = false)
+            Text(strings?.pdfPrev ?: "Prev", maxLines = 1, softWrap = false)
           }
           Text(
-            text = "Page ${currentPageIndex + 1} of $totalPages",
+            text = strings?.pdfPageOf?.let { String.format(it, currentPageIndex + 1, totalPages) }
+              ?: "Page ${currentPageIndex + 1} of $totalPages",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -316,7 +320,7 @@ fun InvoiceThemeLivePreviewCard(
             enabled = currentPageIndex < totalPages - 1,
             modifier = Modifier.testTag("preview_next_page_btn"),
           ) {
-            Text("Next", maxLines = 1, softWrap = false)
+            Text(strings?.pdfNext ?: "Next", maxLines = 1, softWrap = false)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(16.dp))
           }
         }
@@ -342,6 +346,7 @@ fun ZoomableInvoicePreviewDialog(
   totalPages: Int,
   initialPage: Int = 0,
   onDismiss: () -> Unit,
+  strings: AppStrings? = null,
 ) {
   var pageIdx by remember { mutableIntStateOf(initialPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))) }
   var zoom by remember(pageIdx) { mutableFloatStateOf(1f) }
@@ -375,7 +380,7 @@ fun ZoomableInvoicePreviewDialog(
           title = { Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) },
           navigationIcon = {
             IconButton(onClick = onDismiss) {
-              Icon(Icons.Filled.Close, contentDescription = "Close zoom preview", tint = Color.White)
+              Icon(Icons.Filled.Close, contentDescription = strings?.pdfClose ?: "Close zoom preview", tint = Color.White)
             }
           },
           actions = {
@@ -428,10 +433,10 @@ fun ZoomableInvoicePreviewDialog(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             OutlinedButton(onClick = { if (pageIdx > 0) pageIdx-- }, enabled = pageIdx > 0) {
-              Text("Prev", color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              Text(strings?.pdfPrev ?: "Prev", color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
             Text(
-              "Page ${pageIdx + 1} / $totalPages",
+              strings?.pdfPageOf?.let { String.format(it, pageIdx + 1, totalPages) } ?: "Page ${pageIdx + 1} / $totalPages",
               color = Color.White,
               style = MaterialTheme.typography.labelLarge,
               maxLines = 1,
@@ -441,7 +446,7 @@ fun ZoomableInvoicePreviewDialog(
               textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             OutlinedButton(onClick = { if (pageIdx < totalPages - 1) pageIdx++ }, enabled = pageIdx < totalPages - 1) {
-              Text("Next", color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              Text(strings?.pdfNext ?: "Next", color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
           }
         }
@@ -464,6 +469,7 @@ fun InvoicePdfViewerDialog(
   thermalWidthMm: Int,
   onDismiss: () -> Unit,
   onShowMessage: (String) -> Unit,
+  strings: AppStrings? = null,
 ) {
   val context = LocalContext.current
   val inv = invoiceWithLines.invoice
@@ -543,7 +549,7 @@ fun InvoicePdfViewerDialog(
         },
         navigationIcon = {
           IconButton(onClick = onDismiss, modifier = Modifier.testTag("pdf_viewer_close_btn")) {
-            Icon(Icons.Filled.Close, contentDescription = "Close viewer")
+            Icon(Icons.Filled.Close, contentDescription = strings?.pdfClose ?: "Close viewer")
           }
         },
         actions = {
@@ -551,7 +557,7 @@ fun InvoicePdfViewerDialog(
             onClick = { downloadPdf() },
             modifier = Modifier.testTag("pdf_viewer_download_btn"),
           ) {
-            Icon(Icons.Filled.Download, contentDescription = "Download PDF")
+            Icon(Icons.Filled.Download, contentDescription = strings?.pdfDownload ?: "Download PDF")
           }
           IconButton(
             onClick = {
@@ -627,7 +633,8 @@ fun InvoicePdfViewerDialog(
               }
               if (pages.size > 1) {
                 Text(
-                  text = "Page ${idx + 1} of ${pages.size}",
+                  text = strings?.pdfPageOf?.let { String.format(it, idx + 1, pages.size) }
+                    ?: "Page ${idx + 1} of ${pages.size}",
                   style = MaterialTheme.typography.labelSmall,
                   color = Color(0xFF475569),
                   modifier = Modifier.padding(top = 4.dp),
@@ -650,7 +657,7 @@ fun InvoicePdfViewerDialog(
           ) {
             Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Download", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(strings?.pdfDownload ?: "Download", maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
           Button(
             onClick = {
@@ -681,7 +688,7 @@ fun InvoicePdfViewerDialog(
           ) {
             Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Share PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(strings?.pdfSharePdf ?: "Share PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
       }

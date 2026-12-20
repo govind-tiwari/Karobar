@@ -58,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -80,6 +81,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
@@ -186,6 +188,9 @@ fun InvoiceDetailScreen(
   var renderOptFooter by remember(resolvedCustom) { mutableStateOf(resolvedCustom.footerEnabled) }
   var viewingPdfState by remember { mutableStateOf<Triple<File?, BusinessEntity, InvoiceRenderOptions>?>(null) }
   var showThermalDialog by remember { mutableStateOf(false) }
+  var thermalReceiptPayment by remember { mutableStateOf<PaymentEntity?>(null) }
+  var pendingThermalPayment by remember { mutableStateOf<PaymentEntity?>(null) }
+  var preferredPrinterMac by remember(savedPrinterMac) { mutableStateOf(savedPrinterMac) }
   var deletingLinkedPayment by remember { mutableStateOf<PaymentEntity?>(null) }
   var editingLinkedPayment by remember { mutableStateOf<PaymentEntity?>(null) }
   var partialConvertTarget by remember { mutableStateOf<VoucherType?>(null) }
@@ -212,8 +217,15 @@ fun InvoiceDetailScreen(
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       if (granted) {
         pairedDevices = EscPosThermalPrinter.getPairedDevices(context)
-        showThermalDialog = true
+        val pendingPay = pendingThermalPayment
+        pendingThermalPayment = null
+        if (pendingPay != null) {
+          thermalReceiptPayment = pendingPay
+        } else {
+          showThermalDialog = true
+        }
       } else {
+        pendingThermalPayment = null
         showBtPermissionDialog = true
       }
     }
@@ -490,6 +502,7 @@ fun InvoiceDetailScreen(
                     ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
                       PackageManager.PERMISSION_GRANTED
                   ) {
+                    pendingThermalPayment = null
                     btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                   } else {
                     pairedDevices = EscPosThermalPrinter.getPairedDevices(context)
@@ -813,23 +826,19 @@ fun InvoiceDetailScreen(
                 }
                 IconButton(
                   onClick = {
+                    if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.THERMAL_PRINT, entitlement)) {
+                      onRequestUpgrade?.invoke(com.example.domain.GatedFeature.THERMAL_PRINT)
+                      return@IconButton
+                    }
                     val btGranted =
                       Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
                         ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
                     if (!btGranted) {
+                      pendingThermalPayment = pay
                       btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                     } else {
-                      val devices = EscPosThermalPrinter.getPairedDevices(context)
-                      val savedDev = devices.firstOrNull { it.address.equals(savedPrinterMac, ignoreCase = true) } ?: devices.firstOrNull()
-                      if (savedDev == null) {
-                        onShowMessage("No paired Bluetooth printer found. Pair one in Settings.")
-                      } else {
-                        scope.launch {
-                          val bytes = EscPosThermalPrinter.buildPaymentReceiptBytes(business, pay, party, printerPaperWidthMm)
-                          val res = EscPosThermalPrinter.printBytes(savedDev, bytes)
-                          onShowMessage(if (res.isSuccess) "Payment receipt sent to printer" else "Print failed: ${res.exceptionOrNull()?.message}")
-                        }
-                      }
+                      pairedDevices = EscPosThermalPrinter.getPairedDevices(context)
+                      thermalReceiptPayment = pay
                     }
                   },
                   modifier = Modifier.testTag("thermal_linked_pay_${pay.id}"),
@@ -1140,6 +1149,31 @@ fun InvoiceDetailScreen(
     )
   }
 
+  thermalReceiptPayment?.let { targetPay ->
+    ThermalPaymentReceiptDialog(
+      business = business,
+      payment = targetPay,
+      party = party,
+      invoiceNumber = inv.invoiceNumber,
+      paperWidthMm = printerPaperWidthMm,
+      pairedDevices = pairedDevices,
+      savedPrinterMac = preferredPrinterMac,
+      onDismiss = { thermalReceiptPayment = null },
+      onPrint = { device ->
+        preferredPrinterMac = device.address
+        thermalReceiptPayment = null
+        scope.launch {
+          val bytes = EscPosThermalPrinter.buildPaymentReceiptBytes(business, targetPay, party, printerPaperWidthMm)
+          val res = EscPosThermalPrinter.printBytes(device, bytes)
+          onShowMessage(
+            if (res.isSuccess) "Payment receipt sent to printer"
+            else "Print failed: ${res.exceptionOrNull()?.message}",
+          )
+        }
+      },
+    )
+  }
+
   if (showBtPermissionDialog) {
     AlertDialog(
       onDismissRequest = { showBtPermissionDialog = false },
@@ -1326,6 +1360,140 @@ fun InvoiceDetailScreen(
       dismissButton = { TextButton(onClick = { partialConvertTarget = null }) { Text("Cancel") } },
     )
   }
+}
+
+@Composable
+private fun ThermalPaymentReceiptDialog(
+  business: BusinessEntity,
+  payment: PaymentEntity,
+  party: PartyEntity?,
+  invoiceNumber: String,
+  paperWidthMm: Int,
+  pairedDevices: List<BluetoothDevice>,
+  savedPrinterMac: String,
+  onDismiss: () -> Unit,
+  onPrint: (BluetoothDevice) -> Unit,
+) {
+  var selectedMac by remember(pairedDevices, savedPrinterMac) {
+    mutableStateOf(
+      pairedDevices.firstOrNull { it.address.equals(savedPrinterMac, ignoreCase = true) }?.address
+        ?: pairedDevices.firstOrNull()?.address.orEmpty(),
+    )
+  }
+  val selectedDevice = pairedDevices.firstOrNull { it.address.equals(selectedMac, ignoreCase = true) }
+  val previewText = remember(business, payment, party, invoiceNumber, paperWidthMm) {
+    val cols = if (paperWidthMm <= 58) 32 else 48
+    val sep = "-".repeat(cols)
+    val df = SimpleDateFormat("dd-MM-yyyy hh:mm a", Locale.ENGLISH)
+    val lines = mutableListOf<String>()
+    fun center(text: String) {
+      val trimmed = text.take(cols)
+      val pad = ((cols - trimmed.length) / 2).coerceAtLeast(0)
+      lines += " ".repeat(pad) + trimmed
+    }
+    fun twoCol(left: String, right: String) {
+      val r = right.take(cols / 2)
+      val maxL = (cols - r.length - 1).coerceAtLeast(1)
+      val l = left.take(maxL)
+      val spaces = (cols - l.length - r.length).coerceAtLeast(1)
+      lines += l + " ".repeat(spaces) + r
+    }
+    center(business.legalName)
+    if (business.phone.isNotBlank()) center("Ph: ${business.phone}")
+    lines += sep
+    center(if (payment.direction == "IN") "PAYMENT RECEIPT" else "PAYMENT VOUCHER")
+    twoCol(payment.receiptNumber.ifBlank { payment.id.take(8) }, df.format(Date(payment.paymentDateMs)))
+    twoCol("Invoice #", invoiceNumber)
+    lines += "Party: ${party?.name ?: payment.partyName}".take(cols)
+    twoCol("Mode", "${payment.paymentMode}${if (payment.paymentMode == "CHEQUE") " (${payment.chequeStatus})" else ""}")
+    if (payment.referenceNo.isNotBlank()) twoCol("Ref #", payment.referenceNo)
+    if (payment.discountPaise > 0L) twoCol("Discount", GstCalculator.paiseToPlainRupees(payment.discountPaise))
+    lines += sep
+    twoCol(
+      if (payment.direction == "IN") "AMOUNT RECEIVED" else "AMOUNT PAID",
+      "Rs.${GstCalculator.paiseToPlainRupees(payment.amountPaise)}",
+    )
+    if (payment.notes.isNotBlank()) lines += "Notes: ${payment.notes}".take(cols)
+    lines += sep
+    center("Thank you!")
+    lines.joinToString("\n")
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Thermal Payment Receipt (${paperWidthMm}mm)") },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text("Receipt Preview", style = MaterialTheme.typography.labelLarge)
+        Surface(
+          shape = RoundedCornerShape(8.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        ) {
+          Text(
+            text = previewText,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+          )
+        }
+        Text("Select Printer", style = MaterialTheme.typography.labelLarge)
+        if (pairedDevices.isEmpty()) {
+          Text(
+            "No paired Bluetooth printers found. Pair your thermal printer in Android Bluetooth settings first.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else {
+          pairedDevices.forEach { dev ->
+            @Suppress("MissingPermission")
+            val name = dev.name ?: dev.address
+            val isSelected = dev.address.equals(selectedMac, ignoreCase = true)
+            val isSaved = savedPrinterMac.isNotBlank() && dev.address.equals(savedPrinterMac, ignoreCase = true)
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              border = BorderStroke(
+                width = 1.dp,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+              ),
+              color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
+              modifier = Modifier.fillMaxWidth().clickable { selectedMac = dev.address },
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                RadioButton(selected = isSelected, onClick = { selectedMac = dev.address })
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(
+                    if (isSaved) "${dev.address} • Saved" else dev.address,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { selectedDevice?.let(onPrint) },
+        enabled = selectedDevice != null,
+        modifier = Modifier.testTag("confirm_print_payment_receipt_btn"),
+      ) {
+        Text("Print Receipt")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Close") }
+    },
+  )
 }
 
 @Composable

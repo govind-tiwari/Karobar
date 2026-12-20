@@ -604,6 +604,7 @@ object ReportsAndComplianceEngine {
               put("iamt", round2(inw.igstPaise / 100.0))
               put("camt", round2(inw.cgstPaise / 100.0))
               put("samt", round2(inw.sgstPaise / 100.0))
+              put("csamt", round2(inw.cessPaise / 100.0))
               put("tot_with_expense_itc", round2(g3b.inwardItcEligibleTaxPaise / 100.0))
             })
           },
@@ -776,12 +777,13 @@ object ReportsAndComplianceEngine {
           it.invoice.gstInvoice &&
           it.invoice.voucherType == VoucherType.SALES_INVOICE.code
       }
-    val creditNotes =
+    val cdnNotes =
       vouchers.filter {
         it.invoice.status != "CANCELLED" &&
           !it.invoice.deleted &&
           it.invoice.gstInvoice &&
-          it.invoice.voucherType == VoucherType.CREDIT_NOTE.code
+          (it.invoice.voucherType == VoucherType.CREDIT_NOTE.code ||
+            it.invoice.voucherType == VoucherType.DEBIT_NOTE.code)
       }
 
     // B2B grouped by buyer GSTIN
@@ -917,22 +919,52 @@ object ReportsAndComplianceEngine {
       )
     }
 
-    // CDNR (Credit Notes to registered parties)
+    // CDNR (Credit and Debit Notes to registered parties)
     val cdnrArray = JSONArray()
-    creditNotes
+    cdnNotes
       .filter { it.invoice.partyGstin.isNotBlank() }
       .groupBy { it.invoice.partyGstin }
       .forEach { (ctin, list) ->
         val ntArr = JSONArray()
         list.forEach { item ->
           val inv = item.invoice
+          val isInterState = inv.supplyType == SupplyType.INTER_STATE.name
+          val ntty = if (inv.voucherType == VoucherType.DEBIT_NOTE.code) "D" else "C"
+          val itms = JSONArray()
+          item.lines.groupBy { it.taxRateBps }.entries.forEachIndexed { idx, (rateBps, lines) ->
+            val txval = paiseToRupees(lines.sumOf { it.taxablePaise })
+            val camt = paiseToRupees(lines.sumOf { it.cgstPaise })
+            val samt = paiseToRupees(lines.sumOf { it.sgstPaise })
+            val iamt = paiseToRupees(lines.sumOf { it.igstPaise })
+            val csamt = paiseToRupees(lines.sumOf { it.cessPaise })
+            itms.put(
+              JSONObject().apply {
+                put("num", idx + 1)
+                put(
+                  "itm_det",
+                  JSONObject().apply {
+                    put("txval", txval)
+                    put("rt", round2(rateBps / 100.0))
+                    if (isInterState) {
+                      put("iamt", iamt)
+                    } else {
+                      put("camt", camt)
+                      put("samt", samt)
+                    }
+                    put("csamt", csamt)
+                  },
+                )
+              }
+            )
+          }
           ntArr.put(
             JSONObject().apply {
               put("nt_num", inv.invoiceNumber)
               put("nt_dt", dateFmt.format(Date(inv.invoiceDateMs)))
-              put("ntty", "C")
-              put("val", round2(inv.grandTotalPaise / 100.0))
+              put("ntty", ntty)
+              put("val", paiseToRupees(inv.grandTotalPaise))
               put("pos", inv.partyStateCode)
+              put("itms", itms)
             }
           )
         }
@@ -1096,6 +1128,9 @@ object ReportsAndComplianceEngine {
 
   private fun round2(v: Double): Double =
     BigDecimal(v).setScale(2, RoundingMode.HALF_UP).toDouble()
+
+  private fun paiseToRupees(paise: Long): Double =
+    BigDecimal.valueOf(paise, 2).toDouble()
 
   private data class ComputedLineTotals(val tx: Long, val cgst: Long, val sgst: Long, val igst: Long, val cess: Long)
   private data class HsnAccum(

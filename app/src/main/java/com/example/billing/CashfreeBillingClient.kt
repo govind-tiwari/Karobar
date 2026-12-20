@@ -36,6 +36,14 @@ data class CashfreeVerifyResult(
   val reason: String = "",
 )
 
+data class TrialStartResult(
+  val started: Boolean,
+  val alreadyUsed: Boolean,
+  val trialUsed: Boolean,
+  val trialEndsAtMs: Long,
+  val message: String = "",
+)
+
 sealed interface CashfreeCheckoutStatus {
   data object Idle : CashfreeCheckoutStatus
   data class CreatingOrder(val tier: PlanTier, val cycle: BillingCycle) : CashfreeCheckoutStatus
@@ -221,6 +229,32 @@ class CashfreeBillingClient(
     }
   }
 
+  suspend fun startServerTrial(): Result<TrialStartResult> = withContext(Dispatchers.IO) {
+    runCatching {
+      check(isConfigured) { "Trial server is not configured yet." }
+      val idToken = fetchFirebaseIdToken()
+      val req = Request.Builder()
+        .url("${backendBaseUrl.trimEnd('/')}/start-trial")
+        .header("Authorization", "Bearer $idToken")
+        .header("Content-Type", "application/json")
+        .post("{}".toRequestBody(jsonMedia))
+        .build()
+
+      http.newCall(req).execute().use { res ->
+        val raw = res.body?.string().orEmpty()
+        val json = runCatching { JSONObject(raw) }.getOrNull()
+        if (res.isSuccessful || res.code == 409) {
+          parseTrialStartResult(json, res.code)
+        } else {
+          throw IllegalStateException(
+            json?.optString("error")?.takeIf { it.isNotBlank() }
+              ?: "Could not start free trial (HTTP ${res.code}).",
+          )
+        }
+      }
+    }
+  }
+
   companion object {
     internal fun parseVerifyResult(json: JSONObject?, fallbackOrderId: String): CashfreeVerifyResult =
       CashfreeVerifyResult(
@@ -231,6 +265,23 @@ class CashfreeBillingClient(
         expiresAtMs = json?.optLong("expiresAtMs", 0L) ?: 0L,
         reason = json?.optString("reason").orEmpty(),
       )
+
+    internal fun parseTrialStartResult(json: JSONObject?, httpCode: Int): TrialStartResult {
+      val isConflict = httpCode == 409
+      val rawMessage = json?.optString("error").orEmpty()
+        .ifBlank { json?.optString("message").orEmpty() }
+      return TrialStartResult(
+        started = if (isConflict) false else (json?.optBoolean("started", false) ?: false),
+        alreadyUsed = json?.optBoolean("alreadyUsed", isConflict) ?: isConflict,
+        trialUsed = json?.optBoolean("trialUsed", isConflict) ?: isConflict,
+        trialEndsAtMs = json?.optLong("trialEndsAtMs", 0L) ?: 0L,
+        message = if (isConflict && rawMessage.isBlank()) {
+          "14-day free trial has already been used on this account."
+        } else {
+          rawMessage
+        },
+      )
+    }
   }
 
   fun launchCheckout(

@@ -3,6 +3,7 @@ package com.example
 import com.example.billing.CashfreeBillingClient
 import com.example.billing.CashfreeCheckoutBridge
 import com.example.billing.CashfreeVerifyResult
+import com.example.billing.TrialStartResult
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -136,6 +137,76 @@ class CashfreeBillingClientTest {
         reason = "",
       ),
       defaulted,
+    )
+  }
+
+  @Test
+  fun parseTrialStartResult_handlesStartedConflictAndMalformedDefaults() {
+    val startedJson = JSONObject().apply {
+      put("started", true)
+      put("alreadyUsed", false)
+      put("trialUsed", true)
+      put("trialEndsAtMs", 1_800_000_000_000L)
+    }
+    assertEquals(
+      TrialStartResult(
+        started = true,
+        alreadyUsed = false,
+        trialUsed = true,
+        trialEndsAtMs = 1_800_000_000_000L,
+        message = "",
+      ),
+      CashfreeBillingClient.parseTrialStartResult(startedJson, 200),
+    )
+
+    val conflictJson = JSONObject().apply {
+      put("error", "14-day free trial has already been used on this account.")
+      put("alreadyUsed", true)
+      put("trialUsed", true)
+      put("trialEndsAtMs", 1_750_000_000_000L)
+    }
+    assertEquals(
+      TrialStartResult(
+        started = false,
+        alreadyUsed = true,
+        trialUsed = true,
+        trialEndsAtMs = 1_750_000_000_000L,
+        message = "14-day free trial has already been used on this account.",
+      ),
+      CashfreeBillingClient.parseTrialStartResult(conflictJson, 409),
+    )
+
+    assertEquals(
+      TrialStartResult(
+        started = false,
+        alreadyUsed = false,
+        trialUsed = false,
+        trialEndsAtMs = 0L,
+        message = "",
+      ),
+      CashfreeBillingClient.parseTrialStartResult(null, 200),
+    )
+
+    assertEquals(
+      TrialStartResult(
+        started = false,
+        alreadyUsed = true,
+        trialUsed = true,
+        trialEndsAtMs = 0L,
+        message = "14-day free trial has already been used on this account.",
+      ),
+      CashfreeBillingClient.parseTrialStartResult(null, 409),
+    )
+
+    assertEquals(
+      TrialStartResult(
+        started = false,
+        alreadyUsed = false,
+        trialUsed = false,
+        trialEndsAtMs = 0L,
+        message = "",
+      ),
+      CashfreeBillingClient.parseTrialStartResult(JSONObject(), 200),
     )
   }
 }

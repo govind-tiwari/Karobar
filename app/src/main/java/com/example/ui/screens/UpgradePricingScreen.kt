@@ -80,6 +80,7 @@ import com.example.domain.KarobarBillingConfig
 import com.example.domain.KarobarPricingCatalog
 import com.example.domain.PlanOffer
 import com.example.domain.PlanTier
+import com.example.ui.AppStrings
 import com.example.ui.components.FlobizSectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.openKarobarSupportWhatsApp
@@ -111,6 +112,7 @@ fun UpgradePricingScreen(
   onRefreshPlanStatus: () -> Unit,
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
+  strings: AppStrings? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -134,10 +136,10 @@ fun UpgradePricingScreen(
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Plans & Pricing", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        title = { Text(strings?.pricingTitle ?: "Plans & Pricing", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
           IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings?.backLabel ?: "Back")
           }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -181,14 +183,15 @@ fun UpgradePricingScreen(
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
             )
+            val currentFmt = strings?.pricingCurrentPlan ?: "Current: %s"
             val statusText = when {
-              !entitlement.billingEnforcementEnabled -> "Current: Early Access (All Features Unlocked)"
+              !entitlement.billingEnforcementEnabled -> String.format(currentFmt, "Early Access (All Features Unlocked)")
               entitlement.isPaidPlanActive() -> {
                 val exp = if (entitlement.expiresAtMs > 0L) " • Valid till ${dateFmt.format(Date(entitlement.expiresAtMs))}" else ""
-                "Current: ${entitlement.planTier.displayName}$exp"
+                String.format(currentFmt, "${entitlement.planTier.displayName}$exp")
               }
-              entitlement.isTrialActive() -> "Current: 14-Day Plus Trial (${entitlement.trialDaysRemaining()} day${if (entitlement.trialDaysRemaining() == 1) "" else "s"} left)"
-              else -> "Current: Free Forever"
+              entitlement.isTrialActive() -> String.format(currentFmt, "14-Day Plus Trial (${entitlement.trialDaysRemaining()} day${if (entitlement.trialDaysRemaining() == 1) "" else "s"} left)")
+              else -> String.format(currentFmt, "Free Forever")
             }
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -231,7 +234,11 @@ fun UpgradePricingScreen(
         val maxTerms = com.example.domain.FeatureGate.maxTermsTemplatesAllowed(entitlement)
         FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("plan_allowances_card")) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Your Plan Allowances (${activeTier.displayName})", style = MaterialTheme.typography.titleMedium)
+            Text(
+              strings?.pricingAllowances?.let { String.format(it, activeTier.displayName) }
+                ?: "Your Plan Allowances (${activeTier.displayName})",
+              style = MaterialTheme.typography.titleMedium,
+            )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               AllowanceChip("PDF Themes", "$unlockedThemes / 11", Modifier.weight(1f))
               AllowanceChip("Reports", "$unlockedReports / 21", Modifier.weight(1f))
@@ -364,7 +371,7 @@ fun UpgradePricingScreen(
           ),
           ctaLabel = when {
             activeTier == PlanTier.PLUS && entitlement.isPaidPlanActive() -> "Renew / Extend Plus"
-            canTrial -> "Start 14-Day Free Trial (No Card)"
+            canTrial -> strings?.pricingStartTrial ?: "Start 14-Day Free Trial (No Card)"
             else -> "Unlock Plus — ₹${plusOffer.amountInr}"
           },
           ctaEnabled = true,
@@ -414,7 +421,7 @@ fun UpgradePricingScreen(
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Icon(Icons.Filled.Verified, contentDescription = null, tint = ledgerColors.collect)
-              Text("Zero-Risk Guarantee", style = MaterialTheme.typography.titleMedium)
+              Text(strings?.pricingZeroRiskTitle ?: "Zero-Risk Guarantee", style = MaterialTheme.typography.titleMedium)
             }
             Text(
               "• 14-day free trial — NO card, NO UPI mandate, NO auto-debit\n" +
@@ -432,7 +439,13 @@ fun UpgradePricingScreen(
             ) {
               Icon(Icons.Filled.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(6.dp))
-              Text("Ask on WhatsApp (${KarobarBillingConfig.SUPPORT_WHATSAPP_DISPLAY})", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              Text(
+                strings?.pricingAskWhatsApp?.let { String.format(it, KarobarBillingConfig.SUPPORT_WHATSAPP_DISPLAY) }
+                  ?: "Ask on WhatsApp (${KarobarBillingConfig.SUPPORT_WHATSAPP_DISPLAY})",
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
           }
         }
@@ -450,7 +463,7 @@ fun UpgradePricingScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("Compare All Features", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+              Text(strings?.pricingCompareFeatures ?: "Compare All Features", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
               Icon(
                 if (showComparison) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                 contentDescription = "Toggle comparison",
@@ -488,7 +501,7 @@ fun UpgradePricingScreen(
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Icon(Icons.Filled.CardGiftcard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-              Text("Refer a Shop Owner → Both Get 1 Free Month!", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+              Text(strings?.pricingReferTitle ?: "Refer a Shop Owner → Both Get 1 Free Month!", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             }
             Text(
               "Share your referral code $referralCode. When they create 3 bills, both shops get +30 days of Karobar Plus free.",
@@ -518,7 +531,13 @@ fun UpgradePricingScreen(
             ) {
               Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(modifier = Modifier.width(6.dp))
-              Text("Share Referral Code ($referralCode)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              Text(
+                strings?.pricingShareReferral?.let { String.format(it, referralCode) }
+                  ?: "Share Referral Code ($referralCode)",
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
           }
         }
@@ -528,7 +547,7 @@ fun UpgradePricingScreen(
       item {
         FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Optional Pay-As-You-Go Add-Ons", style = MaterialTheme.typography.titleMedium)
+            Text(strings?.pricingAddOnsTitle ?: "Optional Pay-As-You-Go Add-Ons", style = MaterialTheme.typography.titleMedium)
             Text(
               "Never required. Free wa.me WhatsApp sharing & offline GST JSON exports always stay ₹0 forever.",
               style = MaterialTheme.typography.bodySmall,
@@ -568,6 +587,7 @@ fun UpgradePricingScreen(
         setCheckoutOffer(null)
       },
       onShowMessage = onShowMessage,
+      strings = strings,
     )
   }
 }
@@ -715,6 +735,7 @@ private fun CashfreeCheckoutSheet(
   onRecheck: () -> Unit,
   onDismiss: () -> Unit,
   onShowMessage: (String) -> Unit,
+  strings: AppStrings? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
   val initialDigits = remember(defaultPhone) {
@@ -753,7 +774,7 @@ private fun CashfreeCheckoutSheet(
           modifier = Modifier.size(22.dp),
         )
         Text(
-          text = if (isActivated) "Plan Activated!" else "Secure Checkout",
+          text = if (isActivated) (strings?.pricingPlanActivated ?: "Plan Activated!") else (strings?.pricingSecureCheckout ?: "Secure Checkout"),
           style = MaterialTheme.typography.titleLarge,
         )
       }
@@ -765,7 +786,11 @@ private fun CashfreeCheckoutSheet(
       ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text("${offer.tier.displayName} • ${offer.cycle.label}", style = MaterialTheme.typography.titleSmall)
-          Text("₹${offer.amountInr} one-time • No autopay", style = TabularMoneyMedium)
+          Text(
+            strings?.pricingOneTimeNoAutopay?.let { String.format(it, offer.amountInr) }
+              ?: "₹${offer.amountInr} one-time • No autopay",
+            style = TabularMoneyMedium,
+          )
           Text(
             "Pay with any UPI app, Card, NetBanking or Wallet via Cashfree. Your plan activates automatically with zero manual steps.",
             style = MaterialTheme.typography.bodySmall,
@@ -808,7 +833,7 @@ private fun CashfreeCheckoutSheet(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            Text("Creating secure order…", style = MaterialTheme.typography.bodyMedium)
+            Text(strings?.pricingCreatingOrder ?: "Creating secure order…", style = MaterialTheme.typography.bodyMedium)
           }
         }
 
@@ -819,7 +844,7 @@ private fun CashfreeCheckoutSheet(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            Text("Opening Cashfree checkout…", style = MaterialTheme.typography.bodyMedium)
+            Text(strings?.pricingOpeningCheckout ?: "Opening Cashfree checkout…", style = MaterialTheme.typography.bodyMedium)
           }
         }
 
@@ -830,7 +855,7 @@ private fun CashfreeCheckoutSheet(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            Text("Verifying payment automatically…", style = MaterialTheme.typography.bodyMedium)
+            Text(strings?.pricingVerifyingPayment ?: "Verifying payment automatically…", style = MaterialTheme.typography.bodyMedium)
           }
         }
 
@@ -921,7 +946,7 @@ private fun CashfreeCheckoutSheet(
         OutlinedTextField(
           value = phoneInput,
           onValueChange = { raw -> phoneInput = raw.filter { it.isDigit() }.take(10) },
-          label = { Text("10-digit Mobile Number (for receipt)") },
+          label = { Text(strings?.pricingMobileReceiptLabel ?: "10-digit Mobile Number (for receipt)") },
           singleLine = true,
           enabled = !isBusy,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -943,7 +968,11 @@ private fun CashfreeCheckoutSheet(
           Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
           Text(
-            if (status is CashfreeCheckoutStatus.Failed) "Retry Payment — ₹${offer.amountInr}" else "Pay ₹${offer.amountInr} Securely",
+            if (status is CashfreeCheckoutStatus.Failed) {
+              strings?.pricingRetryPayment?.let { String.format(it, offer.amountInr) } ?: "Retry Payment — ₹${offer.amountInr}"
+            } else {
+              strings?.pricingPaySecurely?.let { String.format(it, offer.amountInr) } ?: "Pay ₹${offer.amountInr} Securely"
+            },
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -959,7 +988,7 @@ private fun CashfreeCheckoutSheet(
         ) {
           Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Check Payment Status", maxLines = 1, softWrap = false)
+          Text(strings?.pricingCheckStatus ?: "Check Payment Status", maxLines = 1, softWrap = false)
         }
       }
 
@@ -969,7 +998,7 @@ private fun CashfreeCheckoutSheet(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().testTag("cashfree_done_btn"),
         ) {
-          Text("Done", maxLines = 1, softWrap = false)
+          Text(strings?.pricingDone ?: "Done", maxLines = 1, softWrap = false)
         }
       } else {
         TextButton(
@@ -977,7 +1006,7 @@ private fun CashfreeCheckoutSheet(
           enabled = !isBusy,
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text("Close")
+          Text(strings?.pdfClose ?: "Close")
         }
       }
 

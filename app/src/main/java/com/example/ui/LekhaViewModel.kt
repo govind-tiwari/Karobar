@@ -404,6 +404,30 @@ class LekhaViewModel(
       ),
     )
 
+  private fun nextSequentialDocNumber(prefix: String, existingNumbers: Iterable<String>): String {
+    val regex = Regex("^${Regex.escape(prefix)}-(\\d+)$", RegexOption.IGNORE_CASE)
+    val maxNum = existingNumbers.mapNotNull { raw ->
+      regex.matchEntire(raw.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }.maxOrNull() ?: 0
+    return "$prefix-${(maxNum + 1).toString().padStart(4, '0')}"
+  }
+
+  private fun computeExpenseLineAmountPaise(qtyMilli: Long, ratePaise: Long): Long {
+    if (qtyMilli <= 0L || ratePaise <= 0L) return 0L
+    return java.math.BigDecimal.valueOf(qtyMilli)
+      .multiply(java.math.BigDecimal.valueOf(ratePaise))
+      .divide(java.math.BigDecimal.valueOf(1000L), 0, java.math.RoundingMode.HALF_UP)
+      .toLong()
+  }
+
+  private fun computeInclusiveGstPaise(totalPaise: Long, rateBps: Int): Long {
+    if (totalPaise <= 0L || rateBps <= 0) return 0L
+    return java.math.BigDecimal.valueOf(totalPaise)
+      .multiply(java.math.BigDecimal.valueOf(rateBps.toLong()))
+      .divide(java.math.BigDecimal.valueOf(10000L + rateBps.toLong()), 0, java.math.RoundingMode.HALF_UP)
+      .toLong()
+  }
+
   fun startFreeTrial() {
     viewModelScope.launch {
       val current = entitlementState.value
@@ -411,9 +435,27 @@ class LekhaViewModel(
         _snackbarMessage.value = "14-day free trial has already been used on this account."
         return@launch
       }
-      val endsAt = System.currentTimeMillis() + com.example.domain.KarobarBillingConfig.TRIAL_DURATION_DAYS * 86_400_000L
-      prefs.startLocalTrial(endsAt)
-      _snackbarMessage.value = "14-day Karobar Plus free trial activated — no card or autopay!"
+      if (!cashfreeClient.isConfigured) {
+        _snackbarMessage.value = "Trial server is not configured yet. Please try again later."
+        return@launch
+      }
+      cashfreeClient.startServerTrial().fold(
+        onSuccess = { res ->
+          // Pull authoritative server entitlement into local cache
+          syncRepo.fetchEntitlement(currentUserId).getOrNull()?.let { remote ->
+            prefs.applyRemoteEntitlement(remote)
+          } ?: run {
+            if (res.trialEndsAtMs > 0L) prefs.startLocalTrial(res.trialEndsAtMs)
+          }
+          _snackbarMessage.value =
+            if (res.alreadyUsed) "14-day free trial has already been used on this account."
+            else "14-day Karobar Plus free trial activated — no card or autopay!"
+        },
+        onFailure = { err ->
+          _snackbarMessage.value =
+            err.message ?: "Connect to the internet to start your 14-day free trial."
+        },
+      )
     }
   }
 
@@ -1680,7 +1722,7 @@ class LekhaViewModel(
             chequeStatus = effectiveChequeStatus,
             chequeDateMs = chequeDateMs,
             bankName = bankName.trim().take(100),
-            receiptNumber = "REC-${(payments.value.size + 1).toString().padStart(4, '0')}",
+            receiptNumber = nextSequentialDocNumber("REC", payments.value.map { it.receiptNumber }),
           )
         } else null
 
@@ -1869,7 +1911,7 @@ class LekhaViewModel(
         party = party,
         lines = lineInputs,
         gstInvoice = src.invoice.gstInvoice,
-        invoiceDiscountPaise = src.invoice.invoiceDiscountPaise,
+        invoiceDiscountPaise = src.invoice.discountPaise,
         additionalChargesPaise = src.invoice.additionalChargesPaise,
         autoRoundOff = true,
         paidAtCreationPaise = 0L,
@@ -2020,7 +2062,7 @@ class LekhaViewModel(
     viewModelScope.launch {
       val now = System.currentTimeMillis()
       val effectiveChequeStatus = if (paymentMode == "CHEQUE") chequeStatus else "CLEARED"
-      val recNo = "REC-${(payments.value.size + 1).toString().padStart(4, '0')}"
+      val recNo = nextSequentialDocNumber("REC", payments.value.map { it.receiptNumber })
       val payment =
         PaymentEntity(
           id = LekhaDao.newId(),
@@ -2087,7 +2129,7 @@ class LekhaViewModel(
     viewModelScope.launch {
       val now = System.currentTimeMillis()
       val allocStr = allocations.joinToString(";") { "${it.invoiceId}:${it.allocatedPaise}" }
-      val recNo = "REC-${(payments.value.size + 1).toString().padStart(4, '0')}"
+      val recNo = nextSequentialDocNumber("REC", payments.value.map { it.receiptNumber })
       val payment =
         PaymentEntity(
           id = LekhaDao.newId(),
@@ -2379,8 +2421,8 @@ class LekhaViewModel(
       }
       // Pay total EMI from source bank/cash account if selected, and log interest as expense
       if (interestPaise > 0L) {
-        val srcAccountType = bankAccounts.value.firstOrNull { it.id == sourceAccountId }?.type
-        val expNum = "EXP-${(expenses.value.size + 1).toString().padStart(4, '0')}"
+        val srcAccountType = bankAccounts.value.firstOrNull { it.id == sourceAccountId }?.accountType
+        val expNum = nextSequentialDocNumber("EXP", expenses.value.map { it.expenseNumber })
         dao.recordExpenseAtomically(
           ExpenseEntity(
             id = LekhaDao.newId(),
@@ -2603,10 +2645,8 @@ class LekhaViewModel(
     }
     viewModelScope.launch {
       val clampedBps = gstRateBps.coerceIn(0, 2800)
-      val gstPaise =
-        if (clampedBps > 0) (amountPaise * clampedBps) / (10000 + clampedBps)
-        else 0L
-      val num = "EXP-${(expenses.value.size + 1).toString().padStart(4, '0')}"
+      val gstPaise = computeInclusiveGstPaise(amountPaise, clampedBps)
+      val num = nextSequentialDocNumber("EXP", expenses.value.map { it.expenseNumber })
       dao.recordExpenseAtomically(
         ExpenseEntity(
           id = LekhaDao.newId(),
@@ -3569,7 +3609,7 @@ class LekhaViewModel(
       _snackbarMessage.value = "Current role cannot edit expenses"
       return
     }
-    val computedFromLines = lines.sumOf { (_, q, r) -> (q * r) / 1000L }
+    val computedFromLines = lines.sumOf { (_, q, r) -> computeExpenseLineAmountPaise(q, r) }
     val finalTotal = if (lines.isNotEmpty() && computedFromLines > 0L) computedFromLines else flatAmountPaise
     if (finalTotal <= 0L) {
       _snackbarMessage.value = "Enter expense amount"
@@ -3578,7 +3618,7 @@ class LekhaViewModel(
     viewModelScope.launch {
       val now = System.currentTimeMillis()
       val clampedBps = gstRateBps.coerceIn(0, 2800)
-      val gstPaise = if (clampedBps > 0) (finalTotal * clampedBps) / (10000 + clampedBps) else 0L
+      val gstPaise = computeInclusiveGstPaise(finalTotal, clampedBps)
       val updatedExp =
         existingExpense.copy(
           categoryName = categoryName.trim().ifBlank { "General Expense" }.take(80),
@@ -3606,7 +3646,7 @@ class LekhaViewModel(
             qtyMilli = qtyM,
             ratePaise = rateP,
             taxRateBps = clampedBps,
-            amountPaise = (qtyM * rateP) / 1000L,
+            amountPaise = computeExpenseLineAmountPaise(qtyM, rateP),
             syncStatus = SyncStatus.PENDING_UPSERT,
             clientUpdatedAtMs = now,
           )
@@ -3636,7 +3676,7 @@ class LekhaViewModel(
     lines: List<Triple<String, Long, Long>>, // (itemName, qtyMilli, ratePaise)
   ) {
     val biz = activeBusiness.value ?: return
-    val computedFromLines = lines.sumOf { (_, q, r) -> (q * r) / 1000L }
+    val computedFromLines = lines.sumOf { (_, q, r) -> computeExpenseLineAmountPaise(q, r) }
     val finalTotal = if (lines.isNotEmpty() && computedFromLines > 0L) computedFromLines else flatAmountPaise
     if (finalTotal <= 0L) {
       _snackbarMessage.value = "Enter expense amount"
@@ -3645,8 +3685,8 @@ class LekhaViewModel(
     viewModelScope.launch {
       val now = System.currentTimeMillis()
       val clampedBps = gstRateBps.coerceIn(0, 2800)
-      val gstPaise = if (clampedBps > 0) (finalTotal * clampedBps) / (10000 + clampedBps) else 0L
-      val num = "EXP-${(expenses.value.size + 1).toString().padStart(4, '0')}"
+      val gstPaise = computeInclusiveGstPaise(finalTotal, clampedBps)
+      val num = nextSequentialDocNumber("EXP", expenses.value.map { it.expenseNumber })
       val expId = LekhaDao.newId()
       dao.recordExpenseAtomically(
         ExpenseEntity(
@@ -3667,7 +3707,7 @@ class LekhaViewModel(
       )
       for ((lineName, qtyM, rateP) in lines) {
         if (lineName.isBlank()) continue
-        val lineAmt = (qtyM * rateP) / 1000L
+        val lineAmt = computeExpenseLineAmountPaise(qtyM, rateP)
         dao.upsertExpenseLine(
           ExpenseLineEntity(
             id = LekhaDao.newId(),

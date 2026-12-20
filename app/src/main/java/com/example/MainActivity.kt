@@ -2183,6 +2183,7 @@ private fun LekhaAuthenticatedShell(
               onDismissCheckout = { viewModel.resetCashfreeCheckoutStatus() },
               onRefreshPlanStatus = { viewModel.refreshPlanStatus() },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
+              strings = strings,
               onBack = { navController.popBackStack() },
             )
           }
