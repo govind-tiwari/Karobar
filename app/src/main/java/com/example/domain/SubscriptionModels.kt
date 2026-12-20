@@ -246,7 +246,7 @@ data class EntitlementState(
 }
 
 object KarobarUpiConfig {
-  const val UPI_ID: String = "mujhepaisachaiye@ybl"
+  const val UPI_ID: String = "7909052103@okbizaxis"
   const val PAYEE_NAME: String = "Karobar"
   const val SUPPORT_WHATSAPP_NUMBER: String = "919934309053"
   const val SUPPORT_WHATSAPP_DISPLAY: String = "+91 99343 09053"

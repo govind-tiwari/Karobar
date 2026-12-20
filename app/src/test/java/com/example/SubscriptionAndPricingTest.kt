@@ -96,7 +96,7 @@ class SubscriptionAndPricingTest {
   @Test
   fun upiAndSupportUris_useConfiguredPersonalUpiAndWhatsAppNumber() {
     val uri = KarobarUpiConfig.buildSubscriptionUpiUri(PlanTier.PLUS, BillingCycle.ANNUAL, 299, "KB-12345")
-    assertTrue("Expected pa=mujhepaisachaiye@ybl in $uri", uri.contains("pa=mujhepaisachaiye%40ybl") || uri.contains("pa=mujhepaisachaiye@ybl"))
+    assertTrue("Expected pa=7909052103@okbizaxis in $uri", uri.contains("pa=7909052103%40okbizaxis") || uri.contains("pa=7909052103@okbizaxis"))
     assertTrue("Expected pn=Karobar in $uri", uri.contains("pn=Karobar"))
     assertTrue("Expected am=299.00 in $uri", uri.contains("am=299.00"))
     assertTrue("Expected cu=INR in $uri", uri.contains("cu=INR"))
@@ -135,11 +135,12 @@ class SubscriptionAndPricingTest {
     // Verify NO test controls exist anywhere in production UI
     assertEquals(0, composeTestRule.onAllNodes(hasTestTag("local_billing_test_controls")).fetchSemanticsNodes().size)
     assertEquals(0, composeTestRule.onAllNodes(hasTestTag("test_referral_reward_btn")).fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("upgrade_pricing_list").performScrollToNode(hasTestTag("founder_offer_banner"))
     composeTestRule.onNodeWithTag("founder_offer_banner").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("founder_plus_btn").performClick()
+    composeTestRule.onNodeWithTag("founder_plus_btn").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("upi_checkout_sheet").assertIsDisplayed()
-    composeTestRule.onNodeWithText("mujhepaisachaiye@ybl", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("7909052103@okbizaxis", substring = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("copy_upi_id_btn").assertIsDisplayed()
     composeTestRule.onNodeWithTag("upi_qr_image").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("save_upi_qr_btn").performScrollTo().assertIsDisplayed()

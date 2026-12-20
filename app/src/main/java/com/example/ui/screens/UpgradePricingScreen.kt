@@ -910,7 +910,7 @@ private fun UpiCheckoutSheet(
                 modifier = Modifier.padding(top = 1.dp).size(16.dp),
               )
               Text(
-                "Some apps (Paytm / PhonePe) block direct app-to-app links to personal UPI IDs with a \"UPI Risk Policy\" alert. Save & upload this QR or copy the UPI ID above to pay safely.",
+                "If Paytm or PhonePe shows a \"UPI Risk Policy\" alert on the direct link, save & upload this QR or copy the UPI ID above to pay safely.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
               )
