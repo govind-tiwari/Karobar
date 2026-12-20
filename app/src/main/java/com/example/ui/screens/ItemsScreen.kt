@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -360,15 +359,21 @@ fun ItemsScreen(
         if (bulkMode) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text("${selectedBulkIds.size} selected", style = MaterialTheme.typography.labelLarge)
+            Text(
+              "${selectedBulkIds.size} selected",
+              style = MaterialTheme.typography.labelLarge,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
             Button(
               onClick = { showBulkGstDialog = true },
               enabled = selectedBulkIds.isNotEmpty(),
               modifier = Modifier.testTag("open_bulk_update_dialog_btn"),
-            ) { Text("Bulk Update GST / Price") }
+            ) { Text("Bulk Update GST / Price", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
           }
         }
 
@@ -490,15 +495,16 @@ fun ItemsScreen(
                       contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
-                  if (isExpired) {
+                  val itemExpiryMs = item.expiryMs
+                  if (isExpired && itemExpiryMs != null) {
                     StatusPill(
-                      text = "Expired ${expiryDf.format(Date(item.expiryMs!!))}",
+                      text = "Expired ${expiryDf.format(Date(itemExpiryMs))}",
                       containerColor = MaterialTheme.colorScheme.errorContainer,
                       contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     )
-                  } else if (isExpiringSoon) {
+                  } else if (isExpiringSoon && itemExpiryMs != null) {
                     StatusPill(
-                      text = "Exp ${expiryDf.format(Date(item.expiryMs!!))}",
+                      text = "Exp ${expiryDf.format(Date(itemExpiryMs))}",
                       containerColor = ledgerColors.payContainer,
                       contentColor = ledgerColors.onPayContainer,
                     )
@@ -525,10 +531,9 @@ fun ItemsScreen(
 
             if (item.itemType == "PRODUCT") {
               Spacer(modifier = Modifier.height(8.dp))
-              Row(
+              Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
               ) {
                 StatusPill(
                   text = "Stock: ${GstCalculator.formatQty(item.stockQtyMilli)} ${item.unit}",
@@ -537,7 +542,11 @@ fun ItemsScreen(
                   contentColor =
                     if (isLowStock) ledgerColors.onPayContainer else ledgerColors.onCollectContainer,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.End,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
                   val itemSerialCount = itemSerials.count { it.itemId == item.id && it.status == "IN_STOCK" }
                   if (item.serialTracking || itemSerials.any { it.itemId == item.id }) {
                     IconButton(
@@ -603,7 +612,7 @@ fun ItemsScreen(
       onDismissRequest = { showStarterLibrarySheet = false },
       shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
-      Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Starter Product Library (Offline)", style = MaterialTheme.typography.titleLarge)
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OfflineProductLibrary.industries.forEach { ind ->
@@ -647,7 +656,7 @@ fun ItemsScreen(
       onDismissRequest = { showSortSheet = false },
       shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
-      Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Category & Sort Items", style = MaterialTheme.typography.titleLarge)
         if (itemCategories.isNotEmpty()) {
           Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1480,18 +1489,30 @@ fun ItemEditorBottomSheet(
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text("Sale Price is GST Inclusive", style = MaterialTheme.typography.bodyMedium)
+        Text(
+          "Sale Price is GST Inclusive",
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
         Switch(checked = taxInclusive, onCheckedChange = { taxInclusive = it })
       }
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text("Purchase Price is GST Inclusive", style = MaterialTheme.typography.bodyMedium)
+        Text(
+          "Purchase Price is GST Inclusive",
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
         Switch(
           checked = purchaseTaxInclusive,
           onCheckedChange = { purchaseTaxInclusive = it },

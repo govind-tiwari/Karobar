@@ -447,6 +447,7 @@ class LekhaViewModel(
       orderResult.fold(
         onSuccess = { session ->
           lastCashfreeOrderId = session.orderId
+          prefs.setLastCashfreeOrderId(session.orderId)
           _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.OpeningCheckout(session.orderId, tier, cycle)
           cashfreeClient.launchCheckout(activity, session)
             .onFailure { launchErr ->
@@ -469,6 +470,7 @@ class LekhaViewModel(
   private fun verifyCashfreeOrderOnServer(orderId: String) {
     lastCashfreeOrderId = orderId
     viewModelScope.launch {
+      prefs.setLastCashfreeOrderId(orderId)
       _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Verifying(orderId)
       cashfreeClient.verifyOrder(orderId).fold(
         onSuccess = { res ->
@@ -476,7 +478,10 @@ class LekhaViewModel(
           syncRepo.fetchEntitlement(currentUserId).getOrNull()?.let { remote ->
             prefs.applyRemoteEntitlement(remote)
           }
-          if (res.fulfilled || res.orderStatus.equals("PAID", ignoreCase = true)) {
+          // NEVER report Activated unless server explicitly fulfilled the order!
+          if (res.fulfilled) {
+            prefs.setLastCashfreeOrderId(null)
+            lastCashfreeOrderId = null
             val tier = com.example.domain.PlanTier.fromCode(res.planTier).takeIf { it != com.example.domain.PlanTier.FREE }
               ?: entitlementState.value.effectiveTier()
             _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Activated(
@@ -486,9 +491,15 @@ class LekhaViewModel(
             )
             _snackbarMessage.value = "${tier.displayName} activated automatically!"
           } else {
+            val detail = when {
+              res.orderStatus.equals("PAID", ignoreCase = true) ->
+                "Payment received and is under verification. Contact support with Order ID ${res.orderId} if it doesn't activate within a few minutes."
+              else ->
+                "Payment status: ${res.orderStatus}. Your plan activates automatically once confirmed by your bank."
+            }
             _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Pending(
               orderId = res.orderId,
-              message = "Payment status: ${res.orderStatus}. Your plan activates automatically once confirmed by your bank.",
+              message = detail,
             )
           }
         },
@@ -503,11 +514,13 @@ class LekhaViewModel(
   }
 
   fun recheckPendingCashfreeOrder() {
-    val oid = lastCashfreeOrderId
-    if (!oid.isNullOrBlank()) {
-      verifyCashfreeOrderOnServer(oid)
-    } else {
-      refreshPlanStatus()
+    viewModelScope.launch {
+      val oid = lastCashfreeOrderId ?: prefs.lastCashfreeOrderId.first()
+      if (!oid.isNullOrBlank()) {
+        verifyCashfreeOrderOnServer(oid)
+      } else {
+        refreshPlanStatus()
+      }
     }
   }
 
@@ -675,6 +688,9 @@ class LekhaViewModel(
         }
       }
     }
+    viewModelScope.launch {
+      lastCashfreeOrderId = prefs.lastCashfreeOrderId.first()
+    }
     CashfreeCheckoutBridge.attach(
       onVerifyOrder = { orderId -> verifyCashfreeOrderOnServer(orderId) },
       onFailureOrder = { orderId, message ->
@@ -716,6 +732,12 @@ class LekhaViewModel(
       _syncState.value = SyncUiState.Syncing
       syncRepo.fetchEntitlement(currentUserId).getOrNull()?.let { remote ->
         prefs.applyRemoteEntitlement(remote)
+      }
+      val ent = prefs.entitlementState.first()
+      if (silent && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.AUTO_CLOUD_SYNC, ent)) {
+        _syncState.value = SyncUiState.Idle
+        _initialCloudSyncDone.value = true
+        return@launch
       }
       val result = syncRepo.syncBidirectional(currentUserId)
       result.fold(
@@ -840,7 +862,9 @@ class LekhaViewModel(
       _snackbarMessage.value = "Enter a valid 15-character GSTIN or leave blank"
       return
     }
-    val state = IndianStates.findByCode(stateCode) ?: IndianStates.findByCode("27")!!
+    val state = IndianStates.findByCode(stateCode)
+      ?: IndianStates.findByCode("27")
+      ?: IndianStates.all.first()
     viewModelScope.launch {
       val existing = existingId?.let { dao.getBusinessById(it) }
       val ownerUid = existing?.userId ?: currentUserId
@@ -1148,7 +1172,9 @@ class LekhaViewModel(
       return
     }
     val derivedPan = pan.trim().uppercase().ifBlank { IndianStates.extractPanFromGstin(cleanGstin).orEmpty() }.take(10)
-    val state = IndianStates.findByCode(stateCode) ?: IndianStates.findByCode(biz.stateCode)!!
+    val state = IndianStates.findByCode(stateCode)
+      ?: IndianStates.findByCode(biz.stateCode)
+      ?: IndianStates.all.first()
     viewModelScope.launch {
       val existing = existingId?.let { dao.getPartyById(it) }
       val party =
@@ -1815,6 +1841,10 @@ class LekhaViewModel(
   ) {
     viewModelScope.launch {
       val src = dao.getInvoiceWithLines(sourceId) ?: return@launch
+      if (src.invoice.status == "CONVERTED" || src.invoice.status == "CANCELLED") {
+        _snackbarMessage.value = "This voucher is already ${src.invoice.status.lowercase()}."
+        return@launch
+      }
       val party = dao.getPartyById(src.invoice.partyId) ?: return@launch
       val lineInputs =
         src.lines.map { l ->
@@ -1831,6 +1861,7 @@ class LekhaViewModel(
             freeQtyMilli = l.freeQtyMilli,
             batchNo = l.batchNo,
             godownId = l.godownId,
+            variantId = l.variantId,
           )
         }
       createVoucher(
@@ -1838,7 +1869,7 @@ class LekhaViewModel(
         party = party,
         lines = lineInputs,
         gstInvoice = src.invoice.gstInvoice,
-        invoiceDiscountPaise = 0L,
+        invoiceDiscountPaise = src.invoice.invoiceDiscountPaise,
         additionalChargesPaise = src.invoice.additionalChargesPaise,
         autoRoundOff = true,
         paidAtCreationPaise = 0L,
@@ -1871,6 +1902,10 @@ class LekhaViewModel(
     }
     viewModelScope.launch {
       val src = dao.getInvoiceWithLines(sourceId) ?: return@launch
+      if (src.invoice.status == "CONVERTED" || src.invoice.status == "CANCELLED") {
+        _snackbarMessage.value = "This voucher is already ${src.invoice.status.lowercase()}."
+        return@launch
+      }
       val party = dao.getPartyById(src.invoice.partyId) ?: return@launch
       val reasonPrefix = if (returnReason.isNotBlank()) "Reason: $returnReason | " else ""
       createVoucher(
@@ -1905,7 +1940,11 @@ class LekhaViewModel(
     if (challanIds.isEmpty()) return
     viewModelScope.launch {
       val sources = challanIds.mapNotNull { dao.getInvoiceWithLines(it) }
-      val first = sources.firstOrNull() ?: return@launch
+        .filter { it.invoice.status != "CONVERTED" && it.invoice.status != "CANCELLED" }
+      val first = sources.firstOrNull() ?: run {
+        _snackbarMessage.value = "Selected challans are already converted or cancelled."
+        return@launch
+      }
       val partyId = first.invoice.partyId
       if (sources.any { it.invoice.partyId != partyId }) {
         _snackbarMessage.value = tr("Select challans belonging to the same party", "एक ही पार्टी के चालान चुनें", "એક જ પાર્ટીના ચલણ પસંદ કરો", "Ek hi party ke challans select karo")
@@ -1928,6 +1967,7 @@ class LekhaViewModel(
               freeQtyMilli = l.freeQtyMilli,
               batchNo = l.batchNo,
               godownId = l.godownId,
+              variantId = l.variantId,
             )
           }
         }
@@ -2339,6 +2379,7 @@ class LekhaViewModel(
       }
       // Pay total EMI from source bank/cash account if selected, and log interest as expense
       if (interestPaise > 0L) {
+        val srcAccountType = bankAccounts.value.firstOrNull { it.id == sourceAccountId }?.type
         val expNum = "EXP-${(expenses.value.size + 1).toString().padStart(4, '0')}"
         dao.recordExpenseAtomically(
           ExpenseEntity(
@@ -2347,7 +2388,7 @@ class LekhaViewModel(
             businessId = biz.id,
             expenseNumber = expNum,
             categoryName = "Bank & Loan Interest",
-            paymentMode = if (sourceAccountId.isBlank()) "BANK" else "BANK",
+            paymentMode = if (srcAccountType == "CASH") "CASH" else "BANK",
             accountId = sourceAccountId,
             amountPaise = interestPaise,
             gstPaise = 0L,
@@ -2709,6 +2750,7 @@ class LekhaViewModel(
       itemVariants = itemVariants.value,
       expenseLines = expenseLines.value,
       itemBatches = itemBatches.value,
+      auditLogs = auditLogs.value,
     )
   }
 
@@ -2745,11 +2787,17 @@ class LekhaViewModel(
     }
     viewModelScope.launch {
       val now = System.currentTimeMillis()
-      val nextRun = RecurringScheduleHelper.computeNextRunMs(now, frequency, intervalCount)
+      val existingTpl = existingId?.let { id -> recurringTemplates.value.firstOrNull { it.id == id } }
+      val nextRun =
+        if (existingTpl != null && existingTpl.frequency == frequency && existingTpl.intervalCount == intervalCount.coerceAtLeast(1) && existingTpl.nextRunMs > now) {
+          existingTpl.nextRunMs
+        } else {
+          RecurringScheduleHelper.computeNextRunMs(now, frequency, intervalCount)
+        }
       val tpl =
         RecurringTemplateEntity(
           id = existingId ?: LekhaDao.newId(),
-          userId = biz.userId,
+          userId = existingTpl?.userId ?: biz.userId,
           businessId = biz.id,
           title = title.trim().take(120),
           partyId = party.id,
@@ -2758,6 +2806,9 @@ class LekhaViewModel(
           frequency = frequency,
           intervalCount = intervalCount.coerceAtLeast(1),
           nextRunMs = nextRun,
+          lastRunMs = existingTpl?.lastRunMs ?: 0L,
+          active = existingTpl?.active ?: true,
+          autoSendReminder = existingTpl?.autoSendReminder ?: false,
           linesJson = RecurringScheduleHelper.encodeLines(lines),
           notes = notes.trim().take(300),
           clientUpdatedAtMs = now,
@@ -2802,7 +2853,8 @@ class LekhaViewModel(
       dao.upsertRecurringTemplate(forced)
       val count = RecurringScheduleHelper.processDueTemplates(dao, System.currentTimeMillis())
       syncNow(silent = true)
-      _snackbarMessage.value = if (count > 0) "Generated ${tpl.title} bill" else "Could not issue bill"
+      val noun = if (tpl.voucherType == "EXPENSE") "expense" else "bill"
+      _snackbarMessage.value = if (count > 0) "Generated ${tpl.title} $noun" else "Could not issue $noun"
     }
   }
 
@@ -3130,6 +3182,10 @@ class LekhaViewModel(
     colorHex: String,
   ) {
     val biz = activeBusiness.value ?: return
+    if (text.isNotBlank() && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlementState.value)) {
+      _snackbarMessage.value = "Upgrade to Karobar Plus to embed signatures on invoices."
+      return
+    }
     val current = BusinessConfigCodec.parseInvoiceConfig(biz.invoiceSettingsJson)
     val updated = current.copy(
       signatureMode = "TYPED",
@@ -3264,6 +3320,13 @@ class LekhaViewModel(
       _snackbarMessage.value = "Only Admin/Owner can update invoice settings"
       return
     }
+    val safeThemeId =
+      if (com.example.domain.FeatureGate.isThemeAllowed(themeId, entitlementState.value)) {
+        themeId
+      } else {
+        _snackbarMessage.value = "Selected PDF theme requires Karobar Plus — keeping your current theme."
+        biz.selectedThemeId
+      }
     viewModelScope.launch {
       prefs.setShowHsnOnInvoice(showHsn)
       prefs.setShowBankOnInvoice(showBank)
@@ -3273,7 +3336,7 @@ class LekhaViewModel(
         biz.copy(
           invoicePrefix = prefix.trim().ifBlank { "INV" }.take(16),
           termsAndConditions = terms.trim().take(500),
-          selectedThemeId = themeId,
+          selectedThemeId = safeThemeId,
           themeColorHex = themeColorHex,
           invoiceSettingsJson = invoiceSettingsJson ?: biz.invoiceSettingsJson,
           syncStatus = SyncStatus.PENDING_UPSERT,

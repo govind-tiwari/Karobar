@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.data.local.AuditLogEntity
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
 import com.example.data.local.CashBankTxnEntity
@@ -67,9 +68,10 @@ object BackupAndImportManager {
     itemVariants: List<ItemVariantEntity> = emptyList(),
     expenseLines: List<ExpenseLineEntity> = emptyList(),
     itemBatches: List<ItemBatchEntity> = emptyList(),
+    auditLogs: List<AuditLogEntity> = emptyList(),
   ): String {
     val root = JSONObject()
-    root.put("schemaVersion", 4)
+    root.put("schemaVersion", 5)
     root.put("exportedAtMs", System.currentTimeMillis())
     root.put(
       "business",
@@ -317,6 +319,8 @@ object BackupAndImportManager {
             put("vehicleNo", inv.vehicleNo)
             put("transporterName", inv.transporterName)
             put("transportDistanceKm", inv.transportDistanceKm)
+            put("createdByStaffId", inv.createdByStaffId)
+            put("createdByStaffName", inv.createdByStaffName)
             put("extraChargesJson", inv.extraChargesJson)
             put("customColumnsJson", inv.customColumnsJson)
             put(
@@ -373,6 +377,7 @@ object BackupAndImportManager {
             put("chequeStatus", p.chequeStatus)
             if (p.chequeDateMs != null) put("chequeDateMs", p.chequeDateMs)
             put("bankName", p.bankName)
+            put("discountPaise", p.discountPaise)
             put("receiptNumber", p.receiptNumber)
           }
         }
@@ -563,6 +568,23 @@ object BackupAndImportManager {
         }
       ),
     )
+    root.put(
+      "auditLogs",
+      JSONArray(
+        auditLogs.filter { !it.deleted }.map { al ->
+          JSONObject().apply {
+            put("id", al.id)
+            put("staffId", al.staffId)
+            put("staffName", al.staffName)
+            put("action", al.action)
+            put("entityType", al.entityType)
+            put("entityId", al.entityId)
+            put("summary", al.summary)
+            put("occurredAtMs", al.occurredAtMs)
+          }
+        }
+      ),
+    )
     return root.toString(2)
   }
 
@@ -580,9 +602,23 @@ object BackupAndImportManager {
 
       val bizObj = root.optJSONObject("business")
       if (bizObj != null) {
+        val mergedStateCode = business.stateCode.ifBlank { bizObj.optString("stateCode", business.stateCode) }.ifBlank { "27" }
         dao.upsertBusiness(
           business.copy(
+            legalName = business.legalName.ifBlank { bizObj.optString("legalName", business.legalName) },
             tradeName = bizObj.optString("tradeName", business.tradeName),
+            phone = business.phone.ifBlank { bizObj.optString("phone", business.phone) },
+            email = business.email.ifBlank { bizObj.optString("email", business.email) },
+            gstin = business.gstin.ifBlank { bizObj.optString("gstin", business.gstin) },
+            gstRegistered = business.gstRegistered || bizObj.optBoolean("gstRegistered", false),
+            stateCode = mergedStateCode,
+            stateName = business.stateName.ifBlank {
+              bizObj.optString("stateName").ifBlank { IndianStates.findByCode(mergedStateCode)?.name ?: "Maharashtra" }
+            },
+            address = business.address.ifBlank { bizObj.optString("address", business.address) },
+            invoicePrefix = business.invoicePrefix.ifBlank { bizObj.optString("invoicePrefix", "LB-") },
+            upiId = business.upiId.ifBlank { bizObj.optString("upiId", business.upiId) },
+            termsAndConditions = business.termsAndConditions.ifBlank { bizObj.optString("termsAndConditions", business.termsAndConditions) },
             fyStartMonth = bizObj.optInt("fyStartMonth", business.fyStartMonth),
             gstRegType = bizObj.optString("gstRegType", business.gstRegType),
             isGodownEnabled = bizObj.optBoolean("isGodownEnabled", business.isGodownEnabled),
@@ -893,6 +929,8 @@ object BackupAndImportManager {
                 vehicleNo = o.optString("vehicleNo"),
                 transporterName = o.optString("transporterName"),
                 transportDistanceKm = o.optInt("transportDistanceKm", 0),
+                createdByStaffId = o.optString("createdByStaffId"),
+                createdByStaffName = o.optString("createdByStaffName"),
                 extraChargesJson = o.optString("extraChargesJson"),
                 customColumnsJson = o.optString("customColumnsJson"),
                 syncStatus = SyncStatus.PENDING_UPSERT,
@@ -962,6 +1000,7 @@ object BackupAndImportManager {
                 chequeStatus = o.optString("chequeStatus", "CLEARED"),
                 chequeDateMs = if (o.has("chequeDateMs")) o.optLong("chequeDateMs") else null,
                 bankName = o.optString("bankName"),
+                discountPaise = o.optLong("discountPaise", 0L),
                 receiptNumber = o.optString("receiptNumber"),
                 syncStatus = SyncStatus.PENDING_UPSERT,
                 clientUpdatedAtMs = now,
@@ -1228,6 +1267,32 @@ object BackupAndImportManager {
                 qtyMilli = o.optLong("qtyMilli", 0L), mrpPaise = o.optLong("mrpPaise", 0L),
                 purchasePricePaise = o.optLong("purchasePricePaise", 0L), salePricePaise = o.optLong("salePricePaise", 0L),
                 syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now,
+              )
+            )
+            extras++
+          }
+        }
+      }
+
+      root.optJSONArray("auditLogs")?.let { arr ->
+        for (i in 0 until arr.length()) {
+          val o = arr.getJSONObject(i)
+          val action = o.optString("action").trim()
+          if (action.isNotEmpty()) {
+            dao.upsertAuditLog(
+              AuditLogEntity(
+                id = o.optString("id").ifBlank { LekhaDao.newId() },
+                userId = userId,
+                businessId = bizId,
+                staffId = o.optString("staffId"),
+                staffName = o.optString("staffName", "Owner").ifBlank { "Owner" },
+                action = action,
+                entityType = o.optString("entityType"),
+                entityId = o.optString("entityId"),
+                summary = o.optString("summary"),
+                occurredAtMs = o.optLong("occurredAtMs", now),
+                syncStatus = SyncStatus.PENDING_UPSERT,
+                clientUpdatedAtMs = now,
               )
             )
             extras++

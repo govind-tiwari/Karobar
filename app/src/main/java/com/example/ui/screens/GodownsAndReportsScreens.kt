@@ -337,7 +337,10 @@ fun GodownsScreen(
     var name by remember(target) { mutableStateOf(target?.name ?: "") }
     var addr by remember(target) { mutableStateOf(target?.address ?: "") }
     ModalBottomSheet(onDismissRequest = { showAddGodown = false; editingGodown = null }) {
-      Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         Text(if (target == null) strings.addGodown else "Edit Godown", style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Godown Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Address / Location") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -382,7 +385,10 @@ fun GodownsScreen(
     var qtyStr by remember { mutableStateOf("1") }
     var remarks by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = { showTransfer = false }) {
-      Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         Text(strings.transferStock, style = MaterialTheme.typography.titleLarge)
         Text("Item", style = MaterialTheme.typography.labelMedium)
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -419,7 +425,10 @@ fun GodownsScreen(
     val qtyMap = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     val productItems = remember(items) { items.filter { it.itemType == "PRODUCT" && !it.deleted } }
     ModalBottomSheet(onDismissRequest = { showBulkTransfer = false }) {
-      Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         Text("Bulk Godown Transfer & Slip", style = MaterialTheme.typography.titleLarge)
         Text("From Godown", style = MaterialTheme.typography.labelMedium)
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -501,6 +510,7 @@ fun ReportsScreen(
   staffRole: StaffRole = StaffRole.ADMIN,
   entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
   onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
+  itemBatches: List<com.example.data.local.ItemBatchEntity> = emptyList(),
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -596,7 +606,9 @@ fun ReportsScreen(
   val partyByItemRows = remember(filteredInvoices) { ReportsAndComplianceEngine.computePartyReportByItem(filteredInvoices) }
   val itemByPartyRows = remember(filteredInvoices) { ReportsAndComplianceEngine.computeItemReportByParty(filteredInvoices) }
   val rateListRows = remember(items) { ReportsAndComplianceEngine.computeRateList(items) }
-  val batchExpiryRows = remember(items) { ReportsAndComplianceEngine.computeBatchExpiryReport(items) }
+  val batchExpiryRows = remember(items, itemBatches) {
+    ReportsAndComplianceEngine.computeBatchExpiryReport(items, batches = itemBatches)
+  }
   val purchaseRegRows = remember(filteredInvoices) { ReportsAndComplianceEngine.computePurchaseRegister(filteredInvoices) }
   val billMarginRows = remember(filteredInvoices, itemsById) { ReportsAndComplianceEngine.computeBillMarginReport(filteredInvoices, itemsById) }
   val lowStockItems = remember(items) {
@@ -1005,7 +1017,11 @@ fun ReportsScreen(
                 onClick = { onRequestUpgrade?.invoke(com.example.domain.GatedFeature.ADVANCED_REPORTS) },
                 modifier = Modifier.fillMaxWidth().testTag("unlock_report_btn"),
               ) {
-                Text("Unlock All 21 Reports — ₹299/yr", maxLines = 1, softWrap = false)
+                Text(
+                  "Unlock All 21 Reports — ₹${com.example.domain.KarobarPricingCatalog.plusAnnual.amountInr}/yr",
+                  maxLines = 1,
+                  softWrap = false,
+                )
               }
             }
           }
@@ -1453,7 +1469,14 @@ fun ReportsScreen(
                   OutlinedButton(
                     onClick = { gstr2bCsvPicker.launch("text/*") },
                     modifier = Modifier.weight(1f).testTag("gstr2b_pick_csv_btn"),
-                  ) { Text("Pick GSTR-2B .CSV File") }
+                  ) {
+                    Text(
+                      "Pick GSTR-2B CSV",
+                      maxLines = 1,
+                      softWrap = false,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
                   OutlinedButton(
                     onClick = {
                       val mismatched = gstr2bRows.filter { it.status != "MATCHED" }
@@ -1480,7 +1503,14 @@ fun ReportsScreen(
                       }
                     },
                     modifier = Modifier.weight(1f).testTag("gstr2b_export_discrepancies_btn"),
-                  ) { Text("Export Discrepancies .CSV") }
+                  ) {
+                    Text(
+                      "Export Mismatches",
+                      maxLines = 1,
+                      softWrap = false,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
                 }
               }
             }

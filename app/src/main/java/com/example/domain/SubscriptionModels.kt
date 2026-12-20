@@ -134,7 +134,7 @@ enum class GatedFeature(
   RECURRING_SCHEDULES(
     PlanTier.PLUS,
     "Recurring Bills & Expenses",
-    "Auto-schedule monthly rent, retainers and repeat invoices (existing schedules stay readable).",
+    "Auto-schedule monthly rent, retainers and repeat invoices.",
     "Create & run recurring schedules",
   ),
   OCR_SCAN(
@@ -152,7 +152,7 @@ enum class GatedFeature(
   CA_EXPORT_PACK(
     PlanTier.PLUS,
     "CA Pack ZIP, Excel & Tally XML",
-    "Send your CA ready-to-file GSTR-1/3B JSON, Excel (.xlsx), Tally XML & CSVs in one tap.",
+    "Export GSTR-1/3B JSON, Excel (.xlsx), Tally XML & CSV bundles in one tap (manual JSON/CSV backup stays free).",
     "One-tap CA compliance exports",
   ),
   BANK_RECON_AND_LOANS(
@@ -260,19 +260,19 @@ object KarobarPricingCatalog {
   val plusMonthly = PlanOffer(PlanTier.PLUS, BillingCycle.MONTHLY, 49, null, null, "Billed monthly • No autopay")
   val plusAnnual = PlanOffer(PlanTier.PLUS, BillingCycle.ANNUAL, 299, 588, "Most Popular", "₹299 billed once a year")
   val plusThreeYear = PlanOffer(PlanTier.PLUS, BillingCycle.THREE_YEAR, 699, 897, "Save ₹198", "₹699 billed once for 3 years")
-  val plusFounder = PlanOffer(PlanTier.PLUS, BillingCycle.FOUNDER_YEAR1, 99, 299, "Founder Offer", "First 500 businesses • Year 1 only")
+  val plusFounder = PlanOffer(PlanTier.PLUS, BillingCycle.FOUNDER_YEAR1, 99, 299, "Founder Offer", "Limited Founder Offer • Year 1 only")
 
   val businessMonthly = PlanOffer(PlanTier.BUSINESS, BillingCycle.MONTHLY, 99, null, null, "Billed monthly • No autopay")
   val businessAnnual = PlanOffer(PlanTier.BUSINESS, BillingCycle.ANNUAL, 699, 1188, "Best for Teams", "₹699 billed once a year")
   val businessThreeYear = PlanOffer(PlanTier.BUSINESS, BillingCycle.THREE_YEAR, 1599, 2097, "Save ₹498", "₹1,599 billed once for 3 years")
-  val businessFounder = PlanOffer(PlanTier.BUSINESS, BillingCycle.FOUNDER_YEAR1, 299, 699, "Founder Offer", "First 500 businesses • Year 1 only")
+  val businessFounder = PlanOffer(PlanTier.BUSINESS, BillingCycle.FOUNDER_YEAR1, 299, 699, "Founder Offer", "Limited Founder Offer • Year 1 only")
 
   val addOnPacks = listOf(
-    AddOnPack("wa_utility", "Automated WhatsApp Utility Pack", 99, "400 messages", "Auto payment reminders & receipts via official API (₹0.25/msg). Free wa.me share stays ₹0 forever."),
-    AddOnPack("wa_marketing", "WhatsApp Marketing Broadcasts", 249, "200 messages", "Festival greetings & discount broadcasts (₹1.25/msg)."),
-    AddOnPack("sms_pack", "Automated SMS Pack", 99, "300 SMS", "Transactional SMS alerts (₹0.33/SMS)."),
-    AddOnPack("gsp_irn", "Live GST e-Invoice / e-Way Credits", 149, "100 IRNs", "Direct NIC GSP filing credits (offline JSON export stays ₹0 forever)."),
-    AddOnPack("extra_seat", "Extra Staff Seat (Business)", 99, "1 seat / year", "Beyond the 5 included staff/CA users."),
+    AddOnPack("wa_utility", "Automated WhatsApp Utility Pack", 99, "400 messages", "Upcoming: auto payment reminders & receipts via official API (₹0.25/msg). Free wa.me share stays ₹0 forever."),
+    AddOnPack("wa_marketing", "WhatsApp Marketing Broadcasts", 249, "200 messages", "Upcoming: festival greetings & discount broadcasts (₹1.25/msg)."),
+    AddOnPack("sms_pack", "Automated SMS Pack", 99, "300 SMS", "Upcoming: transactional SMS alerts (₹0.33/SMS)."),
+    AddOnPack("gsp_irn", "Live GST e-Invoice / e-Way Credits", 149, "100 IRNs", "Upcoming: direct NIC GSP filing credits (offline JSON export stays ₹0 forever)."),
+    AddOnPack("extra_seat", "Extra Staff Seat (Business)", 99, "1 seat / year", "Upcoming: extra seat beyond the 5 included staff/CA users."),
   )
 
   fun offerFor(tier: PlanTier, cycle: BillingCycle): PlanOffer? =

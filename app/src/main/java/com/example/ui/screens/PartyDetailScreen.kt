@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -73,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
@@ -510,8 +513,14 @@ fun PartyDetailScreen(
             modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
           ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Saved Party Addresses (${myAddresses.size})", style = MaterialTheme.typography.titleSmall)
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                  "Saved Party Addresses (${myAddresses.size})",
+                  style = MaterialTheme.typography.titleSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
                 if (onSavePartyAddress != null) {
                   TextButton(onClick = { showAddAddressDialog = true }, modifier = Modifier.testTag("add_party_address_btn")) {
                     Text("+ Add Address")
@@ -560,8 +569,14 @@ fun PartyDetailScreen(
           modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
         ) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-              Text("Follow-up Reminders (${reminders.count { !it.completed }})", style = MaterialTheme.typography.titleSmall)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+              Text(
+                "Follow-up Reminders (${reminders.count { !it.completed }})",
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
               TextButton(onClick = { showReminderDialog = true }) {
                 Icon(Icons.Filled.AlarmAdd, contentDescription = null)
                 Spacer(modifier = Modifier.padding(horizontal = 2.dp))
@@ -600,10 +615,16 @@ fun PartyDetailScreen(
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("${strings.customRates} (${myCustomRates.size})", style = MaterialTheme.typography.titleSmall)
+              Text(
+                "${strings.customRates} (${myCustomRates.size})",
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
               TextButton(
                 onClick = { showCustomRateDialog = true },
                 enabled = items.isNotEmpty(),
@@ -666,12 +687,15 @@ fun PartyDetailScreen(
           }
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(
               if (selectedDetailTab == 0 && showRunningLedger) "${strings.runningBalanceLabel} (${filteredLedgerRows.size})" else "Ledger Timeline (${timeline.size})",
               style = MaterialTheme.typography.titleMedium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
             )
             FilterChip(
               selected = showRunningLedger && selectedDetailTab == 0,
@@ -928,7 +952,7 @@ fun PartyDetailScreen(
       shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(if (pay.direction == "IN") "Payment Receipt Detail" else "Payment Out Detail", style = MaterialTheme.typography.titleLarge)
@@ -1207,7 +1231,7 @@ fun RecordPaymentBottomSheet(
 
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(
-      modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp),
+      modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 10.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text("Record Payment — ${party.name}", style = MaterialTheme.typography.headlineSmall)

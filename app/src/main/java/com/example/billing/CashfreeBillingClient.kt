@@ -33,6 +33,7 @@ data class CashfreeVerifyResult(
   val fulfilled: Boolean,
   val planTier: String,
   val expiresAtMs: Long,
+  val reason: String = "",
 )
 
 sealed interface CashfreeCheckoutStatus {
@@ -47,33 +48,78 @@ sealed interface CashfreeCheckoutStatus {
 
 /**
  * Decouples Activity-scoped Cashfree SDK callbacks from Compose/ViewModel without leaking Activities.
+ * Buffers pending results across process-death/detach windows and flushes immediately on [attach].
  * Always triggers server-side verification — never unlocks entitlements from client callback alone.
  */
 object CashfreeCheckoutBridge {
-  @Volatile private var onVerify: ((String) -> Unit)? = null
-  @Volatile private var onFailure: ((String?, String) -> Unit)? = null
+  private val lock = Any()
+  private var onVerify: ((String) -> Unit)? = null
+  private var onFailure: ((String?, String) -> Unit)? = null
+  private var pendingVerifyOrderId: String? = null
+  private var pendingFailure: Pair<String?, String>? = null
 
   fun attach(
     onVerifyOrder: (String) -> Unit,
     onFailureOrder: (String?, String) -> Unit,
   ) {
-    onVerify = onVerifyOrder
-    onFailure = onFailureOrder
+    val verifyToFlush: String?
+    val failureToFlush: Pair<String?, String>?
+    synchronized(lock) {
+      onVerify = onVerifyOrder
+      onFailure = onFailureOrder
+      verifyToFlush = pendingVerifyOrderId
+      failureToFlush = pendingFailure
+      pendingVerifyOrderId = null
+      pendingFailure = null
+    }
+    verifyToFlush?.let { onVerifyOrder(it) }
+    failureToFlush?.let { (orderId, msg) -> onFailureOrder(orderId, msg) }
   }
 
   fun detach() {
-    onVerify = null
-    onFailure = null
+    synchronized(lock) {
+      onVerify = null
+      onFailure = null
+    }
   }
 
   fun dispatchVerify(orderId: String) {
-    onVerify?.invoke(orderId)
+    val callback = synchronized(lock) {
+      val cb = onVerify
+      if (cb == null) {
+        pendingVerifyOrderId = orderId
+        pendingFailure = null
+      }
+      cb
+    }
+    callback?.invoke(orderId)
   }
 
   fun dispatchFailure(errorResponse: CFErrorResponse?, orderId: String?) {
     val msg = errorResponse?.message?.takeIf { it.isNotBlank() }
       ?: "Payment was cancelled or could not be completed."
-    onFailure?.invoke(orderId, msg)
+    dispatchFailureMessage(orderId, msg)
+  }
+
+  fun dispatchFailureMessage(orderId: String?, message: String) {
+    val msg = message.takeIf { it.isNotBlank() }
+      ?: "Payment was cancelled or could not be completed."
+    val callback = synchronized(lock) {
+      val cb = onFailure
+      if (cb == null) {
+        pendingFailure = orderId to msg
+        pendingVerifyOrderId = null
+      }
+      cb
+    }
+    callback?.invoke(orderId, msg)
+  }
+
+  internal fun clearPendingForTest() {
+    synchronized(lock) {
+      pendingVerifyOrderId = null
+      pendingFailure = null
+    }
   }
 }
 
@@ -170,15 +216,21 @@ class CashfreeBillingClient(
               ?: "Could not verify payment status (HTTP ${res.code}).",
           )
         }
-        CashfreeVerifyResult(
-          orderId = json?.optString("orderId").orEmpty().ifBlank { orderId },
-          orderStatus = json?.optString("orderStatus").orEmpty().ifBlank { "ACTIVE" },
-          fulfilled = json?.optBoolean("fulfilled", false) ?: false,
-          planTier = json?.optString("planTier").orEmpty(),
-          expiresAtMs = json?.optLong("expiresAtMs", 0L) ?: 0L,
-        )
+        parseVerifyResult(json, orderId)
       }
     }
+  }
+
+  companion object {
+    internal fun parseVerifyResult(json: JSONObject?, fallbackOrderId: String): CashfreeVerifyResult =
+      CashfreeVerifyResult(
+        orderId = json?.optString("orderId").orEmpty().ifBlank { fallbackOrderId },
+        orderStatus = json?.optString("orderStatus").orEmpty().ifBlank { "ACTIVE" },
+        fulfilled = json?.optBoolean("fulfilled", false) ?: false,
+        planTier = json?.optString("planTier").orEmpty(),
+        expiresAtMs = json?.optLong("expiresAtMs", 0L) ?: 0L,
+        reason = json?.optString("reason").orEmpty(),
+      )
   }
 
   fun launchCheckout(

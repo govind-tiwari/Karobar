@@ -94,6 +94,7 @@ class UserPreferences(context: Context) {
   private val billingEnforcementKey = booleanPreferencesKey("sub_billing_enforcement")
   private val sharedBillCountKey = intPreferencesKey("sub_shared_bill_count")
   private val trialNudgeShownKey = booleanPreferencesKey("sub_trial_nudge_shown")
+  private val lastCashfreeOrderIdKey = stringPreferencesKey("sub_last_cashfree_order_id")
 
   val thermalWidthMm: Flow<Int> =
     appContext.dataStore.data.map { prefs -> prefs[thermalWidthKey] ?: 80 }
@@ -205,13 +206,27 @@ class UserPreferences(context: Context) {
       prefs[planTierKey] = state.planTier.name
       prefs[billingCycleKey] = state.billingCycle.id
       prefs[planExpiresAtKey] = state.expiresAtMs
-      prefs[trialUsedKey] = state.trialUsed
-      prefs[trialEndsAtKey] = state.trialEndsAtMs
+      // Preserve an active local trial when the remote document hasn't tracked trials yet.
+      val keepLocalTrial = !state.trialUsed && state.trialEndsAtMs == 0L && (prefs[trialUsedKey] ?: false)
+      if (!keepLocalTrial) {
+        prefs[trialUsedKey] = state.trialUsed
+        prefs[trialEndsAtKey] = state.trialEndsAtMs
+      }
       prefs[founderUsedKey] = state.founderUsed
       prefs[referralBonusDaysKey] = state.referralBonusDays
       prefs[referralCountKey] = state.referralCount
       prefs[lastPaymentUtrKey] = state.lastPaymentUtr
       prefs[billingEnforcementKey] = state.billingEnforcementEnabled
+    }
+  }
+
+  val lastCashfreeOrderId: Flow<String?> =
+    appContext.dataStore.data.map { prefs -> prefs[lastCashfreeOrderIdKey]?.takeIf { it.isNotBlank() } }
+
+  suspend fun setLastCashfreeOrderId(orderId: String?) {
+    appContext.dataStore.edit { prefs ->
+      if (orderId.isNullOrBlank()) prefs.remove(lastCashfreeOrderIdKey)
+      else prefs[lastCashfreeOrderIdKey] = orderId.trim().take(64)
     }
   }
 

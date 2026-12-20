@@ -759,6 +759,19 @@ object InvoicePdfGenerator {
     return r
   }
 
+  private fun ellipsizeToWidth(text: String, paint: Paint, maxWidth: Float): String {
+    if (text.isEmpty() || maxWidth <= 0f) return ""
+    if (paint.measureText(text) <= maxWidth) return text
+    val ellipsis = "…"
+    val ellipsisW = paint.measureText(ellipsis)
+    if (ellipsisW >= maxWidth) return ellipsis
+    var count = paint.breakText(text, true, (maxWidth - ellipsisW).coerceAtLeast(0f), null)
+    if (count > 0 && count < text.length && Character.isHighSurrogate(text[count - 1])) {
+      count -= 1
+    }
+    return if (count <= 0) ellipsis else text.substring(0, count).trimEnd() + ellipsis
+  }
+
   private fun wrapLinesSimple(text: String, paint: Paint, maxWidth: Float, maxLines: Int = 3): List<String> {
     val clean = text.replace('\r', ' ').replace('\n', ' ').trim()
     if (clean.isEmpty()) return emptyList()
@@ -1115,7 +1128,7 @@ object InvoicePdfGenerator {
 
       c.drawText(if (payment.direction == "IN") "Received From:" else "Paid To:", 30f, y, mutedP); y += 13f
       c.drawText(payment.partyName, 30f, y, headP); y += 13f
-      if (!party?.phone.isNullOrBlank()) { c.drawText("Phone: ${party!!.phone}", 30f, y, mutedP); y += 12f }
+      party?.phone?.takeIf { it.isNotBlank() }?.let { c.drawText("Phone: $it", 30f, y, mutedP); y += 12f }
       y += 8f
 
       if (payment.receiptNumber.isNotBlank()) { c.drawText("Receipt No: ${payment.receiptNumber}", 30f, y, headP); y += 15f }
@@ -1491,8 +1504,9 @@ object InvoicePdfGenerator {
             typeface = Typeface.create(baseFamily, Typeface.BOLD)
           }
           var ty = y + 11f * scale
+          val hdrMaxW = (rightX - margin - 12f * scale).coerceAtLeast(40f)
           linesH.forEach { hl ->
-            canvas.drawText(hl.take(92), pageW / 2f, ty, hTextPaint)
+            canvas.drawText(ellipsizeToWidth(hl, hTextPaint, hdrMaxW), pageW / 2f, ty, hTextPaint)
             ty += 10.5f * scale
           }
           y = hBoxBot + 6f * scale
@@ -1631,9 +1645,12 @@ object InvoicePdfGenerator {
       // Sleek continuation page header
       val contBarH = 20f * scale
       canvas.drawRoundRect(RectF(margin, y, rightX, y + contBarH), 3f, 3f, headerFillPaint)
-      canvas.drawText("${business.legalName.take(36)}  •  $docTitle #${inv.invoiceNumber}", margin + 8f, y + 13f * scale, smallBoldPaint)
       val rightLbl = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
-      canvas.drawText("Continued — Page $pageNumber of $totalPages", rightX - 8f, y + 13f * scale, rightLbl)
+      val rightText = ellipsizeToWidth("Continued — Page $pageNumber of $totalPages", rightLbl, (rightX - margin) * 0.42f)
+      val rightW = rightLbl.measureText(rightText)
+      val leftMaxW = (rightX - margin - 24f - rightW).coerceAtLeast(60f)
+      canvas.drawText(ellipsizeToWidth("${business.legalName}  •  $docTitle #${inv.invoiceNumber}", smallBoldPaint, leftMaxW), margin + 8f, y + 13f * scale, smallBoldPaint)
+      canvas.drawText(rightText, rightX - 8f, y + 13f * scale, rightLbl)
       y += contBarH + 8f * scale
     } else {
       when (spec.headerVariant) {
@@ -1642,19 +1659,21 @@ object InvoicePdfGenerator {
           val bandH = 82f * scale
           val bandRect = RectF(margin, y, rightX, y + bandH)
           canvas.drawRoundRect(bandRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent; style = Paint.Style.FILL })
-          drawSellerDetails(margin + 12f, y + 10f * scale, (rightX - margin) * 0.60f, Color.WHITE, Color.argb(225, 255, 255, 255), allowLogo = true)
-          val pillW = 148f * scale
+          val pillW = (148f * scale).coerceAtMost((rightX - margin) * 0.42f)
           val pillRect = RectF(rightX - pillW - 10f, y + 10f * scale, rightX - 10f, y + 66f * scale)
+          val sellerMaxW = (pillRect.left - (margin + 12f) - 10f * scale).coerceAtLeast(80f)
+          drawSellerDetails(margin + 12f, y + 10f * scale, sellerMaxW, Color.WHITE, Color.argb(225, 255, 255, 255), allowLogo = true)
           canvas.drawRoundRect(pillRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(42, 255, 255, 255); style = Paint.Style.FILL })
           val wt = Paint(titlePaint).apply { color = Color.WHITE; textSize = 12.5f * scale; textAlign = Paint.Align.RIGHT }
           val wn = Paint(headerPaint).apply { color = Color.WHITE; textAlign = Paint.Align.RIGHT }
           val ws = Paint(mutedPaint).apply { color = Color.argb(235, 255, 255, 255); textAlign = Paint.Align.RIGHT }
-          canvas.drawText(docTitle, pillRect.right - 8f, pillRect.top + 15f * scale, wt)
-          canvas.drawText("# ${inv.invoiceNumber}", pillRect.right - 8f, pillRect.top + 28f * scale, wn)
-          canvas.drawText("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", pillRect.right - 8f, pillRect.top + 39f * scale, ws)
+          val pillInnerW = (pillRect.width() - 16f).coerceAtLeast(40f)
+          canvas.drawText(ellipsizeToWidth(docTitle, wt, pillInnerW), pillRect.right - 8f, pillRect.top + 15f * scale, wt)
+          canvas.drawText(ellipsizeToWidth("# ${inv.invoiceNumber}", wn, pillInnerW), pillRect.right - 8f, pillRect.top + 28f * scale, wn)
+          canvas.drawText(ellipsizeToWidth("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", ws, pillInnerW), pillRect.right - 8f, pillRect.top + 39f * scale, ws)
           if (inv.dueDateMs != null) {
             val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due"
-            canvas.drawText("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", pillRect.right - 8f, pillRect.top + 49f * scale, ws)
+            canvas.drawText(ellipsizeToWidth("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", ws, pillInnerW), pillRect.right - 8f, pillRect.top + 49f * scale, ws)
           }
           y = bandRect.bottom + 10f * scale
           y = drawBillToGrid(y, boxed = false)
@@ -1665,6 +1684,7 @@ object InvoicePdfGenerator {
           val centerX = pageW / 2f
           val crestTitle = Paint(titlePaint).apply { textAlign = Paint.Align.CENTER; textSize = 17.5f * scale; letterSpacing = 0.08f }
           val subSerif = Paint(mutedPaint).apply { textAlign = Paint.Align.CENTER; color = Color.parseColor("#475569") }
+          val crestMaxW = (rightX - margin - 24f).coerceAtLeast(80f)
           if (business.logoPath.isNotBlank() && File(business.logoPath).exists()) {
             val lb = BitmapFactory.decodeFile(business.logoPath)
             if (lb != null) {
@@ -1674,39 +1694,41 @@ object InvoicePdfGenerator {
               y += sz + 4f * scale
             }
           }
-          wrapLinesSimple(business.legalName.uppercase(), crestTitle, rightX - margin - 24f, 2).forEach { ln ->
+          wrapLinesSimple(business.legalName.uppercase(), crestTitle, crestMaxW, 2).forEach { ln ->
             canvas.drawText(ln, centerX, y + 12f * scale, crestTitle); y += 16f * scale
           }
-          if (business.gstin.isNotBlank()) { canvas.drawText("GSTIN: ${business.gstin}", centerX, y + 6f * scale, subSerif); y += 10f * scale }
+          if (business.gstin.isNotBlank()) { canvas.drawText(ellipsizeToWidth("GSTIN: ${business.gstin}", subSerif, crestMaxW), centerX, y + 6f * scale, subSerif); y += 10f * scale }
           val metaLine = listOfNotNull(business.address.takeIf { it.isNotBlank() }, business.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" }).joinToString("  •  ")
           if (metaLine.isNotBlank()) {
-            wrapLinesSimple(metaLine, subSerif, rightX - margin - 32f, 1).forEach { ln -> canvas.drawText(ln, centerX, y + 6f * scale, subSerif); y += 10f * scale }
+            wrapLinesSimple(metaLine, subSerif, (rightX - margin - 32f).coerceAtLeast(80f), 1).forEach { ln -> canvas.drawText(ln, centerX, y + 6f * scale, subSerif); y += 10f * scale }
           }
           y += 4f * scale
           canvas.drawLine(margin + 24f, y, rightX - 24f, y, Paint().apply { color = gold; strokeWidth = 1f })
           y += 14f * scale
           val docP = Paint(smallBoldPaint).apply { color = accent; textAlign = Paint.Align.CENTER; letterSpacing = 0.14f; textSize = 9.5f * scale }
-          canvas.drawText("$docTitle  —  #${inv.invoiceNumber}  •  ${dateFmt.format(Date(inv.invoiceDateMs))}", centerX, y, docP)
+          canvas.drawText(ellipsizeToWidth("$docTitle  —  #${inv.invoiceNumber}  •  ${dateFmt.format(Date(inv.invoiceDateMs))}", docP, crestMaxW), centerX, y, docP)
           if (custom.copyLabel.isNotBlank()) {
             y += 9.5f * scale
-            canvas.drawText(custom.copyLabel, centerX, y, Paint(mutedPaint).apply { textAlign = Paint.Align.CENTER })
+            val cpP = Paint(mutedPaint).apply { textAlign = Paint.Align.CENTER }
+            canvas.drawText(ellipsizeToWidth(custom.copyLabel, cpP, crestMaxW), centerX, y, cpP)
           }
           y += 10f * scale
           y = drawBillToGrid(y, boxed = false)
         }
         "MINIMAL" -> {
           // SIMPLE: Open whitespace editorial layout, zero borders, crisp bottom rule
-          val leftEnd = drawSellerDetails(margin, y, (rightX - margin) * 0.58f, Color.parseColor("#0F172A"), Color.parseColor("#64748B"))
+          val leftEnd = drawSellerDetails(margin, y, (rightX - margin) * 0.56f, Color.parseColor("#0F172A"), Color.parseColor("#64748B"))
           val mpTitle = Paint(titlePaint).apply { textAlign = Paint.Align.RIGHT; textSize = 18f * scale }
           val mpSub = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
           val mpNum = Paint(headerPaint).apply { textAlign = Paint.Align.RIGHT }
+          val rightColMaxW = ((rightX - margin) * 0.40f).coerceAtLeast(60f)
           var ry = y + 14f * scale
-          canvas.drawText(docTitle, rightX, ry, mpTitle); ry += 14f * scale
-          canvas.drawText("# ${inv.invoiceNumber}", rightX, ry, mpNum); ry += 11f * scale
-          canvas.drawText("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", rightX, ry, mpSub); ry += 10f * scale
+          canvas.drawText(ellipsizeToWidth(docTitle, mpTitle, rightColMaxW), rightX, ry, mpTitle); ry += 14f * scale
+          canvas.drawText(ellipsizeToWidth("# ${inv.invoiceNumber}", mpNum, rightColMaxW), rightX, ry, mpNum); ry += 11f * scale
+          canvas.drawText(ellipsizeToWidth("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", mpSub, rightColMaxW), rightX, ry, mpSub); ry += 10f * scale
           if (inv.dueDateMs != null) {
             val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due Date"
-            canvas.drawText("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", rightX, ry, mpSub); ry += 10f * scale
+            canvas.drawText(ellipsizeToWidth("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", mpSub, rightColMaxW), rightX, ry, mpSub); ry += 10f * scale
           }
           y = maxOf(leftEnd, ry) + 6f * scale
           canvas.drawLine(margin, y, rightX, y, Paint().apply { color = Color.parseColor("#0F172A"); strokeWidth = 1.2f })
@@ -1719,9 +1741,14 @@ object InvoicePdfGenerator {
           val hdrH = 26f * scale
           canvas.drawRect(margin, boxTop, rightX, boxTop + hdrH, if (theme == InvoiceTheme.BILLBOOK || theme == InvoiceTheme.BILLBOOK_A5) Paint().apply { color = accent; style = Paint.Style.FILL } else headerFillPaint)
           val titleCol = if (theme == InvoiceTheme.BILLBOOK || theme == InvoiceTheme.BILLBOOK_A5) Color.WHITE else Color.parseColor("#0F172A")
-          canvas.drawText(docTitle, margin + 8f, boxTop + 17f * scale, Paint(titlePaint).apply { color = titleCol; textSize = 13f * scale })
-          if (custom.copyLabel.isNotBlank()) {
-            canvas.drawText(custom.copyLabel, rightX - 8f, boxTop + 16f * scale, Paint(mutedPaint).apply { color = titleCol; textAlign = Paint.Align.RIGHT })
+          val copyPaint = Paint(mutedPaint).apply { color = titleCol; textAlign = Paint.Align.RIGHT }
+          val copyDrawn = if (custom.copyLabel.isNotBlank()) ellipsizeToWidth(custom.copyLabel, copyPaint, (rightX - margin) * 0.36f) else ""
+          val copyW = if (copyDrawn.isNotEmpty()) copyPaint.measureText(copyDrawn) else 0f
+          val hdrTitlePaint = Paint(titlePaint).apply { color = titleCol; textSize = 13f * scale }
+          val titleMaxW = (rightX - margin - 24f - copyW).coerceAtLeast(60f)
+          canvas.drawText(ellipsizeToWidth(docTitle, hdrTitlePaint, titleMaxW), margin + 8f, boxTop + 17f * scale, hdrTitlePaint)
+          if (copyDrawn.isNotEmpty()) {
+            canvas.drawText(copyDrawn, rightX - 8f, boxTop + 16f * scale, copyPaint)
           }
           val gridTop = boxTop + hdrH
           val midX = margin + (rightX - margin) * 0.58f
@@ -1730,15 +1757,17 @@ object InvoicePdfGenerator {
           val metaLbl = Paint(mutedPaint)
           val metaVal = Paint(smallBoldPaint).apply { textAlign = Paint.Align.RIGHT }
           fun drawMeta(k: String, v: String) {
+            val kW = metaLbl.measureText(k)
+            val vMaxW = (rightX - midX - 20f - kW).coerceAtLeast(40f)
             canvas.drawText(k, midX + 8f, my, metaLbl)
-            canvas.drawText(v, rightX - 8f, my, metaVal)
+            canvas.drawText(ellipsizeToWidth(v, metaVal, vMaxW), rightX - 8f, my, metaVal)
             my += 12.5f * scale
             canvas.drawLine(midX, my - 8.5f * scale, rightX, my - 8.5f * scale, lightDividerPaint)
           }
           drawMeta("Invoice #", inv.invoiceNumber)
           drawMeta("Invoice Date", dateFmt.format(Date(inv.invoiceDateMs)))
           if (inv.dueDateMs != null) drawMeta(if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due Date", dateFmt.format(Date(inv.dueDateMs)))
-          if (inv.poNumber.isNotBlank()) drawMeta("PO / Ref #", inv.poNumber.take(18))
+          if (inv.poNumber.isNotBlank()) drawMeta("PO / Ref #", inv.poNumber)
           val gridBot = maxOf(sellerEnd + 6f * scale, my)
           canvas.drawRect(margin, boxTop, rightX, gridBot, Paint().apply { color = accent; style = Paint.Style.STROKE; strokeWidth = 0.9f })
           canvas.drawLine(midX, gridTop, midX, gridBot, Paint().apply { color = accent; strokeWidth = 0.7f })
@@ -1750,11 +1779,19 @@ object InvoicePdfGenerator {
           val barH = 30f * scale
           canvas.drawRoundRect(RectF(margin, y, rightX, y + barH), 3f, 3f, accentTintFill)
           canvas.drawRect(margin, y, margin + 4f, y + barH, Paint().apply { color = accent; style = Paint.Style.FILL })
-          canvas.drawText("${business.legalName.take(34)}  •  $docTitle", margin + 10f, y + 13f * scale, Paint(headerPaint).apply { color = accent })
+          val rightHdrP = Paint(headerPaint).apply { textAlign = Paint.Align.RIGHT }
+          val rightCopyP = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
+          val rightColMaxW = ((rightX - margin) * 0.42f).coerceAtLeast(60f)
+          val r1 = ellipsizeToWidth("#${inv.invoiceNumber}  •  ${dateFmt.format(Date(inv.invoiceDateMs))}", rightHdrP, rightColMaxW)
+          val r2 = if (custom.copyLabel.isNotBlank()) ellipsizeToWidth(custom.copyLabel, rightCopyP, rightColMaxW) else ""
+          val leftHdrP = Paint(headerPaint).apply { color = accent }
+          val left1MaxW = (rightX - margin - 26f - rightHdrP.measureText(r1)).coerceAtLeast(60f)
+          val left2MaxW = (rightX - margin - 26f - if (r2.isNotEmpty()) rightCopyP.measureText(r2) else 0f).coerceAtLeast(60f)
+          canvas.drawText(ellipsizeToWidth("${business.legalName}  •  $docTitle", leftHdrP, left1MaxW), margin + 10f, y + 13f * scale, leftHdrP)
           val bizMeta = listOfNotNull(business.gstin.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" }, business.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" }).joinToString("  •  ")
-          canvas.drawText(bizMeta, margin + 10f, y + 23f * scale, mutedPaint)
-          canvas.drawText("#${inv.invoiceNumber}  •  ${dateFmt.format(Date(inv.invoiceDateMs))}", rightX - 8f, y + 13f * scale, Paint(headerPaint).apply { textAlign = Paint.Align.RIGHT })
-          if (custom.copyLabel.isNotBlank()) canvas.drawText(custom.copyLabel, rightX - 8f, y + 23f * scale, Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT })
+          canvas.drawText(ellipsizeToWidth(bizMeta, mutedPaint, left2MaxW), margin + 10f, y + 23f * scale, mutedPaint)
+          canvas.drawText(r1, rightX - 8f, y + 13f * scale, rightHdrP)
+          if (r2.isNotEmpty()) canvas.drawText(r2, rightX - 8f, y + 23f * scale, rightCopyP)
           y += barH + 6f * scale
           y = drawBillToGrid(y, boxed = false, compact = true)
         }
@@ -1764,15 +1801,26 @@ object InvoicePdfGenerator {
           val bandH = 38f * scale
           canvas.drawRoundRect(RectF(margin, y, rightX, y + bandH), 4f, 4f, accentTintFill)
           canvas.drawRoundRect(RectF(margin, y, margin + 4.5f, y + bandH), 2f, 2f, Paint().apply { color = accent; style = Paint.Style.FILL })
-          canvas.drawText(docTitle, margin + 12f, y + 16.5f * scale, Paint(titlePaint).apply { textSize = 15f * scale })
-          if (custom.copyLabel.isNotBlank()) {
-            canvas.drawText(custom.copyLabel, margin + 12f, y + 29f * scale, mutedPaint)
-          }
-          canvas.drawText("# ${inv.invoiceNumber}", rightX - 10f, y + 14f * scale, Paint(headerPaint).apply { color = accent; textAlign = Paint.Align.RIGHT })
-          canvas.drawText("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", rightX - 10f, y + 24f * scale, Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT })
-          if (inv.dueDateMs != null) {
+          val rNumP = Paint(headerPaint).apply { color = accent; textAlign = Paint.Align.RIGHT }
+          val rSubP = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
+          val rightColMaxW = ((rightX - margin) * 0.44f).coerceAtLeast(60f)
+          val rNum = ellipsizeToWidth("# ${inv.invoiceNumber}", rNumP, rightColMaxW)
+          val rDate = ellipsizeToWidth("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", rSubP, rightColMaxW)
+          val rDue = inv.dueDateMs?.let {
             val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due Date"
-            canvas.drawText("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", rightX - 10f, y + 33f * scale, Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT })
+            ellipsizeToWidth("$dLbl: ${dateFmt.format(Date(it))}", rSubP, rightColMaxW)
+          }
+          val maxRightW = maxOf(rNumP.measureText(rNum), rSubP.measureText(rDate), rDue?.let { rSubP.measureText(it) } ?: 0f)
+          val leftMaxW = (rightX - margin - 28f - maxRightW).coerceAtLeast(60f)
+          val lTitleP = Paint(titlePaint).apply { textSize = 15f * scale }
+          canvas.drawText(ellipsizeToWidth(docTitle, lTitleP, leftMaxW), margin + 12f, y + 16.5f * scale, lTitleP)
+          if (custom.copyLabel.isNotBlank()) {
+            canvas.drawText(ellipsizeToWidth(custom.copyLabel, mutedPaint, leftMaxW), margin + 12f, y + 29f * scale, mutedPaint)
+          }
+          canvas.drawText(rNum, rightX - 10f, y + 14f * scale, rNumP)
+          canvas.drawText(rDate, rightX - 10f, y + 24f * scale, rSubP)
+          if (rDue != null) {
+            canvas.drawText(rDue, rightX - 10f, y + 33f * scale, rSubP)
           }
           y += bandH + 8f * scale
           y = drawSellerDetails(margin, y, rightX - margin - 4f, Color.parseColor("#0F172A"), Color.parseColor("#64748B")) + 6f * scale
@@ -2085,11 +2133,16 @@ object InvoicePdfGenerator {
     // Bottom Optional Custom Footer Image + Text + Page Number Bar
     if (!theme.isThermal) {
       var fy = pageH - margin - 4f * scale
+      val pageLabel = "Page $pageNumber of $totalPages • ${theme.displayName}"
+      val pageLabelMaxW = (rightX - margin) * (if (options.showKarobarFooter) 0.48f else 1f)
+      val drawnPageLabel = ellipsizeToWidth(pageLabel, mutedPaint, pageLabelMaxW)
+      val pageLabelW = mutedPaint.measureText(drawnPageLabel)
       mutedPaint.textAlign = Paint.Align.RIGHT
-      canvas.drawText("Page $pageNumber of $totalPages • ${theme.displayName}", rightX, fy, mutedPaint)
+      canvas.drawText(drawnPageLabel, rightX, fy, mutedPaint)
       mutedPaint.textAlign = Paint.Align.LEFT
       if (options.showKarobarFooter) {
-        canvas.drawText("Created free with Karobar — Free GST Billing App", margin, fy, mutedPaint)
+        val karobarMaxW = (rightX - margin - pageLabelW - 10f * scale).coerceAtLeast(40f)
+        canvas.drawText(ellipsizeToWidth("Created free with Karobar — Free GST Billing App", mutedPaint, karobarMaxW), margin, fy, mutedPaint)
       }
       fy -= 11f * scale
       canvas.drawLine(margin, fy, rightX, fy, lightDividerPaint)
@@ -2097,11 +2150,11 @@ object InvoicePdfGenerator {
       if (hasFooterText) {
         fy -= 5f * scale
         val fp = Paint(mutedPaint).apply { color = accent; textAlign = Paint.Align.CENTER; typeface = Typeface.create(baseFamily, Typeface.BOLD) }
-        canvas.drawText(custom.footerText.replace('\n', ' ').take(96), pageW / 2f, fy, fp)
+        canvas.drawText(ellipsizeToWidth(custom.footerText.replace('\n', ' '), fp, (rightX - margin - 8f * scale).coerceAtLeast(40f)), pageW / 2f, fy, fp)
         fy -= 10f * scale
       }
-      if (hasFooterImage && footerImgFile != null) {
-        val fBmp = BitmapFactory.decodeFile(footerImgFile.absolutePath)
+      if (hasFooterImage) {
+        val fBmp = footerImgFile?.let { BitmapFactory.decodeFile(it.absolutePath) }
         if (fBmp != null) {
           val outerBot = fy - 4f * scale
           val outerTop = outerBot - footerOuterH
@@ -2113,9 +2166,17 @@ object InvoicePdfGenerator {
           fBmp.recycle()
         }
       }
-    } else if (hasFooterText) {
+    } else if (hasFooterText || options.showKarobarFooter) {
       mutedPaint.textAlign = Paint.Align.CENTER
-      canvas.drawText(custom.footerText.replace('\n', ' ').take(34), pageW / 2f, (y + 12f).coerceAtMost(pageH - margin), mutedPaint)
+      val thermalMaxW = (rightX - margin).coerceAtLeast(40f)
+      var tfy = (y + 12f).coerceAtMost(pageH - margin - (if (hasFooterText && options.showKarobarFooter) 10f else 0f))
+      if (hasFooterText) {
+        canvas.drawText(ellipsizeToWidth(custom.footerText.replace('\n', ' '), mutedPaint, thermalMaxW), pageW / 2f, tfy, mutedPaint)
+        tfy += 10f
+      }
+      if (options.showKarobarFooter) {
+        canvas.drawText(ellipsizeToWidth("Created free with Karobar", mutedPaint, thermalMaxW), pageW / 2f, tfy.coerceAtMost(pageH - margin), mutedPaint)
+      }
       mutedPaint.textAlign = Paint.Align.LEFT
     }
   }

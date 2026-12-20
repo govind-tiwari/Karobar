@@ -401,7 +401,7 @@ fun SignaturePadSheet(
   var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text("Draw Business Signature", style = MaterialTheme.typography.titleLarge)
       Box(
         modifier =
@@ -521,7 +521,18 @@ fun InvoiceThemePickerSheet(
             theme.isA5 -> "A5"
             else -> "A4"
           }
-        val thumbBmp = remember(previewBiz.legalName, previewBiz.gstin, theme.id, selectedColor, thermalWidthMm) {
+        val thumbBmp = remember(
+          previewBiz.legalName,
+          previewBiz.gstin,
+          previewBiz.logoPath,
+          previewBiz.signaturePath,
+          theme.id,
+          selectedColor,
+          thermalWidthMm,
+          renderOptions,
+          invoiceWithLines?.invoice?.id,
+          party?.id,
+        ) {
           com.example.pdf.InvoicePdfGenerator.renderThemePreviewBitmap(
             business = previewBiz,
             theme = theme,
@@ -591,18 +602,24 @@ fun InvoiceThemePickerSheet(
           colors.forEach { hex ->
             val c = Color(android.graphics.Color.parseColor(hex))
             Box(
-              modifier =
-                Modifier.minimumInteractiveComponentSize()
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(48.dp)
+                .clickable { selectedColor = hex }
+                .testTag("theme_color_$hex"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Box(
+                modifier = Modifier
                   .size(32.dp)
                   .clip(CircleShape)
                   .background(c)
-                  .clickable { selectedColor = hex }
-                  .padding(2.dp)
-                  .testTag("theme_color_$hex"),
-              contentAlignment = Alignment.Center,
-            ) {
-              if (selectedColor.equals(hex, ignoreCase = true)) {
-                Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(Color.White))
+                  .padding(2.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (selectedColor.equals(hex, ignoreCase = true)) {
+                  Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(Color.White))
+                }
               }
             }
           }
@@ -614,17 +631,26 @@ fun InvoiceThemePickerSheet(
         Column(modifier = Modifier.fillMaxWidth().heightIn(max = 680.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text("Select Invoice Theme & Live Preview", style = MaterialTheme.typography.titleLarge)
           Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            InvoiceThemeLivePreviewCard(
-              business = previewBiz,
-              theme = InvoiceTheme.fromId(selectedTheme),
-              colorHex = selectedColor,
-              options = renderOptions,
-              invoiceWithLines = invoiceWithLines,
-              party = party,
-              thermalWidthMm = thermalWidthMm,
-              maxPreviewHeight = 520.dp,
-              modifier = Modifier.weight(1.3f).fillMaxHeight(),
-            )
+            Box(modifier = Modifier.weight(1.3f).fillMaxHeight()) {
+              InvoiceThemeLivePreviewCard(
+                business = previewBiz,
+                theme = InvoiceTheme.fromId(selectedTheme),
+                colorHex = selectedColor,
+                options = renderOptions,
+                invoiceWithLines = invoiceWithLines,
+                party = party,
+                thermalWidthMm = thermalWidthMm,
+                maxPreviewHeight = 520.dp,
+                modifier = Modifier.fillMaxSize(),
+              )
+              if (!isSelectedThemeAllowed) {
+                Box(
+                  modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                ) {
+                  GatedLockChip()
+                }
+              }
+            }
             Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
               Text(
               if (FeatureGate.isThemeAllowed(InvoiceTheme.LUXURY.id, entitlement)) "All Invoice Themes (${InvoiceTheme.entries.size} Unlocked)"
@@ -679,16 +705,25 @@ fun InvoiceThemePickerSheet(
           ) {
             Text("Select Invoice Theme & Preview", style = MaterialTheme.typography.titleLarge)
 
-            InvoiceThemeLivePreviewCard(
-              business = previewBiz,
-              theme = InvoiceTheme.fromId(selectedTheme),
-              colorHex = selectedColor,
-              options = renderOptions,
-              invoiceWithLines = invoiceWithLines,
-              party = party,
-              thermalWidthMm = thermalWidthMm,
-              maxPreviewHeight = mobilePreviewMaxH,
-            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+              InvoiceThemeLivePreviewCard(
+                business = previewBiz,
+                theme = InvoiceTheme.fromId(selectedTheme),
+                colorHex = selectedColor,
+                options = renderOptions,
+                invoiceWithLines = invoiceWithLines,
+                party = party,
+                thermalWidthMm = thermalWidthMm,
+                maxPreviewHeight = mobilePreviewMaxH,
+              )
+              if (!isSelectedThemeAllowed) {
+                Box(
+                  modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                ) {
+                  GatedLockChip()
+                }
+              }
+            }
 
             Text(
               if (FeatureGate.isThemeAllowed(InvoiceTheme.LUXURY.id, entitlement)) "All Invoice Themes (${InvoiceTheme.entries.size} Unlocked)"

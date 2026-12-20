@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceWithLines
@@ -103,8 +104,14 @@ fun LoyaltyDashboardScreen(
                   onCheckedChange = { onUpdateLoyalty(it, business.loyaltyPointsPer100Rs) },
                 )
               }
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Earn Rate: ${business.loyaltyPointsPer100Rs} pts per ₹100", style = MaterialTheme.typography.bodyMedium)
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                  "Earn Rate: ${business.loyaltyPointsPer100Rs} pts per ₹100",
+                  style = MaterialTheme.typography.bodyMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                   OutlinedButton(onClick = { onUpdateLoyalty(business.loyaltyEnabled, (business.loyaltyPointsPer100Rs - 1).coerceAtLeast(1)) }) { Text("-") }
                   OutlinedButton(onClick = { onUpdateLoyalty(business.loyaltyEnabled, (business.loyaltyPointsPer100Rs + 1).coerceAtMost(20)) }) { Text("+") }
@@ -149,12 +156,16 @@ fun LoyaltyDashboardScreen(
             onClick = { onOpenPartyDetail(row.party.id) },
             modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
           ) {
-            Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+              Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
                 PartyAvatarBadge(name = row.party.name, size = 32.dp)
-                Column {
-                  Text(row.party.name, style = MaterialTheme.typography.titleSmall)
-                  Text(row.party.phone.ifBlank { row.party.stateName }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(row.party.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(row.party.phone.ifBlank { row.party.stateName }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
               }
               StatusPill(

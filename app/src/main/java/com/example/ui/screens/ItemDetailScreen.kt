@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -315,14 +316,16 @@ fun ItemDetailScreen(
             if (item.itemType == "PRODUCT") {
               Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                StatusPill(
-                  text = "Current Stock: ${GstCalculator.formatQty(item.stockQtyMilli)} ${item.unit}",
-                  containerColor = if (isLowStock) ledgerColors.payContainer else ledgerColors.collectContainer,
-                  contentColor = if (isLowStock) ledgerColors.onPayContainer else ledgerColors.onCollectContainer,
-                )
+                Box(modifier = Modifier.weight(1f)) {
+                  StatusPill(
+                    text = "Current Stock: ${GstCalculator.formatQty(item.stockQtyMilli)} ${item.unit}",
+                    containerColor = if (isLowStock) ledgerColors.payContainer else ledgerColors.collectContainer,
+                    contentColor = if (isLowStock) ledgerColors.onPayContainer else ledgerColors.onCollectContainer,
+                  )
+                }
                 OutlinedButton(
                   onClick = { showAdjustDialog = true },
                   shape = RoundedCornerShape(8.dp),
@@ -330,7 +333,7 @@ fun ItemDetailScreen(
                 ) {
                   Icon(Icons.Filled.Inventory2, contentDescription = null)
                   Spacer(modifier = Modifier.width(4.dp))
-                  Text(strings.adjustStockLabel)
+                  Text(strings.adjustStockLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
               }
             }
@@ -432,7 +435,15 @@ fun ItemDetailScreen(
                   }
                   Row {
                     if (onEditVariant != null) {
-                      IconButton(onClick = { editingVariant = v }) {
+                      IconButton(
+                        onClick = {
+                          if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS, entitlement)) {
+                            onRequestUpgrade?.invoke(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS)
+                          } else {
+                            editingVariant = v
+                          }
+                        },
+                      ) {
                         Icon(Icons.Filled.Edit, contentDescription = "Edit Variant")
                       }
                     }
@@ -492,7 +503,15 @@ fun ItemDetailScreen(
                   }
                   Row {
                     if (onSaveBatch != null) {
-                      IconButton(onClick = { editingBatch = b }) {
+                      IconButton(
+                        onClick = {
+                          if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS, entitlement)) {
+                            onRequestUpgrade?.invoke(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS)
+                          } else {
+                            editingBatch = b
+                          }
+                        },
+                      ) {
                         Icon(Icons.Filled.Edit, contentDescription = "Edit Batch")
                       }
                     }

@@ -479,6 +479,9 @@ interface LekhaDao {
   @Query("SELECT * FROM item_batches WHERE businessId = :businessId AND syncStatus != 'SYNCED'")
   suspend fun getDirtyItemBatchesForBusiness(businessId: String): List<ItemBatchEntity>
 
+  @Query("SELECT * FROM item_batches WHERE businessId = :businessId AND deleted = 0 ORDER BY CASE WHEN expiryMs IS NULL THEN 1 ELSE 0 END ASC, expiryMs ASC, batchNo ASC")
+  suspend fun getActiveBatchesForBusiness(businessId: String): List<ItemBatchEntity>
+
   @Upsert
   suspend fun upsertItemBatch(batch: ItemBatchEntity)
 
@@ -1198,8 +1201,10 @@ interface LekhaDao {
       allowNegativeStock = business?.allowNegativeStock == true,
       now = now,
     )
-    // Restore linked payments that were soft-deleted during cancellation
-    val linkedPayments = getPaymentsForInvoice(invoiceId).filter { it.deleted }
+    // Restore only linked payments that were soft-deleted alongside this invoice
+    val linkedPayments = getPaymentsForInvoice(invoiceId).filter { pay ->
+      pay.deleted && kotlin.math.abs(pay.clientUpdatedAtMs - inv.clientUpdatedAtMs) <= 5_000L
+    }
     for (pay in linkedPayments) {
       val restoredPay =
         pay.copy(
@@ -1458,6 +1463,9 @@ interface LekhaDao {
     }
   }
 
+  @Query("UPDATE cash_bank_txns SET deleted = 1, syncStatus = 'PENDING_UPSERT', clientUpdatedAtMs = :nowMs WHERE voucherId = :voucherId AND txnType = 'EXPENSE' AND deleted = 0")
+  suspend fun softDeleteCashBankTxnsForExpense(voucherId: String, nowMs: Long)
+
   @Transaction
   suspend fun updateExpenseAtomically(oldExpense: ExpenseEntity, updatedExpense: ExpenseEntity) {
     val now = System.currentTimeMillis()
@@ -1472,6 +1480,7 @@ interface LekhaDao {
         )
       }
     }
+    softDeleteCashBankTxnsForExpense(oldExpense.id, now)
     val next = updatedExpense.copy(syncStatus = SyncStatus.PENDING_UPSERT, clientUpdatedAtMs = now)
     upsertExpense(next)
     if (next.accountId.isNotBlank()) {
@@ -1479,6 +1488,21 @@ interface LekhaDao {
         upsertBankAccount(
           newAcc.copy(
             currentBalancePaise = newAcc.currentBalancePaise - next.amountPaise,
+            syncStatus = SyncStatus.PENDING_UPSERT,
+            clientUpdatedAtMs = now,
+          )
+        )
+        upsertCashBankTxn(
+          CashBankTxnEntity(
+            id = newId(),
+            userId = next.userId,
+            businessId = next.businessId,
+            accountId = newAcc.id,
+            txnType = "EXPENSE",
+            amountPaise = next.amountPaise,
+            voucherId = next.id,
+            notes = "${next.categoryName}: ${next.notes}".take(200),
+            txnDateMs = next.expenseDateMs,
             syncStatus = SyncStatus.PENDING_UPSERT,
             clientUpdatedAtMs = now,
           )

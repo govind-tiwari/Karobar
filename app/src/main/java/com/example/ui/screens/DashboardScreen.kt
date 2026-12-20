@@ -88,6 +88,7 @@ import com.example.data.local.InvoiceWithLines
 import com.example.data.local.PartyEntity
 import com.example.domain.GstCalculator
 import com.example.pdf.InvoicePdfGenerator
+import com.example.pdf.InvoiceRenderOptions
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.DailySalePoint
@@ -140,6 +141,8 @@ fun DashboardScreen(
   dueChequesTodayCount: Int = 0,
   dueRemindersCount: Int = 0,
   onMarkReminded: (String) -> Unit = {},
+  showKarobarFooter: Boolean = false,
+  onPdfShared: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -260,14 +263,14 @@ fun DashboardScreen(
                 tourStep = 0
                 showQuickTour = true
               },
-              modifier = Modifier.size(40.dp).testTag("dashboard_quick_tour_btn"),
+              modifier = Modifier.size(48.dp).testTag("dashboard_quick_tour_btn"),
             ) {
               Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = strings.quickTourLabel)
             }
             val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount
             IconButton(
               onClick = { showAlertsDialog = true },
-              modifier = Modifier.size(40.dp).testTag("dashboard_alerts_bell_btn"),
+              modifier = Modifier.size(48.dp).testTag("dashboard_alerts_bell_btn"),
             ) {
               if (totalAlerts > 0) {
                 BadgedBox(badge = { Badge { Text(totalAlerts.toString()) } }) {
@@ -419,8 +422,8 @@ fun DashboardScreen(
                 modifier = Modifier.weight(1f),
               ) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                  Text(strings.monthPurchases, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                  Text(GstCalculator.formatInr(metrics.monthPurchasesPaise), style = TabularMoneyMedium, maxLines = 1)
+                  Text(strings.monthPurchases, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                  Text(GstCalculator.formatInr(metrics.monthPurchasesPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
               }
               Surface(
@@ -429,8 +432,8 @@ fun DashboardScreen(
                 modifier = Modifier.weight(1f),
               ) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                  Text(strings.monthExpenses, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                  Text(GstCalculator.formatInr(metrics.monthExpensesPaise), style = TabularMoneyMedium, maxLines = 1)
+                  Text(strings.monthExpenses, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                  Text(GstCalculator.formatInr(metrics.monthExpensesPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
               }
               Surface(
@@ -439,8 +442,8 @@ fun DashboardScreen(
                 modifier = Modifier.weight(1f),
               ) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                  Text(strings.netGstLiability, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                  Text(GstCalculator.formatInr(metrics.monthGstPaise), style = TabularMoneyMedium, maxLines = 1)
+                  Text(strings.netGstLiability, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                  Text(GstCalculator.formatInr(metrics.monthGstPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
               }
             }
@@ -751,7 +754,14 @@ fun DashboardScreen(
               }
               IconButton(
                 onClick = {
-                  InvoicePdfGenerator.generateAndShareInvoice(context, activeBusiness, invParty, item)
+                  InvoicePdfGenerator.generateAndShareInvoice(
+                    context = context,
+                    business = activeBusiness,
+                    party = invParty,
+                    invoiceWithLines = item,
+                    options = InvoiceRenderOptions(showKarobarFooter = showKarobarFooter),
+                  )
+                  onPdfShared?.invoke()
                 },
                 modifier = Modifier.testTag("dash_pdf_${inv.invoiceNumber}"),
               ) {

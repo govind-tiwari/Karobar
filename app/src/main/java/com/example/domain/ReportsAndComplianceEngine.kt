@@ -5,6 +5,7 @@ import com.example.data.local.BusinessEntity
 import com.example.data.local.CashBankTxnEntity
 import com.example.data.local.ExpenseEntity
 import com.example.data.local.InvoiceWithLines
+import com.example.data.local.ItemBatchEntity
 import com.example.data.local.ItemEntity
 import com.example.data.local.PartyEntity
 import com.example.data.local.PaymentEntity
@@ -1218,23 +1219,44 @@ object ReportsAndComplianceEngine {
   fun computeBatchExpiryReport(
     items: List<ItemEntity>,
     nowMs: Long = System.currentTimeMillis(),
+    batches: List<ItemBatchEntity> = emptyList(),
   ): List<BatchExpiryRow> {
-    return items
-      .filter { !it.deleted && it.itemType == "PRODUCT" && it.expiryMs != null }
-      .map { item ->
-        val exp = item.expiryMs!!
-        val daysRem = (exp - nowMs) / 86_400_000L
-        BatchExpiryRow(
-          itemId = item.id,
-          itemName = item.name,
-          batchNo = item.batchNo.ifBlank { "DEFAULT" },
-          stockQtyMilli = item.stockQtyMilli,
-          unit = item.unit,
-          expiryMs = exp,
-          daysRemaining = daysRem,
-        )
-      }
-      .sortedBy { it.daysRemaining }
+    val activeItems = items.filter { !it.deleted && it.itemType == "PRODUCT" }
+    val itemsById = activeItems.associateBy { it.id }
+    val rows = mutableListOf<BatchExpiryRow>()
+    val itemsWithBatches = mutableSetOf<String>()
+
+    for (batch in batches) {
+      if (batch.deleted) continue
+      val exp = batch.expiryMs ?: continue
+      val item = itemsById[batch.itemId] ?: continue
+      itemsWithBatches += item.id
+      rows += BatchExpiryRow(
+        itemId = item.id,
+        itemName = item.name,
+        batchNo = batch.batchNo.ifBlank { "DEFAULT" },
+        stockQtyMilli = batch.qtyMilli,
+        unit = item.unit,
+        expiryMs = exp,
+        daysRemaining = (exp - nowMs) / 86_400_000L,
+      )
+    }
+
+    for (item in activeItems) {
+      if (item.id in itemsWithBatches) continue
+      val exp = item.expiryMs ?: continue
+      rows += BatchExpiryRow(
+        itemId = item.id,
+        itemName = item.name,
+        batchNo = item.batchNo.ifBlank { "DEFAULT" },
+        stockQtyMilli = item.stockQtyMilli,
+        unit = item.unit,
+        expiryMs = exp,
+        daysRemaining = (exp - nowMs) / 86_400_000L,
+      )
+    }
+
+    return rows.sortedBy { it.daysRemaining }
   }
 
   fun computeRateList(items: List<ItemEntity>): List<RateListRow> {
@@ -1512,15 +1534,22 @@ object ReportsAndComplianceEngine {
     val bookPurchases = vouchers.filter {
       !it.invoice.deleted && it.invoice.status != "CANCELLED" && it.invoice.voucherType == VoucherType.PURCHASE.code
     }
-    val bookByKey = bookPurchases.associateBy { it.invoice.invoiceNumber.trim().uppercase() }
-    val matchedBookKeys = mutableSetOf<String>()
+    val bookByGstinAndNo = mutableMapOf<Pair<String, String>, InvoiceWithLines>()
+    val bookByNo = mutableMapOf<String, MutableList<InvoiceWithLines>>()
+    for (iw in bookPurchases) {
+      val normGstin = iw.invoice.partyGstin.trim().uppercase()
+      val normNo = iw.invoice.invoiceNumber.trim().uppercase()
+      if (normGstin.isNotBlank()) bookByGstinAndNo[normGstin to normNo] = iw
+      bookByNo.getOrPut(normNo) { mutableListOf() } += iw
+    }
+    val matchedBookIds = mutableSetOf<String>()
     val result = mutableListOf<Gstr2bMatchRow>()
 
     csvText.lineSequence()
       .map { it.trim() }
       .filter { it.isNotBlank() }
       .forEachIndexed { idx, line ->
-        val cols = line.split(",").map { it.trim().trim('"') }
+        val cols = splitCsvLine(line).map { it.trim() }
         if (idx == 0 && (cols.firstOrNull()?.contains("invoice", true) == true || cols.firstOrNull()?.contains("bill", true) == true)) {
           return@forEachIndexed
         }
@@ -1529,12 +1558,18 @@ object ReportsAndComplianceEngine {
         val gstin = cols.getOrNull(1).orEmpty().uppercase()
         val sName = cols.getOrNull(2).orEmpty().ifBlank { gstin }
         val portalPaise = GstCalculator.parseRupeesToPaise(cols.getOrNull(3).orEmpty())
-        val key = invNo.uppercase()
-        val match = bookByKey[key]
+        val normNo = invNo.uppercase()
+        val match =
+          if (gstin.isNotBlank()) {
+            bookByGstinAndNo[gstin to normNo]
+              ?: bookByNo[normNo]?.firstOrNull { it.invoice.id !in matchedBookIds && it.invoice.partyGstin.isBlank() }
+          } else {
+            bookByNo[normNo]?.firstOrNull { it.invoice.id !in matchedBookIds }
+          }
         if (match == null) {
           result += Gstr2bMatchRow(invNo, gstin, sName, 0L, portalPaise, "MISSING_IN_BOOKS")
         } else {
-          matchedBookKeys += key
+          matchedBookIds += match.invoice.id
           val diff = kotlin.math.abs(match.invoice.grandTotalPaise - portalPaise)
           val st = if (diff <= 100L) "MATCHED" else "AMOUNT_MISMATCH"
           result += Gstr2bMatchRow(match.invoice.invoiceNumber, gstin.ifBlank { match.invoice.partyGstin }, match.invoice.partyName, match.invoice.grandTotalPaise, portalPaise, st)
@@ -1542,11 +1577,36 @@ object ReportsAndComplianceEngine {
       }
 
     bookPurchases.forEach { iw ->
-      val key = iw.invoice.invoiceNumber.trim().uppercase()
-      if (key !in matchedBookKeys) {
+      if (iw.invoice.id !in matchedBookIds) {
         result += Gstr2bMatchRow(iw.invoice.invoiceNumber, iw.invoice.partyGstin, iw.invoice.partyName, iw.invoice.grandTotalPaise, 0L, "MISSING_IN_2B")
       }
     }
     return result
+  }
+
+  private fun splitCsvLine(line: String): List<String> {
+    val res = mutableListOf<String>()
+    val cur = StringBuilder()
+    var inQuotes = false
+    var i = 0
+    while (i < line.length) {
+      val ch = line[i]
+      if (ch == '"') {
+        if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+          cur.append('"')
+          i++
+        } else {
+          inQuotes = !inQuotes
+        }
+      } else if (ch == ',' && !inQuotes) {
+        res += cur.toString()
+        cur.clear()
+      } else {
+        cur.append(ch)
+      }
+      i++
+    }
+    res += cur.toString()
+    return res
   }
 }

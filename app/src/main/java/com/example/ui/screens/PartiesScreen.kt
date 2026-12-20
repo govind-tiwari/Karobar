@@ -478,7 +478,7 @@ fun PartiesScreen(
       onDismissRequest = { showSortSheet = false },
       shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
-      Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Filter by Category & Sort", style = MaterialTheme.typography.titleLarge)
         if (partyCategories.isNotEmpty()) {
           Text("Party Category", style = MaterialTheme.typography.labelMedium)
@@ -549,7 +549,7 @@ fun PartiesScreen(
     val selected = remember(deviceContacts) { mutableStateListOf<DeviceContactEntry>() }
     ModalBottomSheet(onDismissRequest = { showContactsSheet = false }) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text("Import Phone Contacts (${deviceContacts.size})", style = MaterialTheme.typography.titleLarge)
@@ -694,9 +694,10 @@ fun PartyEditorBottomSheet(
 
   val customFields = remember(existing) {
     mutableStateListOf<Pair<String, String>>().apply {
-      if (!existing?.customFieldsJson.isNullOrBlank()) {
+      val json = existing?.customFieldsJson
+      if (!json.isNullOrBlank()) {
         runCatching {
-          val obj = JSONObject(existing!!.customFieldsJson)
+          val obj = JSONObject(json)
           obj.keys().forEach { k -> add(k to obj.optString(k)) }
         }
       }
@@ -823,9 +824,10 @@ fun PartyEditorBottomSheet(
           label = { Text("Party GSTIN (Optional)") },
           isError = gstin.isNotBlank() && !IndianStates.isValidGstin(gstin),
           supportingText = {
+            val statusMsg = gstinStatus
             when {
               gstin.isNotBlank() && !IndianStates.isValidGstin(gstin) -> Text("Invalid 15-character GSTIN format")
-              gstinStatus != null -> Text(gstinStatus!!)
+              statusMsg != null -> Text(statusMsg)
             }
           },
           keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
@@ -944,14 +946,20 @@ fun PartyEditorBottomSheet(
       // Birthday / Anniversary Date Picker
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
           Icon(Icons.Filled.Cake, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
           Text(
             text = dobMs?.let { "DOB / Anniversary: ${dateFmt.format(Date(it))}" } ?: "Birthday / Anniversary (Optional)",
             style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
         Row {

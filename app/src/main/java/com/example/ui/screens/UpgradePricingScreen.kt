@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,9 +114,20 @@ fun UpgradePricingScreen(
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
-  var selectedCycle by remember { mutableStateOf(BillingCycle.ANNUAL) }
-  var showComparison by remember { mutableStateOf(false) }
-  var checkoutOffer by remember { mutableStateOf<PlanOffer?>(null) }
+  var selectedCycleId by rememberSaveable { mutableStateOf(BillingCycle.ANNUAL.id) }
+  val selectedCycle = BillingCycle.fromId(selectedCycleId)
+  var showComparison by rememberSaveable { mutableStateOf(false) }
+  var checkoutTierName by rememberSaveable { mutableStateOf<String?>(null) }
+  var checkoutCycleId by rememberSaveable { mutableStateOf<String?>(null) }
+  val checkoutOffer = if (checkoutTierName != null && checkoutCycleId != null) {
+    KarobarPricingCatalog.offerFor(PlanTier.fromCode(checkoutTierName), BillingCycle.fromId(checkoutCycleId))
+  } else {
+    null
+  }
+  val setCheckoutOffer: (PlanOffer?) -> Unit = { offer ->
+    checkoutTierName = offer?.tier?.name
+    checkoutCycleId = offer?.cycle?.id
+  }
   val activeTier = entitlement.effectiveTier()
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
 
@@ -249,26 +262,26 @@ fun UpgradePricingScreen(
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusPill("FOUNDER OFFER", ledgerColors.gstBadge, MaterialTheme.colorScheme.onPrimary)
                 Text(
-                  "First 500 Businesses Only",
+                  "Limited Founder Offer",
                   style = MaterialTheme.typography.labelMedium,
                   color = ledgerColors.onGstContainer,
                 )
               }
               Text(
-                "Lock Year 1 at ₹99 (Plus) or ₹299 (Business) — one-time UPI payment, no autopay trap.",
+                "Lock Year 1 at ₹99 (Plus) or ₹299 (Business) — one-time payment (UPI, Card, NetBanking or Wallet), no autopay.",
                 style = MaterialTheme.typography.bodySmall,
                 color = ledgerColors.onGstContainer,
               )
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                  onClick = { checkoutOffer = KarobarPricingCatalog.plusFounder },
+                  onClick = { setCheckoutOffer(KarobarPricingCatalog.plusFounder) },
                   shape = RoundedCornerShape(10.dp),
                   modifier = Modifier.weight(1f).testTag("founder_plus_btn"),
                 ) {
                   Text("Plus ₹99 Yr 1", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
-                  onClick = { checkoutOffer = KarobarPricingCatalog.businessFounder },
+                  onClick = { setCheckoutOffer(KarobarPricingCatalog.businessFounder) },
                   shape = RoundedCornerShape(10.dp),
                   modifier = Modifier.weight(1f).testTag("founder_biz_btn"),
                 ) {
@@ -290,11 +303,11 @@ fun UpgradePricingScreen(
           listOf(
             BillingCycle.MONTHLY to "Monthly",
             BillingCycle.ANNUAL to "Annual (Best)",
-            BillingCycle.THREE_YEAR to "3 Years (Save ₹498)",
+            BillingCycle.THREE_YEAR to "3 Years (Save up to ₹498)",
           ).forEach { (cycle, label) ->
             FilterChip(
               selected = selectedCycle == cycle,
-              onClick = { selectedCycle = cycle },
+              onClick = { selectedCycleId = cycle.id },
               label = { Text(label, maxLines = 1, softWrap = false) },
               modifier = Modifier.testTag("billing_cycle_${cycle.id}"),
             )
@@ -350,16 +363,16 @@ fun UpgradePricingScreen(
             "All 21 reports, Excel, Tally XML, GSTR-2B & CA Pack ZIP",
           ),
           ctaLabel = when {
-            activeTier == PlanTier.PLUS && entitlement.isPaidPlanActive() -> "Renew / Extend Plus (UPI)"
+            activeTier == PlanTier.PLUS && entitlement.isPaidPlanActive() -> "Renew / Extend Plus"
             canTrial -> "Start 14-Day Free Trial (No Card)"
-            else -> "Unlock Plus — ₹${plusOffer.amountInr} via UPI"
+            else -> "Unlock Plus — ₹${plusOffer.amountInr}"
           },
           ctaEnabled = true,
           onCta = {
-            if (canTrial) onStartTrial() else checkoutOffer = plusOffer
+            if (canTrial) onStartTrial() else setCheckoutOffer(plusOffer)
           },
-          secondaryLabel = if (canTrial) "Pay Now — ₹${plusOffer.amountInr} via UPI" else null,
-          onSecondary = if (canTrial) { { checkoutOffer = plusOffer } } else null,
+          secondaryLabel = if (canTrial) "Pay Now — ₹${plusOffer.amountInr}" else null,
+          onSecondary = if (canTrial) { { setCheckoutOffer(plusOffer) } } else null,
           modifier = Modifier.widthIn(max = 720.dp).testTag("plan_card_PLUS"),
         )
       }
@@ -385,12 +398,12 @@ fun UpgradePricingScreen(
             "Priority WhatsApp onboarding & support (+91 99343 09053)",
           ),
           ctaLabel = if (activeTier == PlanTier.BUSINESS && entitlement.isPaidPlanActive()) {
-            "Renew / Extend Business (UPI)"
+            "Renew / Extend Business"
           } else {
-            "Unlock Business — ₹${bizOffer.amountInr} via UPI"
+            "Unlock Business — ₹${bizOffer.amountInr}"
           },
           ctaEnabled = true,
-          onCta = { checkoutOffer = bizOffer },
+          onCta = { setCheckoutOffer(bizOffer) },
           modifier = Modifier.widthIn(max = 720.dp).testTag("plan_card_BUSINESS"),
         )
       }
@@ -451,7 +464,7 @@ fun UpgradePricingScreen(
                 Triple("PDF Themes", "3 Core", "All 11 / All 11"),
                 Triple("Karobar PDF Footer", "Shown", "Removed / Removed"),
                 Triple("Terms Templates", "1 + 1", "Up to 10 / 10"),
-                Triple("Auto Cloud Sync", "Manual JSON", "Auto / Multi-staff"),
+                Triple("Auto Cloud Sync", "Limited / Local", "Auto / Multi-staff"),
                 Triple("Reports", "5 Core", "All 21 / All 21"),
                 Triple("Staff, Payroll & Godowns", "—", "— / Included"),
               ).forEach { (feat, freeCol, paidCol) ->
@@ -552,7 +565,7 @@ fun UpgradePricingScreen(
       onRecheck = onRecheckPayment,
       onDismiss = {
         onDismissCheckout()
-        checkoutOffer = null
+        setCheckoutOffer(null)
       },
       onShowMessage = onShowMessage,
     )
@@ -724,6 +737,7 @@ private fun CashfreeCheckoutSheet(
       modifier = Modifier
         .fillMaxWidth()
         .navigationBarsPadding()
+        .imePadding()
         .padding(horizontal = 20.dp, vertical = 10.dp)
         .testTag("cashfree_checkout_sheet"),
       verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -70,6 +71,7 @@ fun UpgradePromptSheet(
       modifier = Modifier
         .fillMaxWidth()
         .navigationBarsPadding()
+        .imePadding()
         .padding(horizontal = 20.dp, vertical = 8.dp)
         .testTag("upgrade_prompt_sheet"),
       verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -165,6 +167,7 @@ fun UpgradePromptSheet(
         )
       }
 
+      val priceSuffix = offer?.let { " — ₹${it.amountInr}/yr" }.orEmpty()
       if (canTryTrial) {
         Button(
           onClick = {
@@ -184,7 +187,7 @@ fun UpgradePromptSheet(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().testTag("upgrade_sheet_view_plans_btn"),
         ) {
-          Text("View Plans — ₹${offer?.amountInr ?: 299}/yr", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+          Text("View Plans$priceSuffix", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
       } else {
         Button(
@@ -195,7 +198,7 @@ fun UpgradePromptSheet(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().testTag("upgrade_sheet_view_plans_btn"),
         ) {
-          Text("Upgrade to ${neededTier.displayName} — ₹${offer?.amountInr ?: 299}/yr", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+          Text("Upgrade to ${neededTier.displayName}$priceSuffix", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
       }
 

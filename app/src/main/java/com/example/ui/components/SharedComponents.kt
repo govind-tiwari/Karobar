@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -379,11 +380,11 @@ fun ActionTileRow(
   val isRowSwitch = checked != null && onCheckedChange != null && onClick == null
   val rowInteractionMod =
     when {
-      isRowSwitch ->
+      checked != null && onCheckedChange != null && onClick == null ->
         Modifier.toggleable(
-          value = checked!!,
+          value = checked,
           role = Role.Switch,
-          onValueChange = onCheckedChange!!,
+          onValueChange = onCheckedChange,
         )
       onClick != null -> Modifier.clickable(onClick = onClick)
       else -> Modifier
@@ -427,8 +428,8 @@ fun ActionTileRow(
         )
       }
       when {
-        isRowSwitch -> {
-          Switch(checked = checked!!, onCheckedChange = null)
+        checked != null && onCheckedChange != null && onClick == null -> {
+          Switch(checked = checked, onCheckedChange = null)
         }
         checked != null && onCheckedChange != null -> {
           Switch(checked = checked, onCheckedChange = onCheckedChange)
@@ -571,7 +572,7 @@ fun IndianStatePicker(
       shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp),
       ) {
         Text("Select State / UT (Place of Supply)", style = MaterialTheme.typography.titleLarge)
         Spacer(modifier = Modifier.height(10.dp))

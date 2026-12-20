@@ -221,15 +221,23 @@ class CloudSyncWorker(
   override suspend fun doWork(): Result {
     val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
     return try {
+      val prefs = UserPreferences(applicationContext)
       val dao = LekhaDatabase.getInstance(applicationContext).lekhaDao()
       val dbId = applicationContext.getString(R.string.firestore_database_id)
       val firestore =
         if (dbId.isNotBlank() && dbId != "(default)") FirebaseFirestore.getInstance(dbId)
         else FirebaseFirestore.getInstance()
       val repo = FirestoreSyncRepository(firestore, dao)
+      repo.fetchEntitlement(uid).getOrNull()?.let { remote ->
+        prefs.applyRemoteEntitlement(remote)
+      }
+      val ent = prefs.entitlementState.first()
+      if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.AUTO_CLOUD_SYNC, ent)) {
+        return Result.success()
+      }
       val res = repo.syncBidirectional(uid)
       if (res.isSuccess) {
-        UserPreferences(applicationContext).setLastSyncMs(uid, res.getOrThrow().syncedAtMs)
+        prefs.setLastSyncMs(uid, res.getOrThrow().syncedAtMs)
         Result.success()
       } else {
         Result.retry()

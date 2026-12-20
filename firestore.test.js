@@ -713,3 +713,296 @@ test("Multi-phone staff sync: invite redemption, verified-email check, cashier R
   await assertFails(bobAliceBiz.get());
 });
 
+function makeBizData(userId, overrides = {}) {
+  const ts = validPastDate();
+  return {
+    userId,
+    legalName: "Asha Enterprises",
+    gstRegistered: false,
+    stateCode: "27",
+    stateName: "Maharashtra",
+    invoicePrefix: "LB-",
+    nextInvoiceNumber: 1,
+    deleted: false,
+    clientUpdatedAtMs: Date.now(),
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function makePartyData(userId, businessId, overrides = {}) {
+  const ts = validPastDate();
+  return {
+    userId,
+    businessId,
+    name: "Sharma Retail",
+    partyType: "CUSTOMER",
+    stateCode: "27",
+    stateName: "Maharashtra",
+    openingBalancePaise: 0,
+    creditLimitPaise: 0,
+    deleted: false,
+    clientUpdatedAtMs: Date.now(),
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+async function seedEntitlement(userId, data) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("entitlements").doc(userId).set(data);
+  });
+}
+
+async function seedBusinessAndParty(userId, bizId = BIZ_ID, partyId = PARTY_ID) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const bizRef = db.collection("users").doc(userId).collection("businesses").doc(bizId);
+    await bizRef.set(makeBizData(userId));
+    await bizRef.collection("parties").doc(partyId).set(makePartyData(userId, bizId));
+  });
+}
+
+test("Entitlements: owner read-only, non-owner denied, all client writes denied", async () => {
+  await seedEntitlement(ALICE_UID, {
+    planTier: "PLUS",
+    billingCycle: "ANNUAL",
+    expiresAtMs: Date.now() + 86_400_000,
+    trialUsed: true,
+    trialEndsAtMs: 0,
+    founderUsed: false,
+    referralBonusDays: 0,
+    referralCount: 0,
+    billingEnforcementEnabled: true,
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Read access
+  await assertFails(unauthDb.collection("entitlements").doc(ALICE_UID).get());
+  await assertSucceeds(aliceDb.collection("entitlements").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("entitlements").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("entitlements").get());
+  await assertFails(bobDb.collection("entitlements").get());
+
+  // Writes strictly denied for owner, non-owner, and unauthenticated
+  await assertFails(
+    aliceDb.collection("entitlements").doc(ALICE_UID).update({ planTier: "BUSINESS", expiresAtMs: 0 })
+  );
+  await assertFails(
+    aliceDb.collection("entitlements").doc(ALICE_UID).set({
+      planTier: "BUSINESS",
+      expiresAtMs: 0,
+      billingEnforcementEnabled: false,
+    })
+  );
+  await assertFails(aliceDb.collection("entitlements").doc(ALICE_UID).delete());
+  await assertFails(
+    bobDb.collection("entitlements").doc(BOB_UID).set({
+      planTier: "BUSINESS",
+      expiresAtMs: 0,
+      billingEnforcementEnabled: false,
+    })
+  );
+  await assertFails(bobDb.collection("entitlements").doc(ALICE_UID).delete());
+  await assertFails(
+    unauthDb.collection("entitlements").doc(ALICE_UID).set({ planTier: "BUSINESS" })
+  );
+});
+
+test("paymentOrders: strictly server-only (all client reads and writes denied)", async () => {
+  const orderId = "order_test_001";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("paymentOrders").doc(orderId).set({
+      orderId,
+      uid: ALICE_UID,
+      planTier: "PLUS",
+      billingCycle: "ANNUAL",
+      expectedAmountInr: 299,
+      durationDays: 365,
+      status: "ACTIVE",
+      fulfilled: false,
+      createdAtMs: Date.now(),
+    });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  for (const db of [unauthDb, aliceDb, bobDb]) {
+    const orderRef = db.collection("paymentOrders").doc(orderId);
+    await assertFails(orderRef.get());
+    await assertFails(db.collection("paymentOrders").get());
+    await assertFails(orderRef.update({ status: "PAID", fulfilled: true }));
+    await assertFails(orderRef.delete());
+    await assertFails(
+      db.collection("paymentOrders").doc("order_forged").set({
+        orderId: "order_forged",
+        uid: ALICE_UID,
+        planTier: "BUSINESS",
+        status: "PAID",
+        fulfilled: true,
+      })
+    );
+  }
+});
+
+test("canSyncCloud: allows missing entitlement, disabled enforcement, active paid, lifetime paid, and active trial", async () => {
+  const now = Date.now();
+  const future = now + 86_400_000;
+  const past = now - 86_400_000;
+
+  // 1. No entitlement doc -> allowed
+  const db1 = testEnv.authenticatedContext("u_no_ent").firestore();
+  await assertSucceeds(
+    db1.collection("users").doc("u_no_ent").collection("businesses").doc(BIZ_ID).set(makeBizData("u_no_ent"))
+  );
+
+  // 2. billingEnforcementEnabled: false -> allowed even on FREE with expired trial
+  await seedEntitlement("u_disabled", {
+    planTier: "FREE",
+    expiresAtMs: 0,
+    trialEndsAtMs: past,
+    billingEnforcementEnabled: false,
+  });
+  const db2 = testEnv.authenticatedContext("u_disabled").firestore();
+  await assertSucceeds(
+    db2.collection("users").doc("u_disabled").collection("businesses").doc(BIZ_ID).set(makeBizData("u_disabled"))
+  );
+
+  // 3. Active PLUS (expiresAtMs > now) -> allowed
+  await seedEntitlement("u_plus_active", {
+    planTier: "PLUS",
+    expiresAtMs: future,
+    trialEndsAtMs: 0,
+    billingEnforcementEnabled: true,
+  });
+  const db3 = testEnv.authenticatedContext("u_plus_active").firestore();
+  await assertSucceeds(
+    db3.collection("users").doc("u_plus_active").collection("businesses").doc(BIZ_ID).set(makeBizData("u_plus_active"))
+  );
+
+  // 4. Active BUSINESS (expiresAtMs > now) -> allowed
+  await seedEntitlement("u_biz_active", {
+    planTier: "BUSINESS",
+    expiresAtMs: future,
+    trialEndsAtMs: 0,
+    billingEnforcementEnabled: true,
+  });
+  const db4 = testEnv.authenticatedContext("u_biz_active").firestore();
+  await assertSucceeds(
+    db4.collection("users").doc("u_biz_active").collection("businesses").doc(BIZ_ID).set(makeBizData("u_biz_active"))
+  );
+
+  // 5. Lifetime/manual PLUS (expiresAtMs == 0) -> allowed
+  await seedEntitlement("u_plus_zero", {
+    planTier: "PLUS",
+    expiresAtMs: 0,
+    trialEndsAtMs: 0,
+    billingEnforcementEnabled: true,
+  });
+  const db5 = testEnv.authenticatedContext("u_plus_zero").firestore();
+  await assertSucceeds(
+    db5.collection("users").doc("u_plus_zero").collection("businesses").doc(BIZ_ID).set(makeBizData("u_plus_zero"))
+  );
+
+  // 6. Lifetime/manual BUSINESS (expiresAtMs == 0) -> allowed
+  await seedEntitlement("u_biz_zero", {
+    planTier: "BUSINESS",
+    expiresAtMs: 0,
+    trialEndsAtMs: 0,
+    billingEnforcementEnabled: true,
+  });
+  const db6 = testEnv.authenticatedContext("u_biz_zero").firestore();
+  await assertSucceeds(
+    db6.collection("users").doc("u_biz_zero").collection("businesses").doc(BIZ_ID).set(makeBizData("u_biz_zero"))
+  );
+
+  // 7. FREE with active trial (trialEndsAtMs > now) -> allowed
+  await seedEntitlement("u_trial_active", {
+    planTier: "FREE",
+    expiresAtMs: 0,
+    trialEndsAtMs: future,
+    billingEnforcementEnabled: true,
+  });
+  const db7 = testEnv.authenticatedContext("u_trial_active").firestore();
+  await assertSucceeds(
+    db7.collection("users").doc("u_trial_active").collection("businesses").doc(BIZ_ID).set(makeBizData("u_trial_active"))
+  );
+
+  // 8. Expired PLUS with still-active trial -> allowed via active trial
+  await seedEntitlement("u_exp_plus_trial", {
+    planTier: "PLUS",
+    expiresAtMs: past,
+    trialEndsAtMs: future,
+    billingEnforcementEnabled: true,
+  });
+  const db8 = testEnv.authenticatedContext("u_exp_plus_trial").firestore();
+  await assertSucceeds(
+    db8.collection("users").doc("u_exp_plus_trial").collection("businesses").doc(BIZ_ID).set(makeBizData("u_exp_plus_trial"))
+  );
+});
+
+test("canSyncCloud: denies writes for expired paid, expired/missing FREE trial, and malformed types, while keeping read & delete allowed", async () => {
+  const now = Date.now();
+  const future = now + 86_400_000;
+  const past = now - 86_400_000;
+
+  const blockedCases = [
+    ["u_plus_expired", { planTier: "PLUS", expiresAtMs: past, trialEndsAtMs: 0, billingEnforcementEnabled: true }],
+    ["u_biz_expired", { planTier: "BUSINESS", expiresAtMs: past, trialEndsAtMs: past, billingEnforcementEnabled: true }],
+    ["u_free_no_trial", { planTier: "FREE", billingEnforcementEnabled: true }],
+    ["u_free_expired_trial", { planTier: "FREE", expiresAtMs: 0, trialEndsAtMs: past, billingEnforcementEnabled: true }],
+    ["u_free_future_exp", { planTier: "FREE", expiresAtMs: future, trialEndsAtMs: 0, billingEnforcementEnabled: true }],
+    ["u_bad_exp_str", { planTier: "PLUS", expiresAtMs: String(future), trialEndsAtMs: 0, billingEnforcementEnabled: true }],
+    ["u_bad_exp_null", { planTier: "PLUS", expiresAtMs: null, trialEndsAtMs: 0, billingEnforcementEnabled: true }],
+    ["u_bad_exp_neg", { planTier: "BUSINESS", expiresAtMs: -1, trialEndsAtMs: 0, billingEnforcementEnabled: true }],
+    ["u_bad_tier_type", { planTier: 123, expiresAtMs: 0, trialEndsAtMs: 0, billingEnforcementEnabled: true }],
+    ["u_bad_trial_str", { planTier: "FREE", expiresAtMs: 0, trialEndsAtMs: String(future), billingEnforcementEnabled: true }],
+  ];
+
+  for (const [uid, ent] of blockedCases) {
+    await seedEntitlement(uid, ent);
+    await seedBusinessAndParty(uid, BIZ_ID, PARTY_ID);
+
+    const db = testEnv.authenticatedContext(uid).firestore();
+    const bizRef = db.collection("users").doc(uid).collection("businesses").doc(BIZ_ID);
+    const partyRef = bizRef.collection("parties").doc(PARTY_ID);
+
+    // Writes (create & update) MUST be denied
+    await assertFails(
+      db.collection("users").doc(uid).collection("businesses").doc("new_biz").set(makeBizData(uid))
+    );
+    await assertFails(
+      bizRef.update({
+        legalName: "Blocked Edit",
+        clientUpdatedAtMs: Date.now(),
+        updatedAt: new Date(Date.now() - 100),
+      })
+    );
+    await assertFails(
+      bizRef.collection("parties").doc("new_party").set(makePartyData(uid, BIZ_ID))
+    );
+    await assertFails(
+      partyRef.update({
+        name: "Blocked Edit",
+        clientUpdatedAtMs: Date.now(),
+        updatedAt: new Date(Date.now() - 100),
+      })
+    );
+
+    // Reads & deletes MUST remain allowed so users can always export/delete their data
+    await assertSucceeds(bizRef.get());
+    await assertSucceeds(db.collection("users").doc(uid).collection("businesses").get());
+    await assertSucceeds(partyRef.get());
+    await assertSucceeds(bizRef.collection("parties").get());
+    await assertSucceeds(partyRef.delete());
+    await assertSucceeds(bizRef.delete());
+  }
+});
+

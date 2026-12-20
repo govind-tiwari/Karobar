@@ -1285,10 +1285,16 @@ fun CreateInvoiceScreen(
           ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("Items (${lines.size})", style = MaterialTheme.typography.titleMedium)
+              Text(
+                "Items (${lines.size})",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
               Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(
                   onClick = { showBarcodeScanner = true },
@@ -1564,10 +1570,16 @@ fun CreateInvoiceScreen(
 
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("Auto Round-Off to Nearest ₹1", style = MaterialTheme.typography.bodyMedium)
+              Text(
+                "Auto Round-Off to Nearest ₹1",
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
               Switch(checked = autoRoundOff, onCheckedChange = { autoRoundOff = it })
             }
 
@@ -1683,10 +1695,16 @@ fun CreateInvoiceScreen(
               if (paymentMode == "CHEQUE") {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text("Mark as Post-Dated (PDC Pending)", style = MaterialTheme.typography.bodySmall)
+                  Text(
+                    "Mark as Post-Dated (PDC Pending)",
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
                   Switch(checked = chequePending, onCheckedChange = { chequePending = it })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1885,8 +1903,9 @@ fun CreateInvoiceScreen(
             if (voucherType == VoucherType.SALES_INVOICE && inrTotalPaise >= 5_000_000L && ewayBillNo.isBlank()) {
               add("Invoice value ≥ ₹50,000: E-Way Bill number may be required for goods movement.")
             }
-            if (gstInvoice && selectedParty?.gstin?.isNotBlank() == true && selectedParty!!.gstin.length != 15) {
-              add("Customer GSTIN '${selectedParty!!.gstin}' is not 15 characters.")
+            val partyGstin = selectedParty?.gstin.orEmpty()
+            if (gstInvoice && partyGstin.isNotBlank() && partyGstin.length != 15) {
+              add("Customer GSTIN '$partyGstin' is not 15 characters.")
             }
           }
         if (gstComplianceWarnings.isNotEmpty() && lines.isNotEmpty()) {
@@ -2006,21 +2025,63 @@ fun CreateInvoiceScreen(
         )
 
         // Optional Invoice Header, Footer, Signature & Theme Preview (Phase 3 & 5)
+        val allowCustomBanners = com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.CUSTOM_BANNERS, entitlement)
+        val allowSignatureEmbed = com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlement)
         InvoiceBrandingCustomizationSection(
           headerEnabled = customHeaderEnabled,
-          onHeaderEnabledChange = { customHeaderEnabled = it },
+          onHeaderEnabledChange = { next ->
+            if (next && !allowCustomBanners) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              customHeaderEnabled = next
+            }
+          },
           headerText = customHeaderText,
-          onHeaderTextChange = { customHeaderText = it },
+          onHeaderTextChange = { next ->
+            if (next.isNotBlank() && !allowCustomBanners) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              customHeaderText = next
+            }
+          },
           headerImagePath = customHeaderImagePath,
-          onHeaderImageChange = { customHeaderImagePath = it },
+          onHeaderImageChange = { path ->
+            if (path.isNotBlank() && !allowCustomBanners) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              customHeaderImagePath = path
+            }
+          },
           footerEnabled = customFooterEnabled,
-          onFooterEnabledChange = { customFooterEnabled = it },
+          onFooterEnabledChange = { next ->
+            if (next && !allowCustomBanners) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              customFooterEnabled = next
+            }
+          },
           footerText = customFooterText,
-          onFooterTextChange = { customFooterText = it },
+          onFooterTextChange = { next ->
+            if (next.isNotBlank() && !allowCustomBanners) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              customFooterText = next
+            }
+          },
           footerImagePath = customFooterImagePath,
-          onFooterImageChange = { customFooterImagePath = it },
+          onFooterImageChange = { path ->
+            if (path.isNotBlank() && !allowCustomBanners) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              customFooterImagePath = path
+            }
+          },
           signaturePath = invSignaturePath,
           onSignaturePathChange = { path ->
+            if (path.isNotBlank() && !allowSignatureEmbed) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.SIGNATURE_EMBED)
+              return@InvoiceBrandingCustomizationSection
+            }
             invSignaturePath = path
             if (path.isNotBlank()) {
               invSignatureRemoved = false
@@ -2034,6 +2095,10 @@ fun CreateInvoiceScreen(
           typedSignatureStyle = invTypedSigStyle,
           typedSignatureColorHex = invTypedSigColorHex,
           onSaveTypedSignature = { text, styleId, colorHex ->
+            if (!allowSignatureEmbed) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.SIGNATURE_EMBED)
+              return@InvoiceBrandingCustomizationSection
+            }
             invTypedSigText = text
             invTypedSigStyle = styleId
             invTypedSigColorHex = colorHex
@@ -2047,7 +2112,13 @@ fun CreateInvoiceScreen(
               invSignatureRemoved = invSignaturePath.isBlank()
             }
           },
-          onOpenSignaturePad = { showInvSignaturePad = true },
+          onOpenSignaturePad = {
+            if (!allowSignatureEmbed) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.SIGNATURE_EMBED)
+            } else {
+              showInvSignaturePad = true
+            }
+          },
           onShowMessage = onShowMessage,
           collapsible = true,
           initiallyExpanded = customHeaderEnabled || customFooterEnabled || invSignatureRemoved,

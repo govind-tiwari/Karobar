@@ -185,6 +185,7 @@ class MainActivity : FragmentActivity(), CFCheckoutResponseCallback {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     runCatching { CFPaymentGatewayService.getInstance().setCheckoutCallback(this) }
+      .onFailure { android.util.Log.w("MainActivity", "Cashfree callback setup failed: ${it.message}") }
     extractSharedImageUri(intent)?.let { sharedImageUriState.value = it }
     enableEdgeToEdge()
     setContent {
@@ -272,7 +273,7 @@ fun LekhaRoot(
     val needsBioGate =
       biometricEnabled && !biometricUnlocked && BiometricLockHelper.isBiometricAvailable(context) && activity != null
 
-    if (needsBioGate && activity != null) {
+    if (needsBioGate) {
       LaunchedEffect(Unit) {
         BiometricLockHelper.promptUnlock(
           activity = activity,
@@ -608,8 +609,12 @@ private fun LekhaAuthenticatedShell(
 
   LaunchedEffect(sharedImageUri) {
     if (sharedImageUri != null) {
-      pendingOcrImageUri = sharedImageUri
-      showOcrSheet = true
+      if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.OCR_SCAN, entitlement)) {
+        activeUpgradeFeature = com.example.domain.GatedFeature.OCR_SCAN
+      } else {
+        pendingOcrImageUri = sharedImageUri
+        showOcrSheet = true
+      }
       onConsumeSharedImageUri()
     }
   }
@@ -756,6 +761,14 @@ private fun LekhaAuthenticatedShell(
                 }
               },
               onCreateInvoice = { navController.navigate(ROUTE_CREATE_INVOICE) },
+              showKarobarFooter = com.example.domain.FeatureGate.showKarobarFooter(entitlement),
+              onPdfShared = {
+                viewModel.onBillShared {
+                  if (activeUpgradeFeature == null) {
+                    activeUpgradeFeature = com.example.domain.GatedFeature.PRO_THEMES
+                  }
+                }
+              },
               onQuickAddParty = {
                 openAddPartyOnTab = true
                 navigateTab(ROUTE_PARTIES)
@@ -1343,7 +1356,13 @@ private fun LekhaAuthenticatedShell(
                   extraChargesJson = extraChargesJson,
                   customColumnsJson = customColsJson,
                 ) { createdInvId ->
-                  if (printAfter) pendingThermalPrintInvoiceId = createdInvId
+                  if (printAfter) {
+                    if (com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.THERMAL_PRINT, entitlement)) {
+                      pendingThermalPrintInvoiceId = createdInvId
+                    } else {
+                      activeUpgradeFeature = com.example.domain.GatedFeature.THERMAL_PRINT
+                    }
+                  }
                   navController.navigate("$ROUTE_INVOICE_DETAIL/$createdInvId") {
                     popUpTo(ROUTE_CREATE_INVOICE) { inclusive = true }
                   }
@@ -1666,7 +1685,13 @@ private fun LekhaAuthenticatedShell(
               onDeleteItem = { item -> viewModel.deleteItem(item) },
               onAdjustStock = { item, delta -> viewModel.adjustItemStock(item, delta) },
               onAddSerial = { id, sn -> viewModel.addItemSerial(id, sn) },
-              onOpenGodowns = { navController.navigate(ROUTE_GODOWNS) },
+              onOpenGodowns = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.MULTI_GODOWN, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.MULTI_GODOWN
+                } else {
+                  navController.navigate(ROUTE_GODOWNS)
+                }
+              },
               variants = itemVariants.filter { it.itemId == itemId },
               onSaveVariant = { iid, vName, sku, bar, sPaise, pPaise, stkM ->
                 viewModel.saveItemVariant(iid, vName, sku, bar, sPaise, pPaise, stkM)
@@ -1825,6 +1850,7 @@ private fun LekhaAuthenticatedShell(
                 }
               },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
+              showKarobarFooter = com.example.domain.FeatureGate.showKarobarFooter(entitlement),
               onSaveTermsTemplate = { tpl ->
                 val cfg = com.example.domain.BusinessConfigCodec.parseInvoiceConfig(activeBiz.invoiceSettingsJson)
                 val sameType = cfg.termsTemplates.filter { it.docType == tpl.docType }
@@ -1881,6 +1907,7 @@ private fun LekhaAuthenticatedShell(
               strings = strings,
               staffRole = activeStaffRole,
               entitlement = entitlement,
+              itemBatches = itemBatches,
               onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
             )
           }
@@ -2073,7 +2100,13 @@ private fun LekhaAuthenticatedShell(
               },
               onResetBusinessData = { viewModel.resetActiveBusinessData() },
               onDeleteBusiness = { bizId -> viewModel.deleteBusiness(bizId) },
-              onSaveTypedSignature = { text, styleId, colorHex -> viewModel.saveBusinessTypedSignature(text, styleId, colorHex) },
+              onSaveTypedSignature = { text, styleId, colorHex ->
+                if (text.isNotBlank() && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.SIGNATURE_EMBED
+                } else {
+                  viewModel.saveBusinessTypedSignature(text, styleId, colorHex)
+                }
+              },
               onClearTypedSignature = { viewModel.clearBusinessTypedSignature() },
               onOpenInvoiceSettings = { navController.navigate(ROUTE_INVOICE_SETTINGS) },
               onOpenStaffAttendance = {
@@ -2166,10 +2199,17 @@ private fun LekhaAuthenticatedShell(
               onLookupGstin = { gstin, cb -> viewModel.lookupGstin(gstin, cb) },
               onImportStarterCatalog = { templates -> pendingTemplates = templates },
               onSaveTypedSignatureSetup = { text, styleId, colorHex ->
-                pendingTypedSig = if (text.isBlank()) null else Triple(text, styleId, colorHex)
+                if (text.isNotBlank() && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.SIGNATURE_EMBED
+                  pendingTypedSig = null
+                } else {
+                  pendingTypedSig = if (text.isBlank()) null else Triple(text, styleId, colorHex)
+                }
               },
               onSaveFullSetup = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy, bizType, logoPath, sigPath ->
-                val typedTriple = pendingTypedSig
+                val allowSig = com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlement)
+                val typedTriple = if (allowSig) pendingTypedSig else null
+                val safeSigPath = if (allowSig) sigPath else (targetBiz?.signaturePath.orEmpty())
                 viewModel.saveBusiness(
                   existingId = targetBiz?.id,
                   legalName = legalName,
@@ -2188,11 +2228,11 @@ private fun LekhaAuthenticatedShell(
                   initialStarterTemplates = pendingTemplates,
                   businessType = bizType,
                   logoPath = logoPath,
-                  signaturePath = sigPath,
+                  signaturePath = safeSigPath,
                   typedSignatureText = typedTriple?.first,
                   typedSignatureStyle = typedTriple?.second,
                   typedSignatureColorHex = typedTriple?.third,
-                  signatureMode = if (typedTriple != null) "TYPED" else if (sigPath.isNotBlank()) "IMAGE" else null,
+                  signatureMode = if (typedTriple != null) "TYPED" else if (safeSigPath.isNotBlank()) "IMAGE" else null,
                   onDone = { navController.popBackStack() },
                 )
                 pendingTemplates = emptyList()
@@ -2231,14 +2271,22 @@ private fun LekhaAuthenticatedShell(
                 },
             ) {
               Row(
-                modifier = Modifier.padding(14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                Text(item.party.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                  text = item.party.name,
+                  style = MaterialTheme.typography.titleMedium,
+                  maxLines = 1,
+                  overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
                 Text(
                   text = GstCalculator.formatInr(kotlin.math.abs(item.balancePaise)),
                   style = MaterialTheme.typography.labelLarge,
+                  maxLines = 1,
+                  softWrap = false,
                 )
               }
             }

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,6 +93,7 @@ import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -566,11 +568,17 @@ fun CashBankScreen(
               modifier = Modifier.testTag("edit_cashbank_txn_btn"),
             ) { Text(strings.editLabel) }
           }
-          if (canReverse) {
-            Button(onClick = {
-              onDeleteCashBankTxn?.invoke(txn.id)
-              detailTxn = null
-            }) { Text(strings.reverseLabel, color = MaterialTheme.colorScheme.error) }
+          if (canReverse && onDeleteCashBankTxn != null) {
+            Button(
+              onClick = {
+                onDeleteCashBankTxn(txn.id)
+                detailTxn = null
+              },
+              colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+              ),
+            ) { Text(strings.reverseLabel) }
           } else {
             TextButton(onClick = { detailTxn = null }) { Text(strings.closeLabel) }
           }
@@ -814,6 +822,14 @@ fun CashBankScreen(
       },
       onSave = { type, alias, masked, ifsc, bank, branch, upi, openBal, rateBps, tenureMo, emiDay ->
         if (editTarget != null) {
+          if (
+            type == "LOAN" &&
+              editTarget.accountType != "LOAN" &&
+              !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.BANK_RECON_AND_LOANS, entitlement)
+          ) {
+            onRequestUpgrade?.invoke(com.example.domain.GatedFeature.BANK_RECON_AND_LOANS)
+            return@AddBankAccountSheet
+          }
           if (onUpdateAccountWithLoanTerms != null) {
             onUpdateAccountWithLoanTerms(editTarget, type, alias, masked, ifsc, bank, branch, upi, rateBps, tenureMo, emiDay)
           } else {
@@ -912,7 +928,7 @@ private fun AddBankAccountSheet(
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
     Column(
-      modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+      modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Text(if (existing == null) "Add Cash / Bank / Loan Account" else "Edit Account", style = MaterialTheme.typography.titleLarge)
@@ -1056,7 +1072,10 @@ private fun CashBankTxnSheet(
   var notes by remember { mutableStateOf("") }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+      modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
       Text("Cash & Bank Entry", style = MaterialTheme.typography.titleLarge)
       SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         listOf("ADD", "REDUCE", "TRANSFER").forEachIndexed { idx, t ->
@@ -1147,28 +1166,72 @@ fun ExpensesScreen(
   var pendingDeleteExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
   var selectedCatFilter by remember { mutableStateOf("ALL") }
   var selectedModeFilter by remember { mutableStateOf("ALL") }
+  var selectedDateFilter by remember { mutableStateOf("ALL") }
   var expenseQuery by remember { mutableStateOf("") }
 
-  val totalExp = remember(expenses) { expenses.sumOf { it.amountPaise } }
+  val dateBounds = remember(selectedDateFilter) {
+    val now = Calendar.getInstance()
+    when (selectedDateFilter) {
+      "TODAY" -> {
+        val s = (now.clone() as Calendar).apply {
+          set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        val e = (s.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1); add(Calendar.MILLISECOND, -1) }
+        s.timeInMillis to e.timeInMillis
+      }
+      "THIS_MONTH" -> {
+        val s = (now.clone() as Calendar).apply {
+          set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        val e = (s.clone() as Calendar).apply { add(Calendar.MONTH, 1); add(Calendar.MILLISECOND, -1) }
+        s.timeInMillis to e.timeInMillis
+      }
+      "LAST_30D" -> {
+        val e = (now.clone() as Calendar).apply {
+          set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59); set(Calendar.MILLISECOND, 999)
+        }
+        val s = (now.clone() as Calendar).apply {
+          add(Calendar.DAY_OF_MONTH, -29)
+          set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        s.timeInMillis to e.timeInMillis
+      }
+      "FY" -> {
+        val fyStartMonth = (business?.fyStartMonth ?: 4).coerceIn(1, 12) - 1
+        val curMonth = now.get(Calendar.MONTH)
+        val fyStartYear = if (curMonth >= fyStartMonth) now.get(Calendar.YEAR) else now.get(Calendar.YEAR) - 1
+        val s = Calendar.getInstance().apply {
+          set(fyStartYear, fyStartMonth, 1, 0, 0, 0); set(Calendar.MILLISECOND, 0)
+        }
+        val e = (s.clone() as Calendar).apply { add(Calendar.YEAR, 1); add(Calendar.MILLISECOND, -1) }
+        s.timeInMillis to e.timeInMillis
+      }
+      else -> null to null
+    }
+  }
   val savedExpCats = remember(savedCategories) {
     savedCategories.filter { it.categoryType == "EXPENSE" }.map { it.name }
   }
   val categories = remember(expenses, savedExpCats) {
     listOf("ALL") + (expenses.map { it.categoryName } + savedExpCats).distinct().sorted()
   }
-  val filtered = remember(expenses, selectedCatFilter, selectedModeFilter, expenseQuery) {
+  val filtered = remember(expenses, selectedCatFilter, selectedModeFilter, dateBounds, expenseQuery) {
     val q = expenseQuery.trim()
+    val (rangeStart, rangeEnd) = dateBounds
     expenses.filter { exp ->
       val catOk = selectedCatFilter == "ALL" || exp.categoryName == selectedCatFilter
       val modeOk = selectedModeFilter == "ALL" || exp.paymentMode == selectedModeFilter
+      val dateOk = (rangeStart == null || exp.expenseDateMs >= rangeStart) &&
+        (rangeEnd == null || exp.expenseDateMs <= rangeEnd)
       val queryOk = q.isEmpty() ||
         exp.categoryName.contains(q, ignoreCase = true) ||
         exp.partyName.contains(q, ignoreCase = true) ||
         exp.notes.contains(q, ignoreCase = true) ||
         exp.expenseNumber.contains(q, ignoreCase = true)
-      catOk && modeOk && queryOk
+      catOk && modeOk && dateOk && queryOk
     }
   }
+  val totalExp = remember(filtered) { filtered.sumOf { it.amountPaise } }
 
   Scaffold(
     topBar = {
@@ -1223,6 +1286,25 @@ fun ExpensesScreen(
         Row(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           categories.forEach { cat ->
             FilterChip(selected = selectedCatFilter == cat, onClick = { selectedCatFilter = cat }, label = { Text(cat) })
+          }
+        }
+      }
+
+      item {
+        Row(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          listOf(
+            "ALL" to "All Time",
+            "TODAY" to "Today",
+            "THIS_MONTH" to "This Month",
+            "LAST_30D" to "Last 30d",
+            "FY" to "FY",
+          ).forEach { (key, label) ->
+            FilterChip(
+              selected = selectedDateFilter == key,
+              onClick = { selectedDateFilter = key },
+              label = { Text(label, maxLines = 1, softWrap = false) },
+              modifier = Modifier.testTag("expense_date_filter_$key"),
+            )
           }
         }
       }
@@ -1411,7 +1493,10 @@ fun ExpensesScreen(
       expenseLines.filter { it.expenseId == exp.id && !it.deleted }
     }
     ModalBottomSheet(onDismissRequest = { detailExpense = null }) {
-      Column(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         Text("${exp.categoryName} • ${exp.expenseNumber}", style = MaterialTheme.typography.titleLarge)
         Text("${dateFmt.format(Date(exp.expenseDateMs))} • ${exp.paymentMode}${if (exp.partyName.isNotBlank()) " • ${exp.partyName}" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Total: ${GstCalculator.formatInr(exp.amountPaise)} (GST ITC: ${GstCalculator.formatInr(exp.gstPaise)})", style = TabularMoneyMedium, color = ledgerColors.pay)

@@ -194,6 +194,10 @@ fun InvoiceDetailScreen(
 
   LaunchedEffect(initialOpenThermal) {
     if (initialOpenThermal) {
+      if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.THERMAL_PRINT, entitlement)) {
+        onRequestUpgrade?.invoke(com.example.domain.GatedFeature.THERMAL_PRINT)
+        return@LaunchedEffect
+      }
       val btPermGranted =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
           ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -582,6 +586,7 @@ fun InvoiceDetailScreen(
                 if (onConvertVoucherPartial != null && invoiceWithLines.lines.isNotEmpty()) {
                   OutlinedButton(
                     onClick = { partialConvertTarget = targetType },
+                    enabled = !alreadyConverted,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = actionPad,
                     modifier = Modifier.fillMaxWidth().testTag("partial_convert_btn"),
@@ -607,7 +612,12 @@ fun InvoiceDetailScreen(
               ) {
                 Icon(Icons.Filled.SwapHoriz, contentDescription = null)
                 Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                Text(if (returnTarget == VoucherType.CREDIT_NOTE) "Sales Return / Credit Note (Line Qty)" else "Purchase Return / Debit Note (Line Qty)")
+                Text(
+                  if (returnTarget == VoucherType.CREDIT_NOTE) "Sales Return / Credit Note (Line Qty)" else "Purchase Return / Debit Note (Line Qty)",
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
+                )
               }
             }
           }
@@ -990,7 +1000,11 @@ fun InvoiceDetailScreen(
                   thermalWidthMm = printerPaperWidthMm,
                   options = opts,
                 )
-              if (res.isFailure) onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
+              if (res.isFailure) {
+                onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
+              } else {
+                onPdfShared?.invoke()
+              }
             },
             modifier = Modifier.weight(1f).testTag("share_custom_pdf_btn"),
             shape = RoundedCornerShape(12.dp),

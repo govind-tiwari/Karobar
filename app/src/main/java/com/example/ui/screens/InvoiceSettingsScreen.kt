@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.VoucherSequenceEntity
 import com.example.domain.BusinessConfigCodec
+import com.example.domain.FeatureGate
+import com.example.domain.GatedFeature
 import com.example.domain.InvoiceExtendedConfig
 import com.example.domain.InvoiceTheme
 import com.example.domain.VoucherType
@@ -75,6 +77,7 @@ import com.example.ui.AppStrings
 import com.example.ui.components.ActionTileRow
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSectionCard
+import com.example.ui.components.GatedLockChip
 import com.example.ui.components.InvoiceBrandingCustomizationSection
 import com.example.ui.components.InvoiceThemeLivePreviewCard
 import java.io.File
@@ -124,6 +127,7 @@ fun InvoiceSettingsScreen(
   onSetDefaultTermsTemplate: ((String, String) -> Unit)? = null,
   entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
   onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
+  showKarobarFooter: Boolean = false,
 ) {
   val context = LocalContext.current
   val initialExt = remember(business?.invoiceSettingsJson) {
@@ -256,6 +260,7 @@ fun InvoiceSettingsScreen(
             typedSignatureTextOverride = typedSigText,
             typedSignatureStyleOverride = typedSigStyle,
             typedSignatureColorHexOverride = typedSigColorHex,
+            showKarobarFooter = showKarobarFooter,
           ),
           maxPreviewHeight = 400.dp,
           modifier = Modifier.widthIn(max = 720.dp),
@@ -395,11 +400,24 @@ fun InvoiceSettingsScreen(
             }
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               InvoiceTheme.entries.forEach { theme ->
-                FlobizFilterChip(
-                  selected = selectedThemeId == theme.id,
-                  onClick = { selectedThemeId = theme.id },
-                  label = theme.displayName,
-                )
+                val isAllowed = FeatureGate.isThemeAllowed(theme.id, entitlement)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                  FlobizFilterChip(
+                    selected = selectedThemeId == theme.id,
+                    onClick = {
+                      if (isAllowed) {
+                        selectedThemeId = theme.id
+                      } else {
+                        onRequestUpgrade?.invoke(GatedFeature.PRO_THEMES)
+                        onShowMessage("${theme.displayName} is available on Plus")
+                      }
+                    },
+                    label = theme.displayName,
+                  )
+                  if (!isAllowed) {
+                    GatedLockChip()
+                  }
+                }
               }
             }
           }

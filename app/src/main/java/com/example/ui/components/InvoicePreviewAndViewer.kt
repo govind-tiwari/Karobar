@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,7 +48,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.ZoomIn
@@ -255,9 +255,9 @@ fun InvoiceThemeLivePreviewCard(
         if (showZoomButton) {
           IconButton(
             onClick = { showFullZoom = true },
-            modifier = Modifier.size(30.dp).testTag("invoice_preview_fullscreen_btn"),
+            modifier = Modifier.size(48.dp).testTag("invoice_preview_fullscreen_btn"),
           ) {
-            Icon(Icons.Filled.Fullscreen, contentDescription = "Inspect invoice fullscreen", tint = accentColor, modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.Fullscreen, contentDescription = "Inspect invoice fullscreen", tint = accentColor, modifier = Modifier.size(20.dp))
           }
         }
       }
@@ -424,15 +424,24 @@ fun ZoomableInvoicePreviewDialog(
         if (totalPages > 1) {
           Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             OutlinedButton(onClick = { if (pageIdx > 0) pageIdx-- }, enabled = pageIdx > 0) {
-              Text("Previous Page", color = Color.White)
+              Text("Prev", color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
-            Text("Page ${pageIdx + 1} of $totalPages", color = Color.White, style = MaterialTheme.typography.labelLarge)
+            Text(
+              "Page ${pageIdx + 1} / $totalPages",
+              color = Color.White,
+              style = MaterialTheme.typography.labelLarge,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+              textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
             OutlinedButton(onClick = { if (pageIdx < totalPages - 1) pageIdx++ }, enabled = pageIdx < totalPages - 1) {
-              Text("Next Page", color = Color.White)
+              Text("Next", color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
           }
         }
@@ -518,7 +527,7 @@ fun InvoicePdfViewerDialog(
     shape = RectangleShape,
     containerColor = MaterialTheme.colorScheme.background,
   ) {
-    Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding()) {
+    Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().imePadding()) {
       TopAppBar(
         windowInsets = WindowInsets(0),
         title = {
@@ -569,7 +578,7 @@ fun InvoicePdfViewerDialog(
         viewerZoom = next
         viewerPan = if (next <= 1.01f) Offset.Zero else viewerPan + pc
       }
-      LazyColumn(
+      Box(
         modifier = Modifier
           .weight(1f)
           .fillMaxWidth()
@@ -581,42 +590,49 @@ fun InvoicePdfViewerDialog(
             })
           }
           .transformable(state = viewerTransform),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        itemsIndexed(pages) { idx, pageBmp ->
-          Column(
-            modifier = Modifier
-              .widthIn(max = 760.dp)
-              .fillMaxWidth()
-              .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-          ) {
-            Surface(
-              color = Color.White,
-              shape = RoundedCornerShape(6.dp),
-              shadowElevation = 4.dp,
-              modifier = Modifier.fillMaxWidth().graphicsLayer {
-                scaleX = viewerZoom
-                scaleY = viewerZoom
-                translationX = viewerPan.x
-                translationY = viewerPan.y
-              },
+        LazyColumn(
+          modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+              scaleX = viewerZoom
+              scaleY = viewerZoom
+              translationX = viewerPan.x
+              translationY = viewerPan.y
+            },
+          userScrollEnabled = viewerZoom <= 1.01f,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          itemsIndexed(pages) { idx, pageBmp ->
+            Column(
+              modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Image(
-                bitmap = pageBmp.asImageBitmap(),
-                contentDescription = "Invoice page ${idx + 1}",
-                contentScale = ContentScale.FillWidth,
+              Surface(
+                color = Color.White,
+                shape = RoundedCornerShape(6.dp),
+                shadowElevation = 4.dp,
                 modifier = Modifier.fillMaxWidth(),
-              )
-            }
-            if (pages.size > 1) {
-              Text(
-                text = "Page ${idx + 1} of ${pages.size}",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF475569),
-                modifier = Modifier.padding(top = 4.dp),
-              )
+              ) {
+                Image(
+                  bitmap = pageBmp.asImageBitmap(),
+                  contentDescription = "Invoice page ${idx + 1}",
+                  contentScale = ContentScale.FillWidth,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+              }
+              if (pages.size > 1) {
+                Text(
+                  text = "Page ${idx + 1} of ${pages.size}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = Color(0xFF475569),
+                  modifier = Modifier.padding(top = 4.dp),
+                )
+              }
             }
           }
         }

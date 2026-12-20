@@ -33,9 +33,24 @@ const DAY_MS = 86_400_000;
 
 const GOOGLE_JWK_URL =
   "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+const DEFAULT_CANONICAL_ORIGIN = "https://karobarpay.whishpertales.store";
+const WEBHOOK_MAX_SKEW_MS = 10 * 60 * 1000;
 
 let cachedJwks = { keys: [], expiresAtMs: 0 };
 let cachedSaToken = { token: "", expiresAtMs: 0 };
+
+function resolveCanonicalOrigin(env) {
+  const raw = String(env.CANONICAL_ORIGIN || DEFAULT_CANONICAL_ORIGIN).trim().replace(/\/+$/, "");
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:" && parsed.hostname) {
+      return parsed.origin;
+    }
+  } catch {
+    // Fall back to safe hardcoded production origin
+  }
+  return DEFAULT_CANONICAL_ORIGIN;
+}
 
 function cashfreeBaseUrl(env) {
   return String(env.CASHFREE_ENV || "SANDBOX").toUpperCase() === "PRODUCTION"
@@ -58,13 +73,38 @@ export function resolvePlanOffer(planTier, billingCycle) {
 }
 
 export function computeNextEntitlement(existing, order, cfPaymentId, nowMs = Date.now()) {
+  const incomingOrderId = String(order?.orderId || "");
+  if (incomingOrderId && existing?.lastOrderId && String(existing.lastOrderId) === incomingOrderId) {
+    return {
+      planTier: String(existing.planTier || order.planTier || "FREE").toUpperCase(),
+      billingCycle: String(existing.billingCycle || order.billingCycle || "ANNUAL").toUpperCase(),
+      expiresAtMs: Number(existing.expiresAtMs || 0),
+      trialUsed: Boolean(existing.trialUsed),
+      trialEndsAtMs: Number(existing.trialEndsAtMs || 0),
+      founderUsed: Boolean(existing.founderUsed),
+      referralBonusDays: Number(existing.referralBonusDays || 0),
+      referralCount: Number(existing.referralCount || 0),
+      lastPaymentUtr: String(cfPaymentId || existing.lastPaymentUtr || ""),
+      lastOrderId: incomingOrderId,
+      billingEnforcementEnabled:
+        typeof existing.billingEnforcementEnabled === "boolean"
+          ? existing.billingEnforcementEnabled
+          : true,
+      updatedAtMs: Number(existing.updatedAtMs || nowMs),
+    };
+  }
+
   const prevTier = String(existing?.planTier || "FREE").toUpperCase();
   const prevExpiresAt = Number(existing?.expiresAtMs || 0);
   const prevActive = prevTier !== "FREE" && prevExpiresAt > nowMs;
 
   const newTierRank = TIER_RANK[order.planTier] ?? 0;
   const prevTierRank = TIER_RANK[prevTier] ?? 0;
-  const effectiveTier = prevActive && prevTierRank > newTierRank ? prevTier : order.planTier;
+  const keepingHigherTier = prevActive && prevTierRank > newTierRank;
+  const effectiveTier = keepingHigherTier ? prevTier : order.planTier;
+  const effectiveCycle = keepingHigherTier
+    ? String(existing?.billingCycle || order.billingCycle)
+    : order.billingCycle;
 
   const baseMs = prevActive ? prevExpiresAt : nowMs;
   const expiresAtMs = baseMs + order.durationDays * DAY_MS;
@@ -72,7 +112,7 @@ export function computeNextEntitlement(existing, order, cfPaymentId, nowMs = Dat
 
   return {
     planTier: effectiveTier,
-    billingCycle: order.billingCycle,
+    billingCycle: effectiveCycle,
     expiresAtMs,
     trialUsed: Boolean(existing?.trialUsed),
     trialEndsAtMs: Number(existing?.trialEndsAtMs || 0),
@@ -80,10 +120,31 @@ export function computeNextEntitlement(existing, order, cfPaymentId, nowMs = Dat
     referralBonusDays: Number(existing?.referralBonusDays || 0),
     referralCount: Number(existing?.referralCount || 0),
     lastPaymentUtr: String(cfPaymentId || existing?.lastPaymentUtr || ""),
-    lastOrderId: String(order.orderId || ""),
+    lastOrderId: incomingOrderId,
     billingEnforcementEnabled: true,
     updatedAtMs: nowMs,
   };
+}
+
+export function buildVerifyOrderResponse(orderId, orderStatus, result) {
+  return {
+    orderId,
+    orderStatus,
+    fulfilled: Boolean(result?.fulfilled),
+    planTier: result?.planTier || "",
+    expiresAtMs: Number(result?.expiresAtMs || 0),
+    reason: String(result?.reason || ""),
+  };
+}
+
+export function isWebhookTimestampFresh(timestamp, nowMs = Date.now(), maxSkewMs = WEBHOOK_MAX_SKEW_MS) {
+  const raw = String(timestamp ?? "").trim();
+  if (!/^\d+$/.test(raw)) return false;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return false;
+  // Cashfree sends ms epoch (13 digits) or seconds epoch (10 digits).
+  const tsMs = num < 1e11 ? num * 1000 : num;
+  return Math.abs(nowMs - tsMs) <= maxSkewMs;
 }
 
 export async function computeWebhookSignature(timestamp, rawBody, secretKey) {
@@ -160,9 +221,16 @@ function sanitizeOrderId(raw) {
   return clean;
 }
 
-async function getGoogleJwks() {
+function sanitizeEmail(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean || clean.length > 254) return "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return "";
+  return clean;
+}
+
+async function getGoogleJwks(forceRefresh = false) {
   const now = Date.now();
-  if (cachedJwks.keys.length > 0 && now < cachedJwks.expiresAtMs) {
+  if (!forceRefresh && cachedJwks.keys.length > 0 && now < cachedJwks.expiresAtMs) {
     return cachedJwks.keys;
   }
   const res = await fetch(GOOGLE_JWK_URL);
@@ -194,9 +262,16 @@ async function verifyFirebaseIdToken(authHeader, projectId) {
   if (!payload.sub || typeof payload.sub !== "string") throw new Error("Missing token subject.");
   if (typeof payload.exp !== "number" || payload.exp <= nowSec) throw new Error("Token expired.");
   if (typeof payload.iat !== "number" || payload.iat > nowSec + 60) throw new Error("Invalid token issued-at.");
+  if (payload.nbf !== undefined && (typeof payload.nbf !== "number" || payload.nbf > nowSec + 60)) {
+    throw new Error("Token not yet valid.");
+  }
 
-  const jwks = await getGoogleJwks();
-  const jwk = jwks.find((k) => k.kid === header.kid);
+  let jwks = await getGoogleJwks(false);
+  let jwk = jwks.find((k) => k.kid === header.kid);
+  if (!jwk) {
+    jwks = await getGoogleJwks(true);
+    jwk = jwks.find((k) => k.kid === header.kid);
+  }
   if (!jwk) throw new Error("Unknown token signing key.");
 
   const key = await crypto.subtle.importKey(
@@ -283,11 +358,12 @@ async function getFirestoreAccessToken(env) {
 }
 
 function toFsValue(val) {
+  if (val === null || val === undefined) return { nullValue: null };
   if (typeof val === "boolean") return { booleanValue: val };
   if (typeof val === "number") {
     return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
   }
-  return { stringValue: String(val ?? "") };
+  return { stringValue: String(val) };
 }
 
 function fromFsFields(fields = {}) {
@@ -297,11 +373,18 @@ function fromFsFields(fields = {}) {
     else if ("integerValue" in v) out[k] = Number(v.integerValue);
     else if ("doubleValue" in v) out[k] = Number(v.doubleValue);
     else if ("booleanValue" in v) out[k] = Boolean(v.booleanValue);
+    else if ("nullValue" in v) out[k] = null;
   }
   return out;
 }
 
-async function fsGetDoc(env, path) {
+function fsDocName(env, path) {
+  const projectId = env.FIREBASE_PROJECT_ID;
+  const dbId = env.FIREBASE_DATABASE_ID || "(default)";
+  return `projects/${projectId}/databases/${dbId}/documents/${path}`;
+}
+
+async function fsGetDocWithMeta(env, path) {
   const token = await getFirestoreAccessToken(env);
   const res = await fetch(`${firestoreDocsBase(env)}/${path}`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -309,7 +392,15 @@ async function fsGetDoc(env, path) {
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Firestore GET ${path} failed (HTTP ${res.status}).`);
   const doc = await res.json();
-  return fromFsFields(doc.fields);
+  return {
+    data: fromFsFields(doc.fields),
+    updateTime: doc.updateTime || "",
+  };
+}
+
+async function fsGetDoc(env, path) {
+  const meta = await fsGetDocWithMeta(env, path);
+  return meta ? meta.data : null;
 }
 
 async function fsSetDoc(env, path, obj) {
@@ -327,13 +418,16 @@ async function fsSetDoc(env, path, obj) {
   if (!res.ok) throw new Error(`Firestore PATCH ${path} failed (HTTP ${res.status}).`);
 }
 
-async function fsUpdateFields(env, path, obj) {
+async function fsUpdateFields(env, path, obj, updateTime = null) {
   const token = await getFirestoreAccessToken(env);
   const fields = {};
   const maskParams = new URLSearchParams();
   for (const [k, v] of Object.entries(obj)) {
     fields[k] = toFsValue(v);
     maskParams.append("updateMask.fieldPaths", k);
+  }
+  if (updateTime) {
+    maskParams.append("currentDocument.updateTime", updateTime);
   }
   const res = await fetch(`${firestoreDocsBase(env)}/${path}?${maskParams.toString()}`, {
     method: "PATCH",
@@ -343,7 +437,47 @@ async function fsUpdateFields(env, path, obj) {
     },
     body: JSON.stringify({ fields }),
   });
-  if (!res.ok) throw new Error(`Firestore update ${path} failed (HTTP ${res.status}).`);
+  if (!res.ok) {
+    const err = new Error(`Firestore update ${path} failed (HTTP ${res.status}).`);
+    err.status = res.status;
+    throw err;
+  }
+}
+
+async function fsCommitWrites(env, writes) {
+  const token = await getFirestoreAccessToken(env);
+  const res = await fetch(`${firestoreDocsBase(env)}:commit`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ writes }),
+  });
+  if (!res.ok) {
+    const err = new Error(`Firestore commit failed (HTTP ${res.status}).`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+function buildMaskedUpdateWrite(env, path, obj, currentDocument) {
+  const fields = {};
+  const fieldPaths = [];
+  for (const [k, v] of Object.entries(obj)) {
+    fields[k] = toFsValue(v);
+    fieldPaths.push(k);
+  }
+  const write = {
+    update: {
+      name: fsDocName(env, path),
+      fields,
+    },
+    updateMask: { fieldPaths },
+  };
+  if (currentDocument) write.currentDocument = currentDocument;
+  return write;
 }
 
 function cashfreeHeaders(env) {
@@ -375,72 +509,159 @@ async function fetchCashfreePayments(env, orderId) {
 }
 
 async function fulfillPaidOrder(env, orderId, cfOrder, cfPaymentIdHint = "") {
-  const orderDoc = await fsGetDoc(env, `paymentOrders/${orderId}`);
-  if (!orderDoc) {
-    return { fulfilled: false, reason: "order_not_found" };
-  }
-  if (orderDoc.fulfilled === true) {
-    const ent = await fsGetDoc(env, `entitlements/${orderDoc.uid}`);
-    return {
-      fulfilled: true,
-      alreadyFulfilled: true,
-      planTier: ent?.planTier || orderDoc.planTier,
-      expiresAtMs: ent?.expiresAtMs || 0,
-    };
-  }
-
   const orderStatus = String(cfOrder?.order_status || "").toUpperCase();
   const orderCurrency = String(cfOrder?.order_currency || "").toUpperCase();
   const paidAmount = Number(cfOrder?.order_amount);
-  const expectedAmount = Number(orderDoc.expectedAmountInr);
-
-  if (orderStatus !== "PAID") {
-    return { fulfilled: false, reason: `order_status_${orderStatus || "unknown"}` };
-  }
-  if (orderCurrency !== "INR" || !Number.isFinite(paidAmount) || Math.abs(paidAmount - expectedAmount) > 0.01) {
-    await fsUpdateFields(env, `paymentOrders/${orderId}`, {
-      status: "AMOUNT_MISMATCH",
-      updatedAtMs: Date.now(),
-    });
-    return { fulfilled: false, reason: "amount_or_currency_mismatch" };
-  }
 
   let cfPaymentId = cfPaymentIdHint;
-  if (!cfPaymentId) {
+  if (orderStatus === "PAID" && !cfPaymentId) {
     const payments = await fetchCashfreePayments(env, orderId);
     const success = payments.find((p) => String(p.payment_status || "").toUpperCase() === "SUCCESS");
     cfPaymentId = String(success?.cf_payment_id || "");
   }
 
-  const existingEnt = await fsGetDoc(env, `entitlements/${orderDoc.uid}`);
-  const nextEnt = computeNextEntitlement(
-    existingEnt,
-    {
-      orderId,
-      planTier: orderDoc.planTier,
-      billingCycle: orderDoc.billingCycle,
-      durationDays: Number(orderDoc.durationDays || 365),
-    },
-    cfPaymentId,
-  );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const orderMeta = await fsGetDocWithMeta(env, `paymentOrders/${orderId}`);
+    if (!orderMeta) {
+      return { fulfilled: false, reason: "order_not_found" };
+    }
+    const orderDoc = orderMeta.data;
+    if (orderDoc.fulfilled === true) {
+      const ent = await fsGetDoc(env, `entitlements/${orderDoc.uid}`);
+      return {
+        fulfilled: true,
+        alreadyFulfilled: true,
+        planTier: ent?.planTier || orderDoc.planTier,
+        expiresAtMs: ent?.expiresAtMs || 0,
+      };
+    }
 
-  await fsSetDoc(env, `entitlements/${orderDoc.uid}`, nextEnt);
-  await fsUpdateFields(env, `paymentOrders/${orderId}`, {
-    status: "PAID",
-    fulfilled: true,
-    cfPaymentId,
-    fulfilledAtMs: Date.now(),
-  });
+    const expectedAmount = Number(orderDoc.expectedAmountInr);
+    if (orderStatus !== "PAID") {
+      return { fulfilled: false, reason: `order_status_${orderStatus || "UNKNOWN"}` };
+    }
+    if (orderCurrency !== "INR" || !Number.isFinite(paidAmount) || Math.abs(paidAmount - expectedAmount) > 0.01) {
+      try {
+        await fsUpdateFields(
+          env,
+          `paymentOrders/${orderId}`,
+          {
+            status: "AMOUNT_MISMATCH",
+            updatedAtMs: Date.now(),
+          },
+          orderMeta.updateTime || null,
+        );
+      } catch (err) {
+        if (err?.status === 400 || err?.status === 409 || err?.status === 412) {
+          continue;
+        }
+        throw err;
+      }
+      return { fulfilled: false, reason: "amount_or_currency_mismatch" };
+    }
 
-  return {
-    fulfilled: true,
-    alreadyFulfilled: false,
-    planTier: nextEnt.planTier,
-    expiresAtMs: nextEnt.expiresAtMs,
-  };
+    const existingEntMeta = await fsGetDocWithMeta(env, `entitlements/${orderDoc.uid}`);
+    const existingEnt = existingEntMeta?.data || null;
+
+    if (
+      orderDoc.billingCycle === "FOUNDER_YEAR1" &&
+      existingEnt?.founderUsed === true &&
+      String(existingEnt?.lastOrderId || "") !== orderId
+    ) {
+      try {
+        await fsUpdateFields(
+          env,
+          `paymentOrders/${orderId}`,
+          {
+            status: "FOUNDER_ALREADY_USED",
+            needsManualReview: true,
+            cfPaymentId,
+            updatedAtMs: Date.now(),
+          },
+          orderMeta.updateTime || null,
+        );
+      } catch (err) {
+        if (err?.status === 400 || err?.status === 409 || err?.status === 412) {
+          continue;
+        }
+        throw err;
+      }
+      return { fulfilled: false, reason: "founder_already_used" };
+    }
+
+    const nextEnt = computeNextEntitlement(
+      existingEnt,
+      {
+        orderId,
+        planTier: orderDoc.planTier,
+        billingCycle: orderDoc.billingCycle,
+        durationDays: Number(orderDoc.durationDays || 365),
+      },
+      cfPaymentId,
+    );
+
+    const nowMs = Date.now();
+    const writes = [
+      buildMaskedUpdateWrite(
+        env,
+        `entitlements/${orderDoc.uid}`,
+        nextEnt,
+        existingEntMeta?.updateTime ? { updateTime: existingEntMeta.updateTime } : { exists: false },
+      ),
+      buildMaskedUpdateWrite(
+        env,
+        `paymentOrders/${orderId}`,
+        {
+          status: "PAID",
+          fulfilled: true,
+          cfPaymentId,
+          fulfilledAtMs: nowMs,
+          updatedAtMs: nowMs,
+        },
+        orderMeta.updateTime ? { updateTime: orderMeta.updateTime } : { exists: true },
+      ),
+    ];
+
+    try {
+      await fsCommitWrites(env, writes);
+      return {
+        fulfilled: true,
+        alreadyFulfilled: false,
+        planTier: nextEnt.planTier,
+        expiresAtMs: nextEnt.expiresAtMs,
+      };
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 409 || err?.status === 412) {
+        const recheck = await fsGetDoc(env, `paymentOrders/${orderId}`);
+        if (recheck?.fulfilled === true) {
+          const ent = await fsGetDoc(env, `entitlements/${orderDoc.uid}`);
+          return {
+            fulfilled: true,
+            alreadyFulfilled: true,
+            planTier: ent?.planTier || orderDoc.planTier,
+            expiresAtMs: ent?.expiresAtMs || 0,
+          };
+        }
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  const finalOrder = await fsGetDoc(env, `paymentOrders/${orderId}`);
+  if (finalOrder?.fulfilled === true) {
+    const ent = await fsGetDoc(env, `entitlements/${finalOrder.uid}`);
+    return {
+      fulfilled: true,
+      alreadyFulfilled: true,
+      planTier: ent?.planTier || finalOrder.planTier,
+      expiresAtMs: ent?.expiresAtMs || 0,
+    };
+  }
+  return { fulfilled: false, reason: "concurrent_update_conflict" };
 }
 
-async function handleCreateOrder(request, env, url) {
+async function handleCreateOrder(request, env) {
   let auth;
   try {
     auth = await verifyFirebaseIdToken(request.headers.get("Authorization"), env.FIREBASE_PROJECT_ID);
@@ -474,18 +695,36 @@ async function handleCreateOrder(request, env, url) {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
   const orderId = `kb_${Date.now()}_${randomHex}`;
-  const notifyUrl = `${url.origin}/webhook`;
+  const notifyUrl = `${resolveCanonicalOrigin(env)}/webhook`;
+  const validEmail = sanitizeEmail(auth.email) || sanitizeEmail(body?.customerEmail);
+
+  // Record initial CREATING order before calling Cashfree so no unfulfillable orphan order can occur.
+  await fsSetDoc(env, `paymentOrders/${orderId}`, {
+    orderId,
+    cfOrderId: "",
+    uid: auth.uid,
+    planTier: offer.planTier,
+    billingCycle: offer.billingCycle,
+    expectedAmountInr: offer.amountInr,
+    durationDays: offer.durationDays,
+    status: "CREATING",
+    fulfilled: false,
+    cfPaymentId: "",
+    createdAtMs: Date.now(),
+  });
+
+  const customerDetails = {
+    customer_id: auth.uid.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48),
+    customer_phone: customerPhone,
+    customer_name: auth.name || String(body?.customerName || "").trim() || "Karobar User",
+  };
+  if (validEmail) customerDetails.customer_email = validEmail;
 
   const cfPayload = {
     order_id: orderId,
     order_amount: offer.amountInr,
     order_currency: "INR",
-    customer_details: {
-      customer_id: auth.uid.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48),
-      customer_phone: customerPhone,
-      customer_email: auth.email || String(body?.customerEmail || "").trim() || undefined,
-      customer_name: auth.name || String(body?.customerName || "").trim() || "Karobar User",
-    },
+    customer_details: customerDetails,
     order_meta: {
       notify_url: notifyUrl,
     },
@@ -497,14 +736,23 @@ async function handleCreateOrder(request, env, url) {
     },
   };
 
-  const cfRes = await fetch(`${cashfreeBaseUrl(env)}/orders`, {
-    method: "POST",
-    headers: {
-      ...cashfreeHeaders(env),
-      "x-request-id": orderId,
-    },
-    body: JSON.stringify(cfPayload),
-  });
+  let cfRes;
+  try {
+    cfRes = await fetch(`${cashfreeBaseUrl(env)}/orders`, {
+      method: "POST",
+      headers: {
+        ...cashfreeHeaders(env),
+        "x-request-id": orderId,
+      },
+      body: JSON.stringify(cfPayload),
+    });
+  } catch (err) {
+    await fsUpdateFields(env, `paymentOrders/${orderId}`, {
+      status: "CREATE_FAILED",
+      updatedAtMs: Date.now(),
+    }).catch(() => {});
+    throw err;
+  }
 
   const cfText = await cfRes.text();
   let cfData = {};
@@ -515,6 +763,10 @@ async function handleCreateOrder(request, env, url) {
   }
 
   if (!cfRes.ok || !cfData.payment_session_id) {
+    await fsUpdateFields(env, `paymentOrders/${orderId}`, {
+      status: "CREATE_FAILED",
+      updatedAtMs: Date.now(),
+    }).catch(() => {});
     return jsonResponse(
       {
         error: cfData.message || `Cashfree Create Order failed (HTTP ${cfRes.status}).`,
@@ -524,18 +776,10 @@ async function handleCreateOrder(request, env, url) {
     );
   }
 
-  await fsSetDoc(env, `paymentOrders/${orderId}`, {
-    orderId,
+  await fsUpdateFields(env, `paymentOrders/${orderId}`, {
     cfOrderId: String(cfData.cf_order_id || ""),
-    uid: auth.uid,
-    planTier: offer.planTier,
-    billingCycle: offer.billingCycle,
-    expectedAmountInr: offer.amountInr,
-    durationDays: offer.durationDays,
     status: String(cfData.order_status || "ACTIVE"),
-    fulfilled: false,
-    cfPaymentId: "",
-    createdAtMs: Date.now(),
+    updatedAtMs: Date.now(),
   });
 
   return jsonResponse({
@@ -572,29 +816,26 @@ async function handleVerifyOrder(request, env) {
   const cfOrder = await fetchCashfreeOrder(env, orderId);
   const status = String(cfOrder?.order_status || "ACTIVE").toUpperCase();
   if (status !== "PAID") {
-    return jsonResponse({
-      orderId,
-      orderStatus: status,
-      fulfilled: false,
-      planTier: "",
-      expiresAtMs: 0,
-    });
+    return jsonResponse(
+      buildVerifyOrderResponse(orderId, status, {
+        fulfilled: false,
+        reason: `order_status_${status || "UNKNOWN"}`,
+      }),
+    );
   }
 
   const result = await fulfillPaidOrder(env, orderId, cfOrder);
-  return jsonResponse({
-    orderId,
-    orderStatus: status,
-    fulfilled: result.fulfilled,
-    planTier: result.planTier || "",
-    expiresAtMs: result.expiresAtMs || 0,
-  });
+  return jsonResponse(buildVerifyOrderResponse(orderId, status, result));
 }
 
 async function handleWebhook(request, env) {
   const rawBody = await request.text();
   const signature = request.headers.get("x-webhook-signature") || "";
   const timestamp = request.headers.get("x-webhook-timestamp") || "";
+
+  if (!isWebhookTimestampFresh(timestamp)) {
+    return jsonResponse({ error: "Stale or invalid webhook timestamp" }, 400);
+  }
 
   const isValid = await verifyWebhookSignature(
     timestamp,
@@ -620,29 +861,47 @@ async function handleWebhook(request, env) {
   const cfPaymentId = String(data?.payment?.cf_payment_id || "");
 
   if (orderId) {
-    if (type === "PAYMENT_SUCCESS_WEBHOOK") {
-      if (paymentStatus === "SUCCESS") {
-        // Always re-verify via GET /orders/{order_id} before unlocking entitlement.
-        const cfOrder = await fetchCashfreeOrder(env, orderId);
-        await fulfillPaidOrder(env, orderId, cfOrder, cfPaymentId);
-      } else if (paymentStatus === "PENDING") {
-        await fsUpdateFields(env, `paymentOrders/${orderId}`, {
-          status: "PENDING",
-          updatedAtMs: Date.now(),
-        });
+    if (type === "PAYMENT_SUCCESS_WEBHOOK" && paymentStatus === "SUCCESS") {
+      // Always re-verify via GET /orders/{order_id} before unlocking entitlement.
+      const cfOrder = await fetchCashfreeOrder(env, orderId);
+      await fulfillPaidOrder(env, orderId, cfOrder, cfPaymentId);
+    } else if (
+      (type === "PAYMENT_SUCCESS_WEBHOOK" && paymentStatus === "PENDING") ||
+      type === "PAYMENT_FAILED_WEBHOOK" ||
+      type === "PAYMENT_USER_DROPPED_WEBHOOK"
+    ) {
+      const orderMeta = await fsGetDocWithMeta(env, `paymentOrders/${orderId}`);
+      const alreadyPaid =
+        orderMeta &&
+        (orderMeta.data.fulfilled === true ||
+          String(orderMeta.data.status || "").toUpperCase() === "PAID");
+      if (orderMeta && !alreadyPaid) {
+        const update =
+          type === "PAYMENT_FAILED_WEBHOOK"
+            ? {
+                status: "FAILED",
+                lastErrorCode: String(data?.error_details?.error_code || ""),
+                lastErrorReason: String(data?.error_details?.error_reason || ""),
+                updatedAtMs: Date.now(),
+              }
+            : type === "PAYMENT_USER_DROPPED_WEBHOOK"
+              ? {
+                  status: "USER_DROPPED",
+                  updatedAtMs: Date.now(),
+                }
+              : {
+                  status: "PENDING",
+                  updatedAtMs: Date.now(),
+                };
+        try {
+          await fsUpdateFields(env, `paymentOrders/${orderId}`, update, orderMeta.updateTime || null);
+        } catch (err) {
+          // Concurrent fulfillment likely updated the order; never downgrade it.
+          if (err?.status !== 400 && err?.status !== 409 && err?.status !== 412) {
+            throw err;
+          }
+        }
       }
-    } else if (type === "PAYMENT_FAILED_WEBHOOK") {
-      await fsUpdateFields(env, `paymentOrders/${orderId}`, {
-        status: "FAILED",
-        lastErrorCode: String(data?.error_details?.error_code || ""),
-        lastErrorReason: String(data?.error_details?.error_reason || ""),
-        updatedAtMs: Date.now(),
-      });
-    } else if (type === "PAYMENT_USER_DROPPED_WEBHOOK") {
-      await fsUpdateFields(env, `paymentOrders/${orderId}`, {
-        status: "USER_DROPPED",
-        updatedAtMs: Date.now(),
-      });
     }
   }
 
@@ -664,12 +923,17 @@ export default {
       return jsonResponse({ error: "Method not allowed" }, 405);
     }
 
-    if (!env.CASHFREE_APP_ID || !env.CASHFREE_SECRET_KEY) {
-      return jsonResponse({ error: "Server payment credentials not configured." }, 500);
+    if (
+      !env.CASHFREE_APP_ID ||
+      !env.CASHFREE_SECRET_KEY ||
+      !env.FIREBASE_PROJECT_ID ||
+      !env.FIREBASE_SERVICE_ACCOUNT_JSON
+    ) {
+      return jsonResponse({ error: "Server payment or Firebase credentials not configured." }, 500);
     }
 
     try {
-      if (url.pathname === "/create-order") return await handleCreateOrder(request, env, url);
+      if (url.pathname === "/create-order") return await handleCreateOrder(request, env);
       if (url.pathname === "/verify-order") return await handleVerifyOrder(request, env);
       if (url.pathname === "/webhook") return await handleWebhook(request, env);
       return jsonResponse({ error: "Not found" }, 404);

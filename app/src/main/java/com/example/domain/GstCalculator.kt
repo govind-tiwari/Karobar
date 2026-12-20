@@ -198,6 +198,8 @@ object GstCalculator {
     val igstSum = computedLines.sumOf { it.igstPaise }
     val cessSum = computedLines.sumOf { it.cessPaise }
 
+    // NOTE: invoiceDiscountPaise is intentionally applied post-tax here to preserve
+    // parity with existing ParityPhase8Test expectations (line-level discounts are pre-tax).
     val preDiscountTotal = subtotalPaise + cgstSum + sgstSum + igstSum + cessSum + extraCharges
     val appliedInvoiceDiscount = invoiceDiscountPaise.coerceIn(0L, preDiscountTotal)
     val afterDisc = (preDiscountTotal - appliedInvoiceDiscount).coerceAtLeast(0L)
@@ -297,12 +299,13 @@ object GstCalculator {
   }
 
   fun formatQty(qtyMilli: Long): String {
-    val whole = qtyMilli / 1000L
+    val sign = if (qtyMilli < 0L) "-" else ""
+    val whole = abs(qtyMilli / 1000L)
     val frac = abs(qtyMilli % 1000L)
     return if (frac == 0L) {
-      whole.toString()
+      "$sign$whole"
     } else {
-      "$whole.${frac.toString().padStart(3, '0').trimEnd('0')}"
+      "$sign$whole.${frac.toString().padStart(3, '0').trimEnd('0')}"
     }
   }
 

@@ -96,12 +96,13 @@ object RecurringScheduleHelper {
         val gstPaise =
           if (avgGstBps > 0) (totalPaise * avgGstBps) / (10000 + avgGstBps)
           else 0L
+        val expId = LekhaDao.newId()
         val exp =
           ExpenseEntity(
-            id = LekhaDao.newId(),
+            id = expId,
             userId = tpl.userId,
             businessId = tpl.businessId,
-            expenseNumber = "EXP-${(nowMs % 100_000L).toString().padStart(4, '0')}",
+            expenseNumber = "EXP-${expId.takeLast(6).uppercase()}",
             categoryName = tpl.title.ifBlank { "Recurring Expense" }.take(80),
             partyId = tpl.partyId,
             partyName = tpl.partyName,
@@ -177,6 +178,7 @@ object RecurringScheduleHelper {
           cgstPaise = calc.cgstPaise,
           sgstPaise = calc.sgstPaise,
           igstPaise = calc.igstPaise,
+          cessPaise = calc.cessPaise,
           roundOffPaise = calc.roundOffPaise,
           grandTotalPaise = calc.grandTotalPaise,
           paidPaise = 0L,

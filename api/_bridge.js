@@ -1,5 +1,20 @@
 import worker from "../backend/cashfree-worker/src/index.js";
 
+const DEFAULT_CANONICAL_ORIGIN = "https://karobarpay.whishpertales.store";
+
+function resolveCanonicalOrigin() {
+  const raw = String(process.env.CANONICAL_ORIGIN || DEFAULT_CANONICAL_ORIGIN).trim().replace(/\/+$/, "");
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:" && parsed.hostname) {
+      return parsed.origin;
+    }
+  } catch {
+    // Fall back to safe hardcoded production origin
+  }
+  return DEFAULT_CANONICAL_ORIGIN;
+}
+
 async function readRawBody(req) {
   const chunks = [];
   for await (const chunk of req) {
@@ -13,9 +28,7 @@ async function readRawBody(req) {
  * while preserving the exact raw request body for HMAC-SHA256 webhook verification.
  */
 export async function forwardToWorker(req, res, pathname) {
-  const proto = req.headers["x-forwarded-proto"] || "https";
-  const host = req.headers["x-forwarded-host"] || req.headers.host || "karobar-alpha.vercel.app";
-  const url = `${proto}://${host}${pathname}`;
+  const url = `${resolveCanonicalOrigin()}${pathname}`;
 
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {

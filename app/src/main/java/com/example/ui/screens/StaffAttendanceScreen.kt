@@ -186,13 +186,19 @@ fun StaffAttendanceScreen(
               item {
                 Row(
                   modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   val presentCount = activeStaff.count { m ->
                     attendanceList.any { !it.deleted && it.staffId == m.id && it.dateKey == dateKey && it.status in listOf("PRESENT", "WEEKLY_OFF") }
                   }
-                  Text("Marked Present: $presentCount / ${activeStaff.size}", style = MaterialTheme.typography.titleSmall)
+                  Text(
+                    "Marked Present: $presentCount / ${activeStaff.size}",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
                   OutlinedButton(
                     onClick = { onMarkAllPresent(dateKey) },
                     shape = RoundedCornerShape(8.dp),
@@ -231,7 +237,8 @@ fun StaffAttendanceScreen(
                       TextButton(onClick = { overtimeTarget = member }) {
                         Icon(Icons.Filled.AccessTime, contentDescription = null)
                         Spacer(modifier = Modifier.width(3.dp))
-                        Text(if ((mark?.overtimePayPaise ?: 0L) > 0L) "OT ${GstCalculator.formatInr(mark!!.overtimePayPaise)}" else "+ OT")
+                        val otPay = mark?.overtimePayPaise ?: 0L
+                        Text(if (otPay > 0L) "OT ${GstCalculator.formatInr(otPay)}" else "+ OT")
                       }
                     }
 
@@ -446,7 +453,8 @@ fun StaffAttendanceScreen(
   overtimeTarget?.let { member ->
     val mark = attendanceList.firstOrNull { !it.deleted && it.staffId == member.id && it.dateKey == dateKey }
     var minsText by remember { mutableStateOf((mark?.overtimeMinutes ?: 60).toString()) }
-    var payText by remember { mutableStateOf(if ((mark?.overtimePayPaise ?: 0L) > 0L) GstCalculator.paiseToPlainRupees(mark!!.overtimePayPaise) else "150") }
+    val existingOtPay = mark?.overtimePayPaise ?: 0L
+    var payText by remember { mutableStateOf(if (existingOtPay > 0L) GstCalculator.paiseToPlainRupees(existingOtPay) else "150") }
     AlertDialog(
       onDismissRequest = { overtimeTarget = null },
       title = { Text("Overtime • ${member.name} ($dateKey)") },

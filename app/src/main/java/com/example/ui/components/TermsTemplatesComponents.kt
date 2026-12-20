@@ -107,9 +107,13 @@ fun TermsTemplatesManagerSheet(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
           Icon(Icons.Filled.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-          Text("Terms & Conditions", style = MaterialTheme.typography.titleLarge)
+          Text("Terms & Conditions", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Button(
           onClick = {
@@ -383,24 +387,24 @@ private fun TermsTemplateEditorDialog(
                 IconButton(
                   onClick = { clauses = reorderTermsClauses(clauses, idx, idx - 1) },
                   enabled = idx > 0,
-                  modifier = Modifier.size(32.dp),
+                  modifier = Modifier.size(48.dp),
                 ) {
-                  Icon(Icons.Filled.ArrowUpward, contentDescription = "Move clause up", modifier = Modifier.size(16.dp))
+                  Icon(Icons.Filled.ArrowUpward, contentDescription = "Move clause up", modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                   onClick = { clauses = reorderTermsClauses(clauses, idx, idx + 1) },
                   enabled = idx < clauses.lastIndex,
-                  modifier = Modifier.size(32.dp),
+                  modifier = Modifier.size(48.dp),
                 ) {
-                  Icon(Icons.Filled.ArrowDownward, contentDescription = "Move clause down", modifier = Modifier.size(16.dp))
+                  Icon(Icons.Filled.ArrowDownward, contentDescription = "Move clause down", modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                   onClick = {
                     clauses = if (clauses.size <= 1) listOf("") else clauses.toMutableList().apply { removeAt(idx) }
                   },
-                  modifier = Modifier.size(32.dp),
+                  modifier = Modifier.size(48.dp),
                 ) {
-                  Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove clause", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                  Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove clause", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                 }
               }
             }

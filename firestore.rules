@@ -66,13 +66,22 @@ service cloud.firestore {
              (isActiveStaff(userId, businessId) && staffRole(userId, businessId) in allowedRoles);
     }
 
+    function isActiveEntitlement(ent) {
+      let planTier = ent.get('planTier', 'FREE');
+      let expiresAtMs = ent.get('expiresAtMs', 0);
+      let trialEndsAtMs = ent.get('trialEndsAtMs', 0);
+      return ent.get('billingEnforcementEnabled', false) != true ||
+             (planTier is string &&
+              planTier in ['PLUS', 'BUSINESS'] &&
+              expiresAtMs is int &&
+              (expiresAtMs == 0 || expiresAtMs > request.time.toMillis())) ||
+             (trialEndsAtMs is int &&
+              trialEndsAtMs > request.time.toMillis());
+    }
+
     function canSyncCloud(userId) {
       let entPath = /databases/$(database)/documents/entitlements/$(userId);
-      return !exists(entPath) ||
-             get(entPath).data.get('billingEnforcementEnabled', false) != true ||
-             get(entPath).data.get('planTier', 'FREE') in ['PLUS', 'BUSINESS'] ||
-             (get(entPath).data.get('trialEndsAtMs', 0) is int &&
-              get(entPath).data.get('trialEndsAtMs', 0) > request.time.toMillis());
+      return !exists(entPath) || isActiveEntitlement(get(entPath).data);
     }
 
     function isValidTs(ts) {
@@ -502,6 +511,8 @@ service cloud.firestore {
     //   - referralBonusDays: int
     //   - referralCount: int
     //   - billingEnforcementEnabled: bool
+    // /paymentOrders/{orderId} is strictly server-only (Admin SDK / Worker)
+    // and remains blocked for all client reads/writes via global default-deny.
     match /entitlements/{userId} {
       allow read: if isOwner(userId);
       allow create, update, delete: if false;

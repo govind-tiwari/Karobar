@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildVerifyOrderResponse,
   computeNextEntitlement,
   computeWebhookSignature,
+  isWebhookTimestampFresh,
   resolvePlanOffer,
   verifyWebhookSignature,
 } from "../src/index.js";
@@ -40,7 +42,25 @@ test("verifyWebhookSignature validates raw body HMAC-SHA256 and rejects tampered
   assert.equal(await verifyWebhookSignature(ts, rawBody, sig, "wrong_secret"), false);
 });
 
-test("computeNextEntitlement extends from active expiry, marks founderUsed, and never downgrades higher tier", () => {
+test("isWebhookTimestampFresh accepts ms/s epoch within ±10 min and rejects skewed or invalid timestamps", () => {
+  const now = 1_750_000_000_000;
+  const nowSec = Math.floor(now / 1000);
+
+  assert.equal(isWebhookTimestampFresh(String(now), now), true);
+  assert.equal(isWebhookTimestampFresh(String(now - 9 * 60_000), now), true);
+  assert.equal(isWebhookTimestampFresh(String(now + 9 * 60_000), now), true);
+  assert.equal(isWebhookTimestampFresh(String(nowSec), now), true);
+  assert.equal(isWebhookTimestampFresh(String(nowSec - 599), now), true);
+
+  assert.equal(isWebhookTimestampFresh(String(now - 10 * 60_000 - 1), now), false);
+  assert.equal(isWebhookTimestampFresh(String(now + 10 * 60_000 + 1), now), false);
+  assert.equal(isWebhookTimestampFresh(String(nowSec - 601), now), false);
+  assert.equal(isWebhookTimestampFresh("", now), false);
+  assert.equal(isWebhookTimestampFresh("not-a-timestamp", now), false);
+  assert.equal(isWebhookTimestampFresh("0", now), false);
+});
+
+test("computeNextEntitlement extends from active expiry, marks founderUsed, and preserves higher tier and billingCycle", () => {
   const now = 1_750_000_000_000;
   const fresh = computeNextEntitlement(
     null,
@@ -49,17 +69,98 @@ test("computeNextEntitlement extends from active expiry, marks founderUsed, and 
     now,
   );
   assert.equal(fresh.planTier, "PLUS");
+  assert.equal(fresh.billingCycle, "FOUNDER_YEAR1");
   assert.equal(fresh.founderUsed, true);
   assert.equal(fresh.billingEnforcementEnabled, true);
   assert.equal(fresh.expiresAtMs, now + 365 * 86_400_000);
   assert.equal(fresh.lastPaymentUtr, "999001");
+  assert.equal(fresh.lastOrderId, "kb_1");
 
   const extended = computeNextEntitlement(
-    { planTier: "BUSINESS", expiresAtMs: now + 30 * 86_400_000, founderUsed: false },
+    { planTier: "BUSINESS", billingCycle: "ANNUAL", expiresAtMs: now + 30 * 86_400_000, founderUsed: false },
     { orderId: "kb_2", planTier: "PLUS", billingCycle: "MONTHLY", durationDays: 30 },
     "999002",
     now,
   );
   assert.equal(extended.planTier, "BUSINESS");
+  assert.equal(extended.billingCycle, "ANNUAL");
   assert.equal(extended.expiresAtMs, now + 60 * 86_400_000);
+});
+
+test("computeNextEntitlement is idempotent when lastOrderId matches incoming order", () => {
+  const now = 1_750_000_000_000;
+  const existing = {
+    planTier: "BUSINESS",
+    billingCycle: "ANNUAL",
+    expiresAtMs: now + 365 * 86_400_000,
+    trialUsed: true,
+    trialEndsAtMs: 0,
+    founderUsed: false,
+    referralBonusDays: 30,
+    referralCount: 1,
+    lastPaymentUtr: "utr_orig",
+    lastOrderId: "kb_same_1",
+    billingEnforcementEnabled: true,
+    updatedAtMs: now - 5_000,
+  };
+
+  const replayed = computeNextEntitlement(
+    existing,
+    { orderId: "kb_same_1", planTier: "PLUS", billingCycle: "MONTHLY", durationDays: 30 },
+    "utr_orig",
+    now,
+  );
+
+  assert.equal(replayed.planTier, "BUSINESS");
+  assert.equal(replayed.billingCycle, "ANNUAL");
+  assert.equal(replayed.expiresAtMs, existing.expiresAtMs);
+  assert.equal(replayed.lastOrderId, "kb_same_1");
+  assert.equal(replayed.referralBonusDays, 30);
+  assert.equal(replayed.updatedAtMs, existing.updatedAtMs);
+});
+
+test("buildVerifyOrderResponse includes reason for unfulfilled and fulfilled results", () => {
+  assert.deepEqual(
+    buildVerifyOrderResponse("kb_1", "PAID", {
+      fulfilled: false,
+      reason: "amount_or_currency_mismatch",
+    }),
+    {
+      orderId: "kb_1",
+      orderStatus: "PAID",
+      fulfilled: false,
+      planTier: "",
+      expiresAtMs: 0,
+      reason: "amount_or_currency_mismatch",
+    },
+  );
+  assert.deepEqual(
+    buildVerifyOrderResponse("kb_2", "PAID", {
+      fulfilled: false,
+      reason: "founder_already_used",
+    }),
+    {
+      orderId: "kb_2",
+      orderStatus: "PAID",
+      fulfilled: false,
+      planTier: "",
+      expiresAtMs: 0,
+      reason: "founder_already_used",
+    },
+  );
+  assert.deepEqual(
+    buildVerifyOrderResponse("kb_3", "PAID", {
+      fulfilled: true,
+      planTier: "PLUS",
+      expiresAtMs: 1_800_000_000_000,
+    }),
+    {
+      orderId: "kb_3",
+      orderStatus: "PAID",
+      fulfilled: true,
+      planTier: "PLUS",
+      expiresAtMs: 1_800_000_000_000,
+      reason: "",
+    },
+  );
 });

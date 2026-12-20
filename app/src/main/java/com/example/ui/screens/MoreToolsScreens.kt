@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -69,8 +70,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -221,14 +222,16 @@ fun RecurringBillsScreen(
               }
               Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                StatusPill(
-                  text = if (tpl.active) "Every ${tpl.intervalCount} ${tpl.frequency.lowercase()} • Next ${dateFmt.format(Date(tpl.nextRunMs))}" else "PAUSED • ${tpl.frequency.lowercase()}",
-                  containerColor = if (tpl.active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                  contentColor = if (tpl.active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Box(modifier = Modifier.weight(1f)) {
+                  StatusPill(
+                    text = if (tpl.active) "Every ${tpl.intervalCount} ${tpl.frequency.lowercase()} • Next ${dateFmt.format(Date(tpl.nextRunMs))}" else "PAUSED • ${tpl.frequency.lowercase()}",
+                    containerColor = if (tpl.active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (tpl.active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
                 Row {
                   if (onUpdateTemplate != null) {
                     IconButton(onClick = { editingTemplate = tpl }) {
@@ -785,7 +788,7 @@ fun BulkRemindersScreen(
                   },
                   modifier = Modifier.fillMaxWidth().height(48.dp).testTag("send_next_reminder_btn"),
                 ) {
-                  Icon(Icons.Filled.Send, contentDescription = null)
+                  Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
                   Spacer(modifier = Modifier.padding(horizontal = 4.dp))
                   Text("${strings.sendNextReminderLabel}: ${nextDebtor.party.name}")
                 }
@@ -1106,10 +1109,16 @@ fun StaffAndAuditScreen(
       item {
         Row(
           modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(strings.auditTrailLabel, style = MaterialTheme.typography.titleMedium)
+          Text(
+            strings.auditTrailLabel,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
               enabled = filteredLogs.isNotEmpty(),
