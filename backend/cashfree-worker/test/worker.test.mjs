@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildVerifyOrderResponse,
   computeNextEntitlement,
+  computeNextTrialEntitlement,
   computeWebhookSignature,
   isWebhookTimestampFresh,
   resolvePlanOffer,
@@ -163,4 +164,89 @@ test("buildVerifyOrderResponse includes reason for unfulfilled and fulfilled res
       reason: "",
     },
   );
+});
+
+test("computeNextTrialEntitlement handles fresh user, existing FREE doc, alreadyUsed, and active paid plan", () => {
+  const now = 1_750_000_000_000;
+  const fourteenDaysMs = 14 * 86_400_000;
+
+  // Fresh user (null doc)
+  const fresh = computeNextTrialEntitlement(null, now, 14);
+  assert.equal(fresh.alreadyUsed, false);
+  assert.deepEqual(fresh.nextEntitlement, {
+    planTier: "FREE",
+    billingCycle: "ANNUAL",
+    expiresAtMs: 0,
+    trialUsed: true,
+    trialEndsAtMs: now + fourteenDaysMs,
+    founderUsed: false,
+    referralBonusDays: 0,
+    referralCount: 0,
+    lastPaymentUtr: "",
+    billingEnforcementEnabled: true,
+    updatedAtMs: now,
+  });
+
+  // Existing FREE doc with referral bonus fields
+  const freeDoc = {
+    planTier: "FREE",
+    billingCycle: "MONTHLY",
+    expiresAtMs: 0,
+    trialUsed: false,
+    trialEndsAtMs: 0,
+    founderUsed: false,
+    referralBonusDays: 15,
+    referralCount: 2,
+    lastPaymentUtr: "",
+    customField: "keep-me",
+  };
+  const fromFree = computeNextTrialEntitlement(freeDoc, now, 14);
+  assert.equal(fromFree.alreadyUsed, false);
+  assert.equal(fromFree.nextEntitlement.planTier, "FREE");
+  assert.equal(fromFree.nextEntitlement.billingCycle, "MONTHLY");
+  assert.equal(fromFree.nextEntitlement.trialUsed, true);
+  assert.equal(fromFree.nextEntitlement.trialEndsAtMs, now + fourteenDaysMs);
+  assert.equal(fromFree.nextEntitlement.referralBonusDays, 15);
+  assert.equal(fromFree.nextEntitlement.referralCount, 2);
+  assert.equal(fromFree.nextEntitlement.customField, "keep-me");
+  assert.equal(fromFree.nextEntitlement.billingEnforcementEnabled, true);
+  assert.equal(fromFree.nextEntitlement.updatedAtMs, now);
+
+  // Already used trial
+  const used = computeNextTrialEntitlement(
+    { planTier: "FREE", trialUsed: true, trialEndsAtMs: now - 1000 },
+    now,
+    14,
+  );
+  assert.deepEqual(used, { alreadyUsed: true, nextEntitlement: null });
+
+  // Active paid plan preserves planTier, expiresAtMs, founderUsed, lastPaymentUtr
+  const paidExpiry = now + 300 * 86_400_000;
+  const fromPaid = computeNextTrialEntitlement(
+    {
+      planTier: "BUSINESS",
+      billingCycle: "FOUNDER_YEAR1",
+      expiresAtMs: paidExpiry,
+      founderUsed: true,
+      referralBonusDays: 30,
+      referralCount: 1,
+      lastPaymentUtr: "utr_paid_1",
+      lastOrderId: "kb_paid_1",
+      trialUsed: false,
+    },
+    now,
+    14,
+  );
+  assert.equal(fromPaid.alreadyUsed, false);
+  assert.equal(fromPaid.nextEntitlement.planTier, "BUSINESS");
+  assert.equal(fromPaid.nextEntitlement.billingCycle, "FOUNDER_YEAR1");
+  assert.equal(fromPaid.nextEntitlement.expiresAtMs, paidExpiry);
+  assert.equal(fromPaid.nextEntitlement.founderUsed, true);
+  assert.equal(fromPaid.nextEntitlement.referralBonusDays, 30);
+  assert.equal(fromPaid.nextEntitlement.referralCount, 1);
+  assert.equal(fromPaid.nextEntitlement.lastPaymentUtr, "utr_paid_1");
+  assert.equal(fromPaid.nextEntitlement.lastOrderId, "kb_paid_1");
+  assert.equal(fromPaid.nextEntitlement.trialUsed, true);
+  assert.equal(fromPaid.nextEntitlement.trialEndsAtMs, now + fourteenDaysMs);
+  assert.equal(fromPaid.nextEntitlement.billingEnforcementEnabled, true);
 });

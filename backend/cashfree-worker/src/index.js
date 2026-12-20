@@ -4,6 +4,7 @@
  * Endpoints:
  *   POST /create-order  (Auth: Firebase ID token) -> creates server-priced Cashfree PG order
  *   POST /verify-order  (Auth: Firebase ID token) -> re-verifies order status via Cashfree API and fulfills
+ *   POST /start-trial   (Auth: Firebase ID token) -> atomically starts one-time 14-day free trial
  *   POST /webhook       (Auth: HMAC-SHA256 x-webhook-signature on raw body) -> verifies & fulfills idempotently
  *   GET  /health        -> lightweight health check
  *
@@ -123,6 +124,29 @@ export function computeNextEntitlement(existing, order, cfPaymentId, nowMs = Dat
     lastOrderId: incomingOrderId,
     billingEnforcementEnabled: true,
     updatedAtMs: nowMs,
+  };
+}
+
+export function computeNextTrialEntitlement(existing, nowMs = Date.now(), trialDays = 14) {
+  if (existing?.trialUsed === true) {
+    return { alreadyUsed: true, nextEntitlement: null };
+  }
+  return {
+    alreadyUsed: false,
+    nextEntitlement: {
+      ...(existing && typeof existing === "object" ? existing : {}),
+      planTier: existing?.planTier || "FREE",
+      billingCycle: existing?.billingCycle || "ANNUAL",
+      expiresAtMs: Number(existing?.expiresAtMs || 0),
+      trialUsed: true,
+      trialEndsAtMs: nowMs + trialDays * DAY_MS,
+      founderUsed: Boolean(existing?.founderUsed),
+      referralBonusDays: Number(existing?.referralBonusDays || 0),
+      referralCount: Number(existing?.referralCount || 0),
+      lastPaymentUtr: String(existing?.lastPaymentUtr || ""),
+      billingEnforcementEnabled: true,
+      updatedAtMs: nowMs,
+    },
   };
 }
 
@@ -791,6 +815,76 @@ async function handleCreateOrder(request, env) {
   });
 }
 
+async function handleStartTrial(request, env) {
+  let auth;
+  try {
+    auth = await verifyFirebaseIdToken(request.headers.get("Authorization"), env.FIREBASE_PROJECT_ID);
+  } catch (err) {
+    return jsonResponse({ error: err.message || "Unauthorized" }, 401);
+  }
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const existingEntMeta = await fsGetDocWithMeta(env, `entitlements/${auth.uid}`);
+    const existingEnt = existingEntMeta?.data || null;
+    const { alreadyUsed, nextEntitlement } = computeNextTrialEntitlement(existingEnt, Date.now(), 14);
+    if (alreadyUsed) {
+      return jsonResponse(
+        {
+          error: "14-day free trial has already been used on this account.",
+          alreadyUsed: true,
+          trialUsed: true,
+          trialEndsAtMs: Number(existingEnt?.trialEndsAtMs || 0),
+        },
+        409,
+      );
+    }
+
+    const write = buildMaskedUpdateWrite(
+      env,
+      `entitlements/${auth.uid}`,
+      nextEntitlement,
+      existingEntMeta?.updateTime ? { updateTime: existingEntMeta.updateTime } : { exists: false },
+    );
+
+    try {
+      await fsCommitWrites(env, [write]);
+      return jsonResponse({
+        started: true,
+        alreadyUsed: false,
+        trialUsed: true,
+        trialEndsAtMs: nextEntitlement.trialEndsAtMs,
+      });
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 409 || err?.status === 412) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  const finalEnt = await fsGetDoc(env, `entitlements/${auth.uid}`);
+  if (finalEnt?.trialUsed === true) {
+    return jsonResponse(
+      {
+        error: "14-day free trial has already been used on this account.",
+        alreadyUsed: true,
+        trialUsed: true,
+        trialEndsAtMs: Number(finalEnt.trialEndsAtMs || 0),
+      },
+      409,
+    );
+  }
+  return jsonResponse(
+    {
+      error: "Could not start trial due to concurrent update. Please try again.",
+      alreadyUsed: false,
+      trialUsed: false,
+      trialEndsAtMs: 0,
+    },
+    409,
+  );
+}
+
 async function handleVerifyOrder(request, env) {
   let auth;
   try {
@@ -923,16 +1017,17 @@ export default {
       return jsonResponse({ error: "Method not allowed" }, 405);
     }
 
-    if (
-      !env.CASHFREE_APP_ID ||
-      !env.CASHFREE_SECRET_KEY ||
-      !env.FIREBASE_PROJECT_ID ||
-      !env.FIREBASE_SERVICE_ACCOUNT_JSON
-    ) {
-      return jsonResponse({ error: "Server payment or Firebase credentials not configured." }, 500);
+    if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      return jsonResponse({ error: "Server Firebase credentials not configured." }, 500);
     }
 
     try {
+      if (url.pathname === "/start-trial") return await handleStartTrial(request, env);
+
+      if (!env.CASHFREE_APP_ID || !env.CASHFREE_SECRET_KEY) {
+        return jsonResponse({ error: "Server payment or Firebase credentials not configured." }, 500);
+      }
+
       if (url.pathname === "/create-order") return await handleCreateOrder(request, env);
       if (url.pathname === "/verify-order") return await handleVerifyOrder(request, env);
       if (url.pathname === "/webhook") return await handleWebhook(request, env);
