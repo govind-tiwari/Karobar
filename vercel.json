@@ -6,6 +6,7 @@
     { "source": "/start-trial", "destination": "/api/start-trial" },
     { "source": "/register-referral", "destination": "/api/register-referral" },
     { "source": "/claim-referral-reward", "destination": "/api/claim-referral-reward" },
+    { "source": "/send-event-notification", "destination": "/api/send-event-notification" },
     { "source": "/webhook", "destination": "/api/webhook" }
   ]
 }

@@ -391,7 +391,7 @@ async function getFirestoreAccessToken(env) {
   const claim = base64UrlEncode(
     JSON.stringify({
       iss: sa.client_email,
-      scope: "https://www.googleapis.com/auth/datastore",
+      scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging",
       aud: "https://oauth2.googleapis.com/token",
       iat: nowSec,
       exp: nowSec + 3600,
@@ -530,6 +530,176 @@ async function fsCommitWrites(env, writes) {
     throw err;
   }
   return res.json();
+}
+
+async function fsListCollection(env, collectionPath) {
+  const token = await getFirestoreAccessToken(env);
+  const res = await fetch(`${firestoreDocsBase(env)}/${collectionPath}?pageSize=100`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  const json = await res.json();
+  const docs = Array.isArray(json?.documents) ? json.documents : [];
+  return docs.map((d) => {
+    const id = String(d.name || "").split("/").pop() || "";
+    const out = {};
+    for (const [k, v] of Object.entries(d.fields || {})) {
+      out[k] = fromFsValue(v);
+    }
+    return { id, data: out };
+  });
+}
+
+async function syncOwnerPlanBadges(env, ownerUid, planTier) {
+  if (!ownerUid) return;
+  const safeTier = ["BUSINESS", "PLUS", "FREE"].includes(String(planTier || "").toUpperCase())
+    ? String(planTier).toUpperCase()
+    : "FREE";
+  try {
+    const businesses = await fsListCollection(env, `users/${ownerUid}/businesses`);
+    if (!businesses.length) return;
+    const nowMs = Date.now();
+    const writes = businesses.map((b) =>
+      buildMaskedUpdateWrite(env, `users/${ownerUid}/businesses/${b.id}/meta/planBadge`, {
+        planTier: safeTier,
+        updatedAtMs: nowMs,
+      }),
+    );
+    await fsCommitWrites(env, writes);
+  } catch {
+    // Best-effort badge mirror; never block billing/referral fulfillment.
+  }
+}
+
+async function sendUserNotification(env, targetUid, { title, body, route = "dashboard", type = "SYSTEM" }) {
+  if (!targetUid || !title || !body) return { sent: 0 };
+  const nowMs = Date.now();
+  const safeTitle = String(title).slice(0, 120);
+  const safeBody = String(body).slice(0, 320);
+  const safeRoute = String(route || "dashboard").slice(0, 64);
+  const safeType = String(type || "SYSTEM").slice(0, 40);
+
+  // 1. Save to owner-only in-app notifications inbox
+  try {
+    const notifId = `n_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
+    await fsCommitWrites(env, [
+      buildMaskedUpdateWrite(env, `users/${targetUid}/notifications/${notifId}`, {
+        id: notifId,
+        title: safeTitle,
+        body: safeBody,
+        route: safeRoute,
+        type: safeType,
+        read: false,
+        createdAtMs: nowMs,
+      }),
+    ]);
+  } catch {
+    // Best-effort inbox write
+  }
+
+  // 2. Deliver push notification via FCM HTTP v1 to all registered devices
+  let sent = 0;
+  try {
+    const tokenDocs = await fsListCollection(env, `users/${targetUid}/fcmTokens`);
+    const tokens = tokenDocs.map((d) => String(d.data?.token || "")).filter((t) => t.length >= 10);
+    if (!tokens.length) return { sent: 0 };
+
+    const accessToken = await getFirestoreAccessToken(env);
+    const fcmUrl = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/messages:send`;
+    for (const fcmToken of tokens) {
+      try {
+        const res = await fetch(fcmUrl, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            message: {
+              token: fcmToken,
+              notification: { title: safeTitle, body: safeBody },
+              data: {
+                title: safeTitle,
+                body: safeBody,
+                route: safeRoute,
+                type: safeType,
+              },
+              android: { priority: "HIGH" },
+            },
+          }),
+        });
+        if (res.ok) sent += 1;
+      } catch {
+        // Skip invalid/unreachable token without failing other devices
+      }
+    }
+  } catch {
+    // Best-effort FCM send
+  }
+  return { sent };
+}
+
+async function handleSendEventNotification(request, env) {
+  let auth;
+  try {
+    auth = await verifyFirebaseIdToken(request.headers.get("Authorization"), env.FIREBASE_PROJECT_ID);
+  } catch (err) {
+    return jsonResponse({ error: err.message || "Unauthorized" }, 401);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const ownerUid = String(body?.ownerUid || "").trim();
+  const businessId = String(body?.businessId || "").trim();
+  const target = String(body?.target || "OWNER").trim();
+  const title = String(body?.title || "").trim().slice(0, 120);
+  const message = String(body?.body || "").trim().slice(0, 320);
+  const route = String(body?.route || "dashboard").trim().slice(0, 64);
+  const type = String(body?.type || "TEAM_EVENT").trim().slice(0, 40);
+
+  if (!ownerUid || !businessId || !title || !message) {
+    return jsonResponse({ error: "ownerUid, businessId, title, and body are required." }, 400);
+  }
+
+  // Authorize caller: must be the business owner or an active staff member of this business.
+  const isOwner = auth.uid === ownerUid;
+  if (!isOwner) {
+    const grant = await fsGetDoc(env, `users/${ownerUid}/businesses/${businessId}/staffGrants/${auth.uid}`);
+    if (!grant || grant.active !== true) {
+      return jsonResponse({ error: "Forbidden: not a member of this business." }, 403);
+    }
+  }
+
+  const targetUids = new Set();
+  if (target === "OWNER") {
+    if (ownerUid !== auth.uid) targetUids.add(ownerUid);
+  } else if (target === "ALL_STAFF") {
+    const grants = await fsListCollection(env, `users/${ownerUid}/businesses/${businessId}/staffGrants`);
+    for (const g of grants) {
+      if (g.data?.active === true && g.id && g.id !== auth.uid) {
+        targetUids.add(g.id);
+      }
+    }
+  } else {
+    // Specific staff UID: verify active grant before sending
+    const grant = await fsGetDoc(env, `users/${ownerUid}/businesses/${businessId}/staffGrants/${target}`);
+    if (grant && grant.active === true && target !== auth.uid) {
+      targetUids.add(target);
+    }
+  }
+
+  let totalSent = 0;
+  for (const uid of targetUids) {
+    const r = await sendUserNotification(env, uid, { title, body: message, route, type });
+    totalSent += r.sent;
+  }
+
+  return jsonResponse({ ok: true, recipients: targetUids.size, sent: totalSent });
 }
 
 function buildMaskedUpdateWrite(env, path, obj, currentDocument) {
@@ -694,6 +864,13 @@ async function fulfillPaidOrder(env, orderId, cfOrder, cfPaymentIdHint = "") {
 
     try {
       await fsCommitWrites(env, writes);
+      await syncOwnerPlanBadges(env, orderDoc.uid, nextEnt.planTier);
+      await sendUserNotification(env, orderDoc.uid, {
+        title: `Karobar ${nextEnt.planTier} Activated!`,
+        body: `Your ${nextEnt.planTier} subscription is now live. Enjoy all unlocked features.`,
+        route: "settings",
+        type: "BILLING_ACTIVATED",
+      });
       return {
         fulfilled: true,
         alreadyFulfilled: false,
@@ -1038,6 +1215,12 @@ async function handleRegisterReferral(request, env) {
       throw err;
     }
 
+    await sendUserNotification(env, refCodeDoc.ownerUid, {
+      title: "New Referral Joined!",
+      body: "A business joined using your referral code. You'll both get +30 days free after their 3rd bill!",
+      route: "settings",
+      type: "REFERRAL_JOINED",
+    });
     return jsonResponse({ registered: true, referrerCode: referredByCode });
   }
 
@@ -1129,6 +1312,22 @@ async function handleClaimReferralReward(request, env) {
 
     try {
       await fsCommitWrites(env, writes);
+      await syncOwnerPlanBadges(env, auth.uid, refereeBonus.nextEntitlement.planTier);
+      await sendUserNotification(env, auth.uid, {
+        title: `+${bonusDays} Days Free Unlocked!`,
+        body: `Your referral reward is active. Your ${refereeBonus.nextEntitlement.planTier} plan has been extended by ${bonusDays} days.`,
+        route: "settings",
+        type: "REFERRAL_REWARD",
+      });
+      if (!referrerBonus.capped && referrerBonus.nextEntitlement) {
+        await syncOwnerPlanBadges(env, attr.referrerUid, referrerBonus.nextEntitlement.planTier);
+        await sendUserNotification(env, attr.referrerUid, {
+          title: `Referral Reward Earned (+${bonusDays} Days)!`,
+          body: `Your referred business created 3 bills. ${bonusDays} free days have been added to your account.`,
+          route: "settings",
+          type: "REFERRAL_REWARD",
+        });
+      }
       return jsonResponse({
         rewarded: true,
         alreadyRewarded: false,
@@ -1254,6 +1453,14 @@ async function handleWebhook(request, env) {
                 };
         try {
           await fsUpdateFields(env, `paymentOrders/${orderId}`, update, orderMeta.updateTime || null);
+          if (type === "PAYMENT_FAILED_WEBHOOK" && orderMeta.data.uid) {
+            await sendUserNotification(env, orderMeta.data.uid, {
+              title: "Payment Failed",
+              body: "Your subscription payment could not be completed. Tap to retry.",
+              route: "pricing",
+              type: "PAYMENT_FAILED",
+            });
+          }
         } catch (err) {
           // Concurrent fulfillment likely updated the order; never downgrade it.
           if (err?.status !== 400 && err?.status !== 409 && err?.status !== 412) {
@@ -1290,6 +1497,7 @@ export default {
       if (url.pathname === "/start-trial") return await handleStartTrial(request, env);
       if (url.pathname === "/register-referral") return await handleRegisterReferral(request, env);
       if (url.pathname === "/claim-referral-reward") return await handleClaimReferralReward(request, env);
+      if (url.pathname === "/send-event-notification") return await handleSendEventNotification(request, env);
 
       if (!env.CASHFREE_APP_ID || !env.CASHFREE_SECRET_KEY) {
         return jsonResponse({ error: "Server payment or Firebase credentials not configured." }, 500);

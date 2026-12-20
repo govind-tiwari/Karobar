@@ -324,6 +324,42 @@ class CashfreeBillingClient(
     }
   }
 
+  /**
+   * Sends an authenticated owner ↔ staff push + inbox notification through the Vercel backend.
+   * Server verifies business ownership or active staff membership before delivering.
+   */
+  suspend fun sendEventNotification(
+    ownerUid: String,
+    businessId: String,
+    target: String = "OWNER",
+    title: String,
+    body: String,
+    route: String = "dashboard",
+    type: String = "TEAM_EVENT",
+  ): Result<Boolean> = withContext(Dispatchers.IO) {
+    runCatching {
+      if (!isConfigured || ownerUid.isBlank() || businessId.isBlank()) return@runCatching false
+      val idToken = fetchFirebaseIdToken()
+      val payload = JSONObject().apply {
+        put("ownerUid", ownerUid)
+        put("businessId", businessId)
+        put("target", target)
+        put("title", title)
+        put("body", body)
+        put("route", route)
+        put("type", type)
+      }
+      val req = Request.Builder()
+        .url("${backendBaseUrl.trimEnd('/')}/send-event-notification")
+        .header("Authorization", "Bearer $idToken")
+        .header("Content-Type", "application/json")
+        .post(payload.toString().toRequestBody(jsonMedia))
+        .build()
+
+      http.newCall(req).execute().use { res -> res.isSuccessful }
+    }
+  }
+
   companion object {
     internal fun parseReferralResult(json: JSONObject?, ok: Boolean): ReferralActionResult {
       val message = json?.optString("error").orEmpty()

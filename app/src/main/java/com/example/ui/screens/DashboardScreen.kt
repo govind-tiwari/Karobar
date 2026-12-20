@@ -146,6 +146,11 @@ fun DashboardScreen(
   showKarobarFooter: Boolean = false,
   onPdfShared: (() -> Unit)? = null,
   entitlement: EntitlementState? = null,
+  isJoinedStaffDevice: Boolean = false,
+  staffInheritedPlanTier: PlanTier? = null,
+  inboxNotifications: List<com.example.data.remote.FirestoreSyncRepository.InboxNotification> = emptyList(),
+  onMarkNotificationRead: (String) -> Unit = {},
+  onDeleteInboxNotification: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -231,73 +236,39 @@ fun DashboardScreen(
                       overflow = TextOverflow.Ellipsis,
                       modifier = Modifier.weight(1f),
                     )
-                    if (entitlement != null && entitlement.billingEnforcementEnabled) {
-                      when {
-                        entitlement.isPaidPlanActive() && entitlement.planTier == PlanTier.BUSINESS -> {
-                          Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(6.dp),
-                          ) {
-                            Text(
-                              text = "BUSINESS",
-                              style = MaterialTheme.typography.labelSmall,
-                              fontWeight = FontWeight.SemiBold,
-                              color = MaterialTheme.colorScheme.onPrimaryContainer,
-                              maxLines = 1,
-                              softWrap = false,
-                              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                          }
-                        }
-                        entitlement.isPaidPlanActive() && entitlement.planTier == PlanTier.PLUS -> {
-                          Surface(
-                            color = ledgerColors.collectContainer,
-                            shape = RoundedCornerShape(6.dp),
-                          ) {
-                            Text(
-                              text = "PLUS",
-                              style = MaterialTheme.typography.labelSmall,
-                              fontWeight = FontWeight.SemiBold,
-                              color = ledgerColors.onCollectContainer,
-                              maxLines = 1,
-                              softWrap = false,
-                              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                          }
-                        }
-                        entitlement.isTrialActive() -> {
-                          Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(6.dp),
-                          ) {
-                            Text(
-                              text = "TRIAL",
-                              style = MaterialTheme.typography.labelSmall,
-                              fontWeight = FontWeight.SemiBold,
-                              color = MaterialTheme.colorScheme.onSecondaryContainer,
-                              maxLines = 1,
-                              softWrap = false,
-                              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                          }
-                        }
-                        else -> {
-                          Surface(
-                            color = Color.Transparent,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                          ) {
-                            Text(
-                              text = "FREE",
-                              style = MaterialTheme.typography.labelSmall,
-                              fontWeight = FontWeight.Medium,
-                              color = MaterialTheme.colorScheme.onSurfaceVariant,
-                              maxLines = 1,
-                              softWrap = false,
-                              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                          }
-                        }
+                    val badgeLabelAndStyle: Triple<String, Color, Color>? = when {
+                      isJoinedStaffDevice && staffInheritedPlanTier != null -> when (staffInheritedPlanTier) {
+                        PlanTier.BUSINESS -> Triple("BUSINESS", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                        PlanTier.PLUS -> Triple("PLUS", ledgerColors.collectContainer, ledgerColors.onCollectContainer)
+                        else -> Triple("FREE", Color.Transparent, MaterialTheme.colorScheme.onSurfaceVariant)
+                      }
+                      entitlement != null && entitlement.billingEnforcementEnabled -> when {
+                        entitlement.isPaidPlanActive() && entitlement.planTier == PlanTier.BUSINESS ->
+                          Triple("BUSINESS", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                        entitlement.isPaidPlanActive() && entitlement.planTier == PlanTier.PLUS ->
+                          Triple("PLUS", ledgerColors.collectContainer, ledgerColors.onCollectContainer)
+                        entitlement.isTrialActive() ->
+                          Triple("TRIAL", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                        else -> Triple("FREE", Color.Transparent, MaterialTheme.colorScheme.onSurfaceVariant)
+                      }
+                      else -> null
+                    }
+                    if (badgeLabelAndStyle != null) {
+                      val (label, bgColor, fgColor) = badgeLabelAndStyle
+                      Surface(
+                        color = bgColor,
+                        shape = RoundedCornerShape(6.dp),
+                        border = if (label == "FREE") BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                      ) {
+                        Text(
+                          text = label,
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = if (label == "FREE") FontWeight.Medium else FontWeight.SemiBold,
+                          color = fgColor,
+                          maxLines = 1,
+                          softWrap = false,
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
                       }
                     }
                   }
@@ -346,7 +317,8 @@ fun DashboardScreen(
             ) {
               Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = strings.quickTourLabel)
             }
-            val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount
+            val unreadInboxCount = inboxNotifications.count { !it.read }
+            val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount + unreadInboxCount
             IconButton(
               onClick = { showAlertsDialog = true },
               modifier = Modifier.size(48.dp).testTag("dashboard_alerts_bell_btn"),
@@ -857,15 +829,50 @@ fun DashboardScreen(
   }
 
   if (showAlertsDialog) {
-    val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount
+    val unreadInboxCount = inboxNotifications.count { !it.read }
+    val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount + unreadInboxCount
     AlertDialog(
       onDismissRequest = { showAlertsDialog = false },
       title = { Text(strings.alertsInboxTitle) },
       text = {
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          if (totalAlerts == 0) {
+          if (totalAlerts == 0 && inboxNotifications.isEmpty()) {
             Text("All caught up — zero overdue bills, due cheques, reminders, or low-stock alerts.", style = MaterialTheme.typography.bodyMedium)
           } else {
+            if (inboxNotifications.isNotEmpty()) {
+              Text("Notifications", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+              inboxNotifications.take(15).forEach { n ->
+                Surface(
+                  color = if (n.read) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                      text = n.title,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = if (n.read) FontWeight.Normal else FontWeight.SemiBold,
+                    )
+                    Text(
+                      text = n.body,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      if (!n.read) {
+                        TextButton(onClick = { onMarkNotificationRead(n.id) }) {
+                          Text("Mark read", style = MaterialTheme.typography.labelSmall)
+                        }
+                      }
+                      TextButton(onClick = { onDeleteInboxNotification(n.id) }) {
+                        Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                      }
+                    }
+                  }
+                }
+              }
+            }
             if (overdueCount > 0) {
               Text("• $overdueCount ${if (overdueCount == 1) "bill" else "bills"} past due date", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.pay)
               TextButton(onClick = { showAlertsDialog = false; onOpenReports() }) {

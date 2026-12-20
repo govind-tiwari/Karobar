@@ -194,6 +194,7 @@ fun SettingsScreen(
   onSaveTypedSignature: ((text: String, styleId: String, colorHex: String) -> Unit)? = null,
   onClearTypedSignature: (() -> Unit)? = null,
   entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  staffInheritedPlanTier: com.example.domain.PlanTier? = null,
   onOpenPricing: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
@@ -320,7 +321,39 @@ fun SettingsScreen(
         modifier = Modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-          if (onOpenPricing != null) {
+          if (isJoinedStaffDevice) {
+            val inherited = staffInheritedPlanTier ?: com.example.domain.PlanTier.FREE
+            Surface(
+              color = MaterialTheme.colorScheme.secondaryContainer,
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth().testTag("settings_staff_plan_badge_card"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(Icons.Filled.CardGiftcard, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    "Plan: ${inherited.displayName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    "Provided by business owner • Read-only badge",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+          } else if (onOpenPricing != null) {
             Surface(
               onClick = onOpenPricing,
               color = MaterialTheme.colorScheme.primaryContainer,
@@ -475,15 +508,61 @@ fun SettingsScreen(
     }
 
     item {
+      val notifPermGranted = remember {
+        mutableStateOf(
+          android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+            androidx.core.content.ContextCompat.checkSelfPermission(
+              context,
+              android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
+      }
+      val notifPermLauncher =
+        androidx.activity.compose.rememberLauncherForActivityResult(
+          androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+          notifPermGranted.value = granted
+        }
       com.example.ui.components.FlobizSectionCard(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
       ) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !notifPermGranted.value) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(Icons.Filled.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                "Notifications blocked",
+                style = MaterialTheme.typography.titleSmall,
+              )
+              Text(
+                "Allow notifications to receive payment, plan, referral & staff alerts.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            TextButton(
+              onClick = { notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
+            ) {
+              Text("Allow")
+            }
+          }
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.Notifications,
           title = strings.overdueAlertsTitle,
           subtitle = strings.overdueAlertsSubtitle,
           checked = overdueAlertsEnabled,
-          onCheckedChange = onToggleOverdueAlerts,
+          onCheckedChange = { enabled ->
+            if (enabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !notifPermGranted.value) {
+              notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+            onToggleOverdueAlerts(enabled)
+          },
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
@@ -491,7 +570,12 @@ fun SettingsScreen(
           title = strings.dailySummaryTitle,
           subtitle = strings.dailySummarySubtitle,
           checked = dailySummaryEnabled,
-          onCheckedChange = onToggleDailySummary,
+          onCheckedChange = { enabled ->
+            if (enabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !notifPermGranted.value) {
+              notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+            onToggleDailySummary(enabled)
+          },
           showDivider = true,
         )
         com.example.ui.components.ActionTileRow(
@@ -499,7 +583,12 @@ fun SettingsScreen(
           title = strings.staffReminderTitle,
           subtitle = strings.staffReminderSubtitle,
           checked = staffReminderEnabled,
-          onCheckedChange = onToggleStaffReminder,
+          onCheckedChange = { enabled ->
+            if (enabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && !notifPermGranted.value) {
+              notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+            onToggleStaffReminder(enabled)
+          },
         )
       }
     }

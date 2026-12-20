@@ -48,7 +48,7 @@ class KarobarMessagingService : FirebaseMessagingService() {
       context = applicationContext,
       id = notifId,
       title = title,
-      body = body,
+      text = body,
       targetRoute = targetRoute,
     )
   }

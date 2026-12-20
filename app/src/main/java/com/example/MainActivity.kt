@@ -356,6 +356,8 @@ fun LekhaRoot(
           strings = strings,
           sharedImageUri = sharedImageUri,
           onConsumeSharedImageUri = onConsumeSharedImageUri,
+          notificationRoute = notificationRoute,
+          onConsumeNotificationRoute = onConsumeNotificationRoute,
           prefs = prefs,
         )
       }
@@ -374,6 +376,8 @@ private fun LekhaAuthenticatedShell(
   strings: com.example.ui.AppStrings,
   sharedImageUri: Uri?,
   onConsumeSharedImageUri: () -> Unit,
+  notificationRoute: String?,
+  onConsumeNotificationRoute: () -> Unit,
   prefs: UserPreferences,
 ) {
   val context = LocalContext.current
@@ -418,6 +422,8 @@ private fun LekhaAuthenticatedShell(
   val showSignatureOnInvoice by viewModel.showSignatureOnInvoice.collectAsStateWithLifecycle()
   val showFreeQtyColumn by viewModel.showFreeQtyColumn.collectAsStateWithLifecycle()
   val entitlement by viewModel.entitlementState.collectAsStateWithLifecycle()
+  val staffInheritedPlanTier by viewModel.staffInheritedPlanTier.collectAsStateWithLifecycle()
+  val inboxNotifications by viewModel.inboxNotifications.collectAsStateWithLifecycle()
   var activeUpgradeFeature by remember { mutableStateOf<com.example.domain.GatedFeature?>(null) }
   var pricingFocusTier by remember { mutableStateOf(com.example.domain.PlanTier.PLUS) }
   val appPinLockEnabled by viewModel.appPinLockEnabled.collectAsStateWithLifecycle()
@@ -441,10 +447,27 @@ private fun LekhaAuthenticatedShell(
     viewModel.clearSnackbar()
   }
 
+  val postNotifLauncher =
+    androidx.activity.compose.rememberLauncherForActivityResult(
+      androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { /* handled gracefully; user can always allow later in Settings */ }
+
   LaunchedEffect(activeBusiness?.id) {
     if (activeBusiness != null) {
       NotificationScheduler.schedulePeriodic(context)
       KarobarMessagingService.syncCurrentToken(context)
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+          context,
+          android.Manifest.permission.POST_NOTIFICATIONS,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val notifPrefs = context.getSharedPreferences("karobar_notif_perm", android.content.Context.MODE_PRIVATE)
+        val alreadyPrompted = notifPrefs.getBoolean("prompted_once", false)
+        if (!granted && !alreadyPrompted) {
+          notifPrefs.edit().putBoolean("prompted_once", true).apply()
+          postNotifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+      }
     }
   }
 
@@ -794,6 +817,11 @@ private fun LekhaAuthenticatedShell(
               },
               onCreateInvoice = { navController.navigate(ROUTE_CREATE_INVOICE) },
               entitlement = entitlement,
+              isJoinedStaffDevice = isJoinedStaffDevice,
+              staffInheritedPlanTier = staffInheritedPlanTier,
+              inboxNotifications = inboxNotifications,
+              onMarkNotificationRead = { id -> viewModel.markNotificationRead(id) },
+              onDeleteInboxNotification = { id -> viewModel.deleteInboxNotification(id) },
               showKarobarFooter = com.example.domain.FeatureGate.showKarobarFooter(entitlement),
               onPdfShared = {
                 viewModel.onBillShared {
@@ -2174,6 +2202,7 @@ private fun LekhaAuthenticatedShell(
               isJoinedStaffDevice = isJoinedStaffDevice,
               onJoinByCode = { code -> viewModel.joinBusinessWithCode(code) },
               entitlement = entitlement,
+              staffInheritedPlanTier = staffInheritedPlanTier,
               onOpenPricing = {
                 pricingFocusTier = com.example.domain.PlanTier.PLUS
                 navController.navigate(ROUTE_PRICING)

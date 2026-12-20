@@ -553,6 +553,15 @@ service cloud.firestore {
         allow create, update: if isOwner(userId) && isValidFcmToken(incoming());
       }
 
+      // Owner-only in-app notification inbox (created by server Admin SDK / worker).
+      match /notifications/{notifId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if false;
+        allow update: if isOwner(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+                         incoming().read is bool;
+      }
+
       // Staff user's directory of remote businesses joined via invite code
       match /joinedBusinesses/{bizId} {
         allow get, list: if isOwner(userId);
@@ -604,6 +613,14 @@ service cloud.firestore {
                          ) &&
                          canSyncCloud(userId);
         allow delete: if isOwner(userId) && isValidId(businessId);
+
+        // Read-only owner plan tier badge for active staff (zero billing/payment details).
+        // Written strictly by server Admin SDK / backend worker.
+        match /meta/{docId} {
+          allow get: if docId == 'planBadge' && hasBizAccess(userId, businessId);
+          allow list: if false;
+          allow create, update, delete: if false;
+        }
 
         match /staffGrants/{staffUid} {
           allow get: if isValidId(businessId) && isValidId(staffUid) &&

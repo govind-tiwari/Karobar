@@ -404,6 +404,54 @@ class LekhaViewModel(
       ),
     )
 
+  /**
+   * Read-only owner plan tier badge inherited by staff inside a remote joined business.
+   * Reads ONLY `users/{ownerUid}/businesses/{businessId}/meta/planBadge` (zero billing/payment details).
+   */
+  val staffInheritedPlanTier: StateFlow<com.example.domain.PlanTier?> =
+    activeBusiness
+      .flatMapLatest { biz ->
+        if (biz == null || biz.userId == currentUserId) {
+          flowOf(null)
+        } else {
+          syncRepo.observeBusinessPlanBadge(biz.userId, biz.id)
+        }
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+  val inboxNotifications: StateFlow<List<com.example.data.remote.FirestoreSyncRepository.InboxNotification>> =
+    syncRepo.observeInboxNotifications(currentUserId)
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  fun markNotificationRead(notifId: String) {
+    viewModelScope.launch { syncRepo.markNotificationRead(currentUserId, notifId) }
+  }
+
+  fun deleteInboxNotification(notifId: String) {
+    viewModelScope.launch { syncRepo.deleteInboxNotification(currentUserId, notifId) }
+  }
+
+  fun sendTeamNotification(
+    target: String = "OWNER",
+    title: String,
+    body: String,
+    route: String = "dashboard",
+    type: String = "TEAM_EVENT",
+  ) {
+    val biz = activeBusiness.value ?: return
+    viewModelScope.launch {
+      cashfreeClient.sendEventNotification(
+        ownerUid = biz.userId,
+        businessId = biz.id,
+        target = target,
+        title = title,
+        body = body,
+        route = route,
+        type = type,
+      )
+    }
+  }
+
   private fun nextSequentialDocNumber(prefix: String, existingNumbers: Iterable<String>): String {
     val regex = Regex("^${Regex.escape(prefix)}-(\\d+)$", RegexOption.IGNORE_CASE)
     val maxNum = existingNumbers.mapNotNull { raw ->
@@ -1010,6 +1058,17 @@ class LekhaViewModel(
       prefs.setActiveBusinessId(currentUserId, id)
       recordAuditInternal(id, if (existingId == null) "CREATE_BUSINESS" else "UPDATE_BUSINESS", "Business", id, cleanName)
       syncNow(silent = true)
+      val cleanRefCode = referredByCode.trim().uppercase().take(24)
+      if (cashfreeClient.isConfigured && (refCode.isNotBlank() || cleanRefCode.isNotBlank())) {
+        cashfreeClient.registerReferral(
+          myCode = refCode,
+          referredByCode = cleanRefCode,
+        ).onSuccess { res ->
+          if (!res.ok && res.message.isNotBlank()) {
+            _snackbarMessage.value = res.message
+          }
+        }
+      }
       _snackbarMessage.value = if (existingId == null) "Business created" else "Business updated"
       onDone()
     }

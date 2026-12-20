@@ -153,6 +153,99 @@ class FirestoreSyncRepository(
     awaitClose { registration.remove() }
   }
 
+  /**
+   * Read-only listener for a business's public-to-staff plan tier badge
+   * at `users/{ownerUid}/businesses/{businessId}/meta/planBadge`.
+   * Exposes ONLY `planTier` (FREE/PLUS/BUSINESS) — zero billing, order, or expiry details.
+   */
+  fun observeBusinessPlanBadge(ownerUid: String, businessId: String): Flow<com.example.domain.PlanTier?> =
+    callbackFlow {
+      if (ownerUid.isBlank() || businessId.isBlank()) {
+        trySend(null)
+        close()
+        return@callbackFlow
+      }
+      val registration = db.collection("users")
+        .document(ownerUid)
+        .collection("businesses")
+        .document(businessId)
+        .collection("meta")
+        .document("planBadge")
+        .addSnapshotListener { snap, err ->
+          if (err != null) {
+            trySend(null)
+            return@addSnapshotListener
+          }
+          val tierStr = snap?.getString("planTier")
+          trySend(tierStr?.let { com.example.domain.PlanTier.fromCode(it) })
+        }
+      awaitClose { registration.remove() }
+    }
+
+  data class InboxNotification(
+    val id: String,
+    val title: String,
+    val body: String,
+    val route: String = "dashboard",
+    val type: String = "SYSTEM",
+    val read: Boolean = false,
+    val createdAtMs: Long = 0L,
+  )
+
+  fun observeInboxNotifications(userId: String): Flow<List<InboxNotification>> = callbackFlow {
+    val authUid = runCatching { requireUserId() }.getOrNull()
+    if (authUid == null || authUid != userId) {
+      trySend(emptyList())
+      close()
+      return@callbackFlow
+    }
+    val registration = db.collection("users")
+      .document(userId)
+      .collection("notifications")
+      .orderBy("createdAtMs", com.google.firebase.firestore.Query.Direction.DESCENDING)
+      .limit(50)
+      .addSnapshotListener { snap, err ->
+        if (err != null) return@addSnapshotListener
+        val list = snap?.documents.orEmpty().map { doc ->
+          InboxNotification(
+            id = doc.id,
+            title = doc.getString("title").orEmpty(),
+            body = doc.getString("body").orEmpty(),
+            route = doc.getString("route").orEmpty().ifBlank { "dashboard" },
+            type = doc.getString("type").orEmpty().ifBlank { "SYSTEM" },
+            read = doc.getBoolean("read") ?: false,
+            createdAtMs = doc.getLong("createdAtMs") ?: 0L,
+          )
+        }
+        trySend(list)
+      }
+    awaitClose { registration.remove() }
+  }
+
+  suspend fun markNotificationRead(userId: String, notifId: String): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    check(uid == userId) { "Authenticated user mismatch." }
+    db.collection("users")
+      .document(userId)
+      .collection("notifications")
+      .document(notifId)
+      .update("read", true)
+      .await()
+    Unit
+  }
+
+  suspend fun deleteInboxNotification(userId: String, notifId: String): Result<Unit> = runCatching {
+    val uid = requireUserId()
+    check(uid == userId) { "Authenticated user mismatch." }
+    db.collection("users")
+      .document(userId)
+      .collection("notifications")
+      .document(notifId)
+      .delete()
+      .await()
+    Unit
+  }
+
   suspend fun deleteRemoteInvoice(userId: String, businessId: String, invoiceId: String): Result<Unit> {
     val path = "users/$userId/businesses/$businessId/invoices/$invoiceId"
     return try {

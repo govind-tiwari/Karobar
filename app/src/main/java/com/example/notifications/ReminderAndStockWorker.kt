@@ -81,7 +81,7 @@ object NotificationHelper {
   }
 
   @SuppressLint("MissingPermission")
-  private fun postAlert(
+  internal fun postAlert(
     context: Context,
     id: Int,
     title: String,
