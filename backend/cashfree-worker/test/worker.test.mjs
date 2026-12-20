@@ -4,8 +4,10 @@ import {
   buildVerifyOrderResponse,
   computeNextEntitlement,
   computeNextTrialEntitlement,
+  computeReferralBonusEntitlement,
   computeWebhookSignature,
   isWebhookTimestampFresh,
+  normalizeReferralCode,
   resolvePlanOffer,
   verifyWebhookSignature,
 } from "../src/index.js";
@@ -249,4 +251,82 @@ test("computeNextTrialEntitlement handles fresh user, existing FREE doc, already
   assert.equal(fromPaid.nextEntitlement.trialUsed, true);
   assert.equal(fromPaid.nextEntitlement.trialEndsAtMs, now + fourteenDaysMs);
   assert.equal(fromPaid.nextEntitlement.billingEnforcementEnabled, true);
+});
+
+test("normalizeReferralCode trims, uppercases, and validates length and allowed characters", () => {
+  assert.equal(normalizeReferralCode("  karobar-2026  "), "KAROBAR-2026");
+  assert.equal(normalizeReferralCode("ab12"), "AB12");
+  assert.equal(normalizeReferralCode("a".repeat(24)), "A".repeat(24));
+  assert.equal(normalizeReferralCode("abc"), "");
+  assert.equal(normalizeReferralCode("a".repeat(25)), "");
+  assert.equal(normalizeReferralCode("bad code!"), "");
+  assert.equal(normalizeReferralCode("code_underscore"), "");
+  assert.equal(normalizeReferralCode(null), "");
+  assert.equal(normalizeReferralCode(""), "");
+});
+
+test("computeReferralBonusEntitlement upgrades FREE to PLUS, keeps active BUSINESS, and enforces yearly cap", () => {
+  const now = 1_750_000_000_000;
+  const thirtyDaysMs = 30 * 86_400_000;
+
+  // FREE -> PLUS (+30 days from now)
+  const fromFree = computeReferralBonusEntitlement(
+    {
+      planTier: "FREE",
+      billingCycle: "ANNUAL",
+      expiresAtMs: 0,
+      trialUsed: true,
+      referralCount: 0,
+      referralBonusDays: 0,
+      customField: "keep",
+    },
+    30,
+    now,
+    12,
+  );
+  assert.equal(fromFree.capped, false);
+  assert.equal(fromFree.nextEntitlement.planTier, "PLUS");
+  assert.equal(fromFree.nextEntitlement.expiresAtMs, now + thirtyDaysMs);
+  assert.equal(fromFree.nextEntitlement.referralCount, 1);
+  assert.equal(fromFree.nextEntitlement.referralBonusDays, 30);
+  assert.equal(fromFree.nextEntitlement.trialUsed, true);
+  assert.equal(fromFree.nextEntitlement.customField, "keep");
+  assert.equal(fromFree.nextEntitlement.billingEnforcementEnabled, true);
+  assert.equal(fromFree.nextEntitlement.updatedAtMs, now);
+
+  // Active BUSINESS stays BUSINESS and extends from existing expiresAtMs
+  const activeExpiry = now + 60 * 86_400_000;
+  const fromBusiness = computeReferralBonusEntitlement(
+    {
+      planTier: "BUSINESS",
+      billingCycle: "ANNUAL",
+      expiresAtMs: activeExpiry,
+      referralCount: 2,
+      referralBonusDays: 60,
+      founderUsed: true,
+    },
+    30,
+    now,
+    12,
+  );
+  assert.equal(fromBusiness.capped, false);
+  assert.equal(fromBusiness.nextEntitlement.planTier, "BUSINESS");
+  assert.equal(fromBusiness.nextEntitlement.expiresAtMs, activeExpiry + thirtyDaysMs);
+  assert.equal(fromBusiness.nextEntitlement.referralCount, 3);
+  assert.equal(fromBusiness.nextEntitlement.referralBonusDays, 90);
+  assert.equal(fromBusiness.nextEntitlement.founderUsed, true);
+
+  // Yearly cap reached (referralCount === 12)
+  const capped = computeReferralBonusEntitlement(
+    {
+      planTier: "PLUS",
+      expiresAtMs: activeExpiry,
+      referralCount: 12,
+      referralBonusDays: 360,
+    },
+    30,
+    now,
+    12,
+  );
+  assert.deepEqual(capped, { capped: true, nextEntitlement: null });
 });

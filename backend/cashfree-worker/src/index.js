@@ -150,6 +150,52 @@ export function computeNextTrialEntitlement(existing, nowMs = Date.now(), trialD
   };
 }
 
+export function normalizeReferralCode(raw) {
+  const clean = String(raw ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9-]{4,24}$/.test(clean)) return "";
+  return clean;
+}
+
+export function computeReferralBonusEntitlement(
+  existing,
+  bonusDays = 30,
+  nowMs = Date.now(),
+  maxYearlyReferrals = 12,
+) {
+  const prevCount = Number(existing?.referralCount || 0);
+  const prevBonusDays = Number(existing?.referralBonusDays || 0);
+  if (prevCount >= maxYearlyReferrals) {
+    return { capped: true, nextEntitlement: null };
+  }
+
+  const prevTier = String(existing?.planTier || "FREE").toUpperCase();
+  const prevExpiresAt = Number(existing?.expiresAtMs || 0);
+  const prevActive = prevTier !== "FREE" && prevExpiresAt > nowMs;
+  const prevTierRank = TIER_RANK[prevTier] ?? 0;
+  const plusRank = TIER_RANK.PLUS;
+  const effectiveTier = prevActive && prevTierRank > plusRank ? prevTier : "PLUS";
+  const baseMs = Math.max(prevExpiresAt, nowMs);
+  const expiresAtMs = baseMs + bonusDays * DAY_MS;
+
+  return {
+    capped: false,
+    nextEntitlement: {
+      ...(existing && typeof existing === "object" ? existing : {}),
+      planTier: effectiveTier,
+      billingCycle: existing?.billingCycle || "MONTHLY",
+      expiresAtMs,
+      trialUsed: Boolean(existing?.trialUsed),
+      trialEndsAtMs: Number(existing?.trialEndsAtMs || 0),
+      founderUsed: Boolean(existing?.founderUsed),
+      referralBonusDays: prevBonusDays + bonusDays,
+      referralCount: prevCount + 1,
+      lastPaymentUtr: String(existing?.lastPaymentUtr || ""),
+      billingEnforcementEnabled: true,
+      updatedAtMs: nowMs,
+    },
+  };
+}
+
 export function buildVerifyOrderResponse(orderId, orderStatus, result) {
   return {
     orderId,
@@ -885,6 +931,225 @@ async function handleStartTrial(request, env) {
   );
 }
 
+async function handleRegisterReferral(request, env) {
+  let auth;
+  try {
+    auth = await verifyFirebaseIdToken(request.headers.get("Authorization"), env.FIREBASE_PROJECT_ID);
+  } catch (err) {
+    return jsonResponse({ error: err.message || "Unauthorized" }, 401);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const myCode = normalizeReferralCode(body?.myCode);
+  if (!myCode) {
+    return jsonResponse({ error: "Invalid referral code." }, 400);
+  }
+
+  const nowMs = Date.now();
+  const existingCode = await fsGetDoc(env, `referralCodes/${myCode}`);
+  if (existingCode) {
+    if (existingCode.ownerUid !== auth.uid) {
+      return jsonResponse({ error: "This referral code is already claimed by another account." }, 409);
+    }
+  } else {
+    try {
+      await fsCommitWrites(env, [
+        buildMaskedUpdateWrite(
+          env,
+          `referralCodes/${myCode}`,
+          { code: myCode, ownerUid: auth.uid, createdAtMs: nowMs },
+          { exists: false },
+        ),
+      ]);
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 409 || err?.status === 412) {
+        const recheck = await fsGetDoc(env, `referralCodes/${myCode}`);
+        if (!recheck || recheck.ownerUid !== auth.uid) {
+          return jsonResponse({ error: "This referral code is already claimed by another account." }, 409);
+        }
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const rawReferredBy = body?.referredByCode;
+  if (rawReferredBy !== undefined && rawReferredBy !== null && String(rawReferredBy).trim() !== "") {
+    const referredByCode = normalizeReferralCode(rawReferredBy);
+    if (!referredByCode) {
+      return jsonResponse({ error: "Invalid referredByCode." }, 400);
+    }
+
+    const refCodeDoc = await fsGetDoc(env, `referralCodes/${referredByCode}`);
+    if (!refCodeDoc) {
+      return jsonResponse({ error: "Referral code not found." }, 404);
+    }
+
+    if (refCodeDoc.ownerUid === auth.uid) {
+      return jsonResponse(
+        { error: "You cannot use your own referral code.", reason: "self_referral" },
+        400,
+      );
+    }
+
+    const existingAttr = await fsGetDoc(env, `referralAttributions/${auth.uid}`);
+    if (existingAttr) {
+      return jsonResponse(
+        {
+          error: "A referral code has already been applied to this account.",
+          reason: "already_attributed",
+        },
+        409,
+      );
+    }
+
+    try {
+      await fsCommitWrites(env, [
+        buildMaskedUpdateWrite(
+          env,
+          `referralAttributions/${auth.uid}`,
+          {
+            refereeUid: auth.uid,
+            referrerUid: refCodeDoc.ownerUid,
+            referralCode: referredByCode,
+            qualified: false,
+            rewarded: false,
+            createdAtMs: nowMs,
+          },
+          { exists: false },
+        ),
+      ]);
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 409 || err?.status === 412) {
+        return jsonResponse(
+          {
+            error: "A referral code has already been applied to this account.",
+            reason: "already_attributed",
+          },
+          409,
+        );
+      }
+      throw err;
+    }
+
+    return jsonResponse({ registered: true, referrerCode: referredByCode });
+  }
+
+  return jsonResponse({ registered: true, myCode });
+}
+
+async function handleClaimReferralReward(request, env) {
+  let auth;
+  try {
+    auth = await verifyFirebaseIdToken(request.headers.get("Authorization"), env.FIREBASE_PROJECT_ID);
+  } catch (err) {
+    return jsonResponse({ error: err.message || "Unauthorized" }, 401);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const billCount = Number(body?.billCount);
+  if (!Number.isFinite(billCount) || billCount < 3) {
+    return jsonResponse({ rewarded: false, reason: "needs_more_bills" });
+  }
+
+  const bonusDays = 30;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const attrMeta = await fsGetDocWithMeta(env, `referralAttributions/${auth.uid}`);
+    if (!attrMeta) {
+      return jsonResponse({ rewarded: false, reason: "no_attribution" });
+    }
+    const attr = attrMeta.data;
+    if (attr.rewarded === true) {
+      return jsonResponse({ rewarded: true, alreadyRewarded: true });
+    }
+    if (!attr.referrerUid || attr.referrerUid === auth.uid) {
+      return jsonResponse({ rewarded: false, reason: "invalid_attribution" });
+    }
+
+    const nowMs = Date.now();
+    const [refereeEntMeta, referrerEntMeta] = await Promise.all([
+      fsGetDocWithMeta(env, `entitlements/${auth.uid}`),
+      fsGetDocWithMeta(env, `entitlements/${attr.referrerUid}`),
+    ]);
+
+    const refereeBonus = computeReferralBonusEntitlement(
+      refereeEntMeta?.data || null,
+      bonusDays,
+      nowMs,
+      Number.POSITIVE_INFINITY,
+    );
+    const referrerBonus = computeReferralBonusEntitlement(
+      referrerEntMeta?.data || null,
+      bonusDays,
+      nowMs,
+      12,
+    );
+
+    const writes = [
+      buildMaskedUpdateWrite(
+        env,
+        `referralAttributions/${auth.uid}`,
+        {
+          qualified: true,
+          rewarded: true,
+          rewardedAtMs: nowMs,
+        },
+        attrMeta.updateTime ? { updateTime: attrMeta.updateTime } : { exists: true },
+      ),
+      buildMaskedUpdateWrite(
+        env,
+        `entitlements/${auth.uid}`,
+        refereeBonus.nextEntitlement,
+        refereeEntMeta?.updateTime ? { updateTime: refereeEntMeta.updateTime } : { exists: false },
+      ),
+    ];
+
+    if (!referrerBonus.capped && referrerBonus.nextEntitlement) {
+      writes.push(
+        buildMaskedUpdateWrite(
+          env,
+          `entitlements/${attr.referrerUid}`,
+          referrerBonus.nextEntitlement,
+          referrerEntMeta?.updateTime ? { updateTime: referrerEntMeta.updateTime } : { exists: false },
+        ),
+      );
+    }
+
+    try {
+      await fsCommitWrites(env, writes);
+      return jsonResponse({
+        rewarded: true,
+        alreadyRewarded: false,
+        bonusDays,
+        refereeExpiresAtMs: refereeBonus.nextEntitlement.expiresAtMs,
+      });
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 409 || err?.status === 412) {
+        const recheck = await fsGetDoc(env, `referralAttributions/${auth.uid}`);
+        if (recheck?.rewarded === true) {
+          return jsonResponse({ rewarded: true, alreadyRewarded: true });
+        }
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  return jsonResponse({ error: "Could not claim referral reward due to concurrent update." }, 409);
+}
+
 async function handleVerifyOrder(request, env) {
   let auth;
   try {
@@ -1023,6 +1288,8 @@ export default {
 
     try {
       if (url.pathname === "/start-trial") return await handleStartTrial(request, env);
+      if (url.pathname === "/register-referral") return await handleRegisterReferral(request, env);
+      if (url.pathname === "/claim-referral-reward") return await handleClaimReferralReward(request, env);
 
       if (!env.CASHFREE_APP_ID || !env.CASHFREE_SECRET_KEY) {
         return jsonResponse({ error: "Server payment or Firebase credentials not configured." }, 500);
