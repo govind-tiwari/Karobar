@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    { "source": "/health", "destination": "/api/health" },
+    { "source": "/create-order", "destination": "/api/create-order" },
+    { "source": "/verify-order", "destination": "/api/verify-order" },
+    { "source": "/webhook", "destination": "/api/webhook" }
+  ]
+}
