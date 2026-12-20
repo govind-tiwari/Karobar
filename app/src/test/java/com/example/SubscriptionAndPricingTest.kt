@@ -100,6 +100,11 @@ class SubscriptionAndPricingTest {
     assertTrue("Expected pn=Karobar in $uri", uri.contains("pn=Karobar"))
     assertTrue("Expected am=299.00 in $uri", uri.contains("am=299.00"))
     assertTrue("Expected cu=INR in $uri", uri.contains("cu=INR"))
+    assertFalse("Did not expect duplicated Karobar in note: $uri", uri.contains("Karobar%20Karobar") || uri.contains("Karobar+Karobar"))
+
+    val qrNoAmount = KarobarUpiConfig.buildSubscriptionUpiUri(PlanTier.BUSINESS, BillingCycle.FOUNDER_YEAR1, 299, "KB-157501", includeAmount = false)
+    assertFalse("Expected no am param when includeAmount=false: $qrNoAmount", qrNoAmount.contains("am="))
+    assertFalse("Did not expect duplicated Karobar in note: $qrNoAmount", qrNoAmount.contains("Karobar%20Karobar") || qrNoAmount.contains("Karobar+Karobar"))
 
     val wa = KarobarUpiConfig.buildSupportWhatsAppUri("Help me upgrade")
     assertTrue("Expected wa.me/919934309053 in $wa", wa.startsWith("https://wa.me/919934309053?text="))
@@ -135,8 +140,11 @@ class SubscriptionAndPricingTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("upi_checkout_sheet").assertIsDisplayed()
     composeTestRule.onNodeWithText("mujhepaisachaiye@ybl", substring = true).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("upi_utr_input").performTextInput("435512345678")
-    composeTestRule.onNodeWithTag("submit_upi_payment_btn").performClick()
+    composeTestRule.onNodeWithTag("copy_upi_id_btn").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("upi_qr_image").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("save_upi_qr_btn").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("upi_utr_input").performScrollTo().performTextInput("435512345678")
+    composeTestRule.onNodeWithTag("submit_upi_payment_btn").performScrollTo().performClick()
     assertEquals(Triple(PlanTier.PLUS, BillingCycle.FOUNDER_YEAR1, "435512345678"), submitted)
   }
 

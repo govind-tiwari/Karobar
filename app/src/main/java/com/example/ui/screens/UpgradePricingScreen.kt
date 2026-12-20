@@ -1,10 +1,25 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,8 +39,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -59,24 +77,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.example.domain.BillingCycle
 import com.example.domain.EntitlementState
 import com.example.domain.KarobarPricingCatalog
 import com.example.domain.KarobarUpiConfig
 import com.example.domain.PlanOffer
 import com.example.domain.PlanTier
+import com.example.pdf.QrAndBarcodeHelper
 import com.example.ui.components.FlobizSectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.openKarobarSupportWhatsApp
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -690,8 +715,15 @@ private fun UpiCheckoutSheet(
   val context = LocalContext.current
   val orderRef = remember(offer) { "KB-${System.currentTimeMillis() % 1_000_000L}" }
   var utrInput by remember { mutableStateOf("") }
-  val upiUri = remember(offer, orderRef) {
-    KarobarUpiConfig.buildSubscriptionUpiUri(offer.tier, offer.cycle, offer.amountInr, orderRef)
+  var includeAmountInQr by remember { mutableStateOf(true) }
+  val intentUpiUri = remember(offer, orderRef) {
+    KarobarUpiConfig.buildSubscriptionUpiUri(offer.tier, offer.cycle, offer.amountInr, orderRef, includeAmount = true)
+  }
+  val qrUpiUri = remember(offer, orderRef, includeAmountInQr) {
+    KarobarUpiConfig.buildSubscriptionUpiUri(offer.tier, offer.cycle, offer.amountInr, orderRef, includeAmount = includeAmountInQr)
+  }
+  val qrBitmap = remember(qrUpiUri) {
+    QrAndBarcodeHelper.generateQrBitmap(qrUpiUri, sizePx = 512)
   }
 
   ModalBottomSheet(
@@ -701,6 +733,7 @@ private fun UpiCheckoutSheet(
     Column(
       modifier = Modifier
         .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
         .navigationBarsPadding()
         .padding(horizontal = 20.dp, vertical = 10.dp)
         .testTag("upi_checkout_sheet"),
@@ -712,22 +745,188 @@ private fun UpiCheckoutSheet(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text("${offer.tier.displayName} • ${offer.cycle.label}", style = MaterialTheme.typography.titleSmall)
-          Text("Amount: ₹${offer.amountInr} (One-time, no autopay)", style = TabularMoneyMedium)
-          Text("UPI ID: ${KarobarUpiConfig.UPI_ID} (${KarobarUpiConfig.PAYEE_NAME})", style = MaterialTheme.typography.bodySmall)
-          Text("Order Ref: $orderRef", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              "Amount: ₹${offer.amountInr} (One-time)",
+              style = TabularMoneyMedium,
+              modifier = Modifier.weight(1f),
+            )
+            TextButton(
+              onClick = {
+                copyTextToClipboard(context, "Karobar Amount", offer.amountInr.toString())
+                onShowMessage("Amount ₹${offer.amountInr} copied")
+              },
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+              Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Copy", style = MaterialTheme.typography.labelSmall)
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("UPI ID: ${KarobarUpiConfig.UPI_ID}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+              Text("Payee: ${KarobarUpiConfig.PAYEE_NAME} • Ref: $orderRef", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(
+              onClick = {
+                copyTextToClipboard(context, "Karobar UPI ID", KarobarUpiConfig.UPI_ID)
+                onShowMessage("UPI ID copied: ${KarobarUpiConfig.UPI_ID}")
+              },
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+              modifier = Modifier.testTag("copy_upi_id_btn"),
+            ) {
+              Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Copy ID", style = MaterialTheme.typography.labelSmall)
+            }
+          }
         }
       }
 
-      Button(
+      // Reliable Scan / Upload QR card (avoids third-party intent Risk Policy blocks)
+      Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(
+          modifier = Modifier.padding(12.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            "Step 1: Scan or Upload QR to Pay (Recommended)",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          if (qrBitmap != null) {
+            Box(
+              modifier = Modifier
+                .size(188.dp)
+                .background(Color.White, RoundedCornerShape(10.dp))
+                .padding(10.dp)
+                .testTag("upi_qr_image"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Image(
+                bitmap = qrBitmap.asImageBitmap(),
+                contentDescription = "UPI Payment QR for ${KarobarUpiConfig.UPI_ID}",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+          }
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            FilterChip(
+              selected = includeAmountInQr,
+              onClick = { includeAmountInQr = !includeAmountInQr },
+              label = {
+                Text(
+                  if (includeAmountInQr) "Amount pre-filled (₹${offer.amountInr})" else "Enter amount manually",
+                  style = MaterialTheme.typography.labelSmall,
+                  maxLines = 1,
+                )
+              },
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedButton(
+              onClick = {
+                val poster = qrBitmap?.let {
+                  buildUpiQrPosterBitmap(it, offer.amountInr, orderRef, includeAmountInQr)
+                }
+                if (poster == null) {
+                  onShowMessage("Could not prepare QR image. Please copy the UPI ID above.")
+                  return@OutlinedButton
+                }
+                val saved = saveBitmapToGallery(context, poster, "Karobar_UPI_$orderRef")
+                if (saved) {
+                  onShowMessage("QR saved to Gallery (Pictures/Karobar). Open PhonePe / Paytm / GPay → Scan QR → Upload from Gallery.")
+                } else {
+                  onShowMessage("Could not save to Gallery. Use Share QR or Copy UPI ID.")
+                }
+              },
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.weight(1f).testTag("save_upi_qr_btn"),
+            ) {
+              Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Save QR", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+              onClick = {
+                val poster = qrBitmap?.let {
+                  buildUpiQrPosterBitmap(it, offer.amountInr, orderRef, includeAmountInQr)
+                }
+                if (poster == null) {
+                  onShowMessage("Could not prepare QR image.")
+                  return@OutlinedButton
+                }
+                val shared = shareUpiQrBitmap(context, poster, orderRef, offer.amountInr)
+                if (!shared) {
+                  onShowMessage("Could not share QR image. Copy the UPI ID above instead.")
+                }
+              },
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.weight(1f).testTag("share_upi_qr_btn"),
+            ) {
+              Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Share QR", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+          }
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(10.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.Top,
+            ) {
+              Icon(
+                Icons.Filled.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(top = 1.dp).size(16.dp),
+              )
+              Text(
+                "Some apps (Paytm / PhonePe) block direct app-to-app links to personal UPI IDs with a \"UPI Risk Policy\" alert. Save & upload this QR or copy the UPI ID above to pay safely.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+            }
+          }
+        }
+      }
+
+      OutlinedButton(
         onClick = {
           val launched = runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(upiUri))
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(intentUpiUri))
             context.startActivity(Intent.createChooser(intent, "Pay ₹${offer.amountInr} with UPI App"))
           }.isSuccess
           if (!launched) {
-            onShowMessage("No UPI app found. Pay manually to ${KarobarUpiConfig.UPI_ID} and enter your UTR below.")
+            onShowMessage("No UPI app found. Save the QR or pay manually to ${KarobarUpiConfig.UPI_ID}.")
           }
         },
         shape = RoundedCornerShape(12.dp),
@@ -735,8 +934,10 @@ private fun UpiCheckoutSheet(
       ) {
         Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.width(6.dp))
-        Text("Pay ₹${offer.amountInr} with PhonePe / GPay / Paytm", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Text("Or Open UPI App Directly (₹${offer.amountInr})", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
       }
+
+      Text("Step 2: Enter UTR / Transaction Reference ID", style = MaterialTheme.typography.titleSmall)
 
       OutlinedTextField(
         value = utrInput,
@@ -786,4 +987,102 @@ private fun UpiCheckoutSheet(
       Spacer(modifier = Modifier.height(6.dp))
     }
   }
+}
+
+private fun copyTextToClipboard(context: Context, label: String, text: String) {
+  val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+  clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+private fun buildUpiQrPosterBitmap(
+  qrBitmap: Bitmap,
+  amountInr: Int,
+  orderRef: String,
+  includeAmount: Boolean,
+): Bitmap {
+  val width = 720
+  val height = 880
+  val poster = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+  val canvas = Canvas(poster)
+  canvas.drawColor(AndroidColor.WHITE)
+
+  val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = AndroidColor.parseColor("#111827")
+    textSize = 40f
+    isFakeBoldText = true
+    textAlign = Paint.Align.CENTER
+  }
+  val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = AndroidColor.parseColor("#4B5563")
+    textSize = 26f
+    textAlign = Paint.Align.CENTER
+  }
+  val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = AndroidColor.parseColor("#1F2937")
+    textSize = 28f
+    isFakeBoldText = true
+    textAlign = Paint.Align.CENTER
+  }
+
+  val centerX = width / 2f
+  canvas.drawText(KarobarUpiConfig.PAYEE_NAME, centerX, 68f, titlePaint)
+  canvas.drawText(
+    if (includeAmount) "Scan & Pay ₹$amountInr" else "Scan & Enter ₹$amountInr",
+    centerX,
+    112f,
+    subPaint,
+  )
+
+  val qrSize = 540
+  val left = (width - qrSize) / 2
+  val top = 148
+  val dest = android.graphics.Rect(left, top, left + qrSize, top + qrSize)
+  canvas.drawBitmap(qrBitmap, null, dest, null)
+
+  canvas.drawText("UPI: ${KarobarUpiConfig.UPI_ID}", centerX, 754f, monoPaint)
+  canvas.drawText("Order Ref: $orderRef • Any UPI App", centerX, 800f, subPaint)
+  return poster
+}
+
+private fun saveBitmapToGallery(context: Context, bitmap: Bitmap, fileNameBase: String): Boolean {
+  return runCatching {
+    val safeName = "${fileNameBase.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.png"
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Karobar")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
+      }
+      val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+      context.contentResolver.openOutputStream(uri)?.use { out ->
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+      } ?: return false
+      values.clear()
+      values.put(MediaStore.Images.Media.IS_PENDING, 0)
+      context.contentResolver.update(uri, values, null, null)
+      true
+    } else {
+      val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "Karobar").apply { mkdirs() }
+      val file = File(dir, safeName)
+      FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
+      true
+    }
+  }.getOrDefault(false)
+}
+
+private fun shareUpiQrBitmap(context: Context, bitmap: Bitmap, orderRef: String, amountInr: Int): Boolean {
+  return runCatching {
+    val outFile = File(context.cacheDir, "karobar_upi_qr_$orderRef.png")
+    FileOutputStream(outFile).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+      type = "image/png"
+      putExtra(Intent.EXTRA_STREAM, uri)
+      putExtra(Intent.EXTRA_TEXT, "Karobar UPI Payment QR — ₹$amountInr\nUPI ID: ${KarobarUpiConfig.UPI_ID}\nRef: $orderRef")
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(shareIntent, "Share UPI Payment QR"))
+    true
+  }.getOrDefault(false)
 }

@@ -262,17 +262,21 @@ object KarobarUpiConfig {
     cycle: BillingCycle,
     amountInr: Int,
     orderRef: String,
+    includeAmount: Boolean = true,
   ): String {
     val amt = String.format(java.util.Locale.ENGLISH, "%.2f", amountInr.toDouble())
-    val note = "Karobar ${planTier.displayName} ${cycle.label} ($orderRef)"
+    val cleanPlanName = planTier.displayName.removePrefix("Karobar ").trim()
+    val note = "Karobar $cleanPlanName ${cycle.label} ($orderRef)"
     return Uri.Builder()
       .scheme("upi")
       .authority("pay")
       .appendQueryParameter("pa", UPI_ID)
       .appendQueryParameter("pn", PAYEE_NAME)
-      .appendQueryParameter("tn", note)
-      .appendQueryParameter("am", amt)
+      .apply {
+        if (includeAmount) appendQueryParameter("am", amt)
+      }
       .appendQueryParameter("cu", "INR")
+      .appendQueryParameter("tn", note)
       .build()
       .toString()
   }
