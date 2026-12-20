@@ -27,8 +27,9 @@ android {
       if (envFile.exists()) envFile.inputStream().use { load(it) }
     }
     val cashfreeBackendUrl = (System.getenv("CASHFREE_BACKEND_URL")
-      ?: envProps.getProperty("CASHFREE_BACKEND_URL")
-      ?: "").trim().trim('"').trimEnd('/')
+      ?.takeIf { it.isNotBlank() }
+      ?: envProps.getProperty("CASHFREE_BACKEND_URL")?.takeIf { it.isNotBlank() }
+      ?: "https://karobarpay.whishpertales.store").trim().trim('"').trimEnd('/')
     buildConfigField("String", "CASHFREE_BACKEND_URL", "\"$cashfreeBackendUrl\"")
   }
 
