@@ -1,8 +1,12 @@
 package com.example.ui
 
 import android.util.Log
+import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.billing.CashfreeBillingClient
+import com.example.billing.CashfreeCheckoutBridge
+import com.example.billing.CashfreeCheckoutStatus
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
@@ -382,12 +386,21 @@ class LekhaViewModel(
   val showFreeQtyColumn: StateFlow<Boolean> =
     prefs.showFreeQtyColumn.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
+  private val cashfreeClient = CashfreeBillingClient()
+  val isCashfreeConfigured: Boolean
+    get() = cashfreeClient.isConfigured
+
+  private val _cashfreeCheckoutStatus = MutableStateFlow<CashfreeCheckoutStatus>(CashfreeCheckoutStatus.Idle)
+  val cashfreeCheckoutStatus: StateFlow<CashfreeCheckoutStatus> = _cashfreeCheckoutStatus.asStateFlow()
+
+  private var lastCashfreeOrderId: String? = null
+
   val entitlementState: StateFlow<com.example.domain.EntitlementState> =
     prefs.entitlementState.stateIn(
       viewModelScope,
       SharingStarted.WhileSubscribed(5000L),
       com.example.domain.EntitlementState(
-        billingEnforcementEnabled = com.example.domain.KarobarUpiConfig.DEFAULT_ENFORCEMENT_ENABLED,
+        billingEnforcementEnabled = com.example.domain.KarobarBillingConfig.DEFAULT_ENFORCEMENT_ENABLED,
       ),
     )
 
@@ -398,25 +411,108 @@ class LekhaViewModel(
         _snackbarMessage.value = "14-day free trial has already been used on this account."
         return@launch
       }
-      val endsAt = System.currentTimeMillis() + com.example.domain.KarobarUpiConfig.TRIAL_DURATION_DAYS * 86_400_000L
+      val endsAt = System.currentTimeMillis() + com.example.domain.KarobarBillingConfig.TRIAL_DURATION_DAYS * 86_400_000L
       prefs.startLocalTrial(endsAt)
       _snackbarMessage.value = "14-day Karobar Plus free trial activated — no card or autopay!"
     }
   }
 
-  fun submitUpiPaymentReference(
+  fun startCashfreeCheckout(
+    activity: ComponentActivity,
     tier: com.example.domain.PlanTier,
     cycle: com.example.domain.BillingCycle,
-    utr: String,
+    customerPhone: String,
+    customerEmail: String,
+    customerName: String,
   ) {
     viewModelScope.launch {
-      val cleanUtr = utr.trim()
-      if (cleanUtr.isNotBlank()) {
-        prefs.savePendingUpiReference(cleanUtr)
+      val digits = customerPhone.filter { it.isDigit() }.let {
+        if (it.length == 12 && it.startsWith("91")) it.drop(2) else it
       }
-      _snackbarMessage.value =
-        "Payment reference submitted for ${tier.displayName} (${cycle.label}). Your plan activates as soon as payment is verified."
+      if (digits.length != 10) {
+        _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(
+          orderId = null,
+          message = "Enter a valid 10-digit mobile number for your payment receipt.",
+        )
+        return@launch
+      }
+      _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.CreatingOrder(tier, cycle)
+      val orderResult = cashfreeClient.createOrder(
+        tier = tier,
+        cycle = cycle,
+        customerPhone = digits,
+        customerEmail = customerEmail.trim(),
+        customerName = customerName.trim(),
+      )
+      orderResult.fold(
+        onSuccess = { session ->
+          lastCashfreeOrderId = session.orderId
+          _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.OpeningCheckout(session.orderId, tier, cycle)
+          cashfreeClient.launchCheckout(activity, session)
+            .onFailure { launchErr ->
+              _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(
+                orderId = session.orderId,
+                message = launchErr.message ?: "Unable to open Cashfree checkout.",
+              )
+            }
+        },
+        onFailure = { err ->
+          _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(
+            orderId = null,
+            message = err.message ?: "Could not start payment. Please try again.",
+          )
+        },
+      )
     }
+  }
+
+  private fun verifyCashfreeOrderOnServer(orderId: String) {
+    lastCashfreeOrderId = orderId
+    viewModelScope.launch {
+      _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Verifying(orderId)
+      cashfreeClient.verifyOrder(orderId).fold(
+        onSuccess = { res ->
+          // Always sync authoritative entitlement document from Firestore.
+          syncRepo.fetchEntitlement(currentUserId).getOrNull()?.let { remote ->
+            prefs.applyRemoteEntitlement(remote)
+          }
+          if (res.fulfilled || res.orderStatus.equals("PAID", ignoreCase = true)) {
+            val tier = com.example.domain.PlanTier.fromCode(res.planTier).takeIf { it != com.example.domain.PlanTier.FREE }
+              ?: entitlementState.value.effectiveTier()
+            _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Activated(
+              orderId = res.orderId,
+              planTier = tier,
+              expiresAtMs = res.expiresAtMs,
+            )
+            _snackbarMessage.value = "${tier.displayName} activated automatically!"
+          } else {
+            _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Pending(
+              orderId = res.orderId,
+              message = "Payment status: ${res.orderStatus}. Your plan activates automatically once confirmed by your bank.",
+            )
+          }
+        },
+        onFailure = { err ->
+          _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Pending(
+            orderId = orderId,
+            message = err.message ?: "Confirming payment in background. Your plan will unlock automatically.",
+          )
+        },
+      )
+    }
+  }
+
+  fun recheckPendingCashfreeOrder() {
+    val oid = lastCashfreeOrderId
+    if (!oid.isNullOrBlank()) {
+      verifyCashfreeOrderOnServer(oid)
+    } else {
+      refreshPlanStatus()
+    }
+  }
+
+  fun resetCashfreeCheckoutStatus() {
+    _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Idle
   }
 
   fun refreshPlanStatus() {
@@ -579,7 +675,25 @@ class LekhaViewModel(
         }
       }
     }
+    CashfreeCheckoutBridge.attach(
+      onVerifyOrder = { orderId -> verifyCashfreeOrderOnServer(orderId) },
+      onFailureOrder = { orderId, message ->
+        _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(orderId, message)
+      },
+    )
+    viewModelScope.launch {
+      syncRepo.observeEntitlement(currentUserId).collect { remote ->
+        if (remote != null) {
+          prefs.applyRemoteEntitlement(remote)
+        }
+      }
+    }
     syncNow(silent = true)
+  }
+
+  override fun onCleared() {
+    CashfreeCheckoutBridge.detach()
+    super.onCleared()
   }
 
   fun clearSnackbar() {

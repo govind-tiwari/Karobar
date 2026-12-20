@@ -23,7 +23,7 @@ import com.example.domain.EntitlementState
 import com.example.domain.FeatureGate
 import com.example.domain.GatedFeature
 import com.example.domain.InvoiceTheme
-import com.example.domain.KarobarUpiConfig
+import com.example.domain.KarobarBillingConfig
 import com.example.domain.PlanTier
 import com.example.ui.components.UpgradePromptSheet
 import com.example.ui.screens.InvoiceThemePickerSheet
@@ -94,25 +94,14 @@ class SubscriptionAndPricingTest {
   }
 
   @Test
-  fun upiAndSupportUris_useConfiguredPersonalUpiAndWhatsAppNumber() {
-    val uri = KarobarUpiConfig.buildSubscriptionUpiUri(PlanTier.PLUS, BillingCycle.ANNUAL, 299, "KB-12345")
-    assertTrue("Expected pa=7909052103@okbizaxis in $uri", uri.contains("pa=7909052103%40okbizaxis") || uri.contains("pa=7909052103@okbizaxis"))
-    assertTrue("Expected pn=Karobar in $uri", uri.contains("pn=Karobar"))
-    assertTrue("Expected am=299.00 in $uri", uri.contains("am=299.00"))
-    assertTrue("Expected cu=INR in $uri", uri.contains("cu=INR"))
-    assertFalse("Did not expect duplicated Karobar in note: $uri", uri.contains("Karobar%20Karobar") || uri.contains("Karobar+Karobar"))
-
-    val qrNoAmount = KarobarUpiConfig.buildSubscriptionUpiUri(PlanTier.BUSINESS, BillingCycle.FOUNDER_YEAR1, 299, "KB-157501", includeAmount = false)
-    assertFalse("Expected no am param when includeAmount=false: $qrNoAmount", qrNoAmount.contains("am="))
-    assertFalse("Did not expect duplicated Karobar in note: $qrNoAmount", qrNoAmount.contains("Karobar%20Karobar") || qrNoAmount.contains("Karobar+Karobar"))
-
-    val wa = KarobarUpiConfig.buildSupportWhatsAppUri("Help me upgrade")
+  fun supportWhatsAppUri_usesConfiguredSupportNumber() {
+    val wa = KarobarBillingConfig.buildSupportWhatsAppUri("Help me upgrade")
     assertTrue("Expected wa.me/919934309053 in $wa", wa.startsWith("https://wa.me/919934309053?text="))
   }
 
   @Test
-  fun upgradePricingScreen_rendersProductionUiWithoutTestControlsAndSubmitsUtr() {
-    var submitted: Triple<PlanTier, BillingCycle, String>? = null
+  fun upgradePricingScreen_rendersCashfreeCheckoutWithoutManualUpiOrUtr() {
+    var started: Triple<PlanTier, BillingCycle, String>? = null
     composeTestRule.setContent {
       CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1.3f)) {
         LedgerTheme {
@@ -122,8 +111,10 @@ class SubscriptionAndPricingTest {
               referralCode = "LB-PROD12",
               userEmail = "owner@example.com",
               userId = "uid_123",
+              defaultCustomerPhone = "9876543210",
+              isGatewayConfigured = true,
               onStartTrial = {},
-              onSubmitPaymentReference = { t, c, u -> submitted = Triple(t, c, u) },
+              onStartCashfreePayment = { t, c, p -> started = Triple(t, c, p) },
               onRefreshPlanStatus = {},
               onShowMessage = {},
               onBack = {},
@@ -132,21 +123,19 @@ class SubscriptionAndPricingTest {
         }
       }
     }
-    // Verify NO test controls exist anywhere in production UI
+    // Verify NO test controls and NO manual UPI/QR/UTR UI remain
     assertEquals(0, composeTestRule.onAllNodes(hasTestTag("local_billing_test_controls")).fetchSemanticsNodes().size)
     assertEquals(0, composeTestRule.onAllNodes(hasTestTag("test_referral_reward_btn")).fetchSemanticsNodes().size)
     composeTestRule.onNodeWithTag("upgrade_pricing_list").performScrollToNode(hasTestTag("founder_offer_banner"))
     composeTestRule.onNodeWithTag("founder_offer_banner").assertIsDisplayed()
     composeTestRule.onNodeWithTag("founder_plus_btn").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("upi_checkout_sheet").assertIsDisplayed()
-    composeTestRule.onNodeWithText("7909052103@okbizaxis", substring = true).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("copy_upi_id_btn").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("upi_qr_image").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("save_upi_qr_btn").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("upi_utr_input").performScrollTo().performTextInput("435512345678")
-    composeTestRule.onNodeWithTag("submit_upi_payment_btn").performScrollTo().performClick()
-    assertEquals(Triple(PlanTier.PLUS, BillingCycle.FOUNDER_YEAR1, "435512345678"), submitted)
+    composeTestRule.onNodeWithTag("cashfree_checkout_sheet").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodes(hasTestTag("upi_utr_input")).fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodes(hasTestTag("upi_qr_image")).fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodes(hasTestTag("copy_upi_id_btn")).fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("cashfree_pay_btn").performClick()
+    assertEquals(Triple(PlanTier.PLUS, BillingCycle.FOUNDER_YEAR1, "9876543210"), started)
   }
 
   @Test
@@ -237,7 +226,7 @@ class SubscriptionAndPricingTest {
           invoiceTermsCount = 1,
           quotationTermsCount = 0,
           onStartTrial = {},
-          onSubmitPaymentReference = { _, _, _ -> },
+          onStartCashfreePayment = { _, _, _ -> },
           onRefreshPlanStatus = {},
           onShowMessage = {},
           onBack = {},

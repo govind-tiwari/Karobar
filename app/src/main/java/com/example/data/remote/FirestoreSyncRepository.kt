@@ -38,6 +38,9 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 
 data class SyncSummary(
@@ -98,36 +101,56 @@ class FirestoreSyncRepository(
     }
   }
 
+  private fun snapshotToEntitlement(snap: DocumentSnapshot): com.example.domain.EntitlementState =
+    com.example.domain.EntitlementState(
+      planTier = com.example.domain.PlanTier.fromCode(snap.getString("planTier")),
+      billingCycle = com.example.domain.BillingCycle.fromId(snap.getString("billingCycle")),
+      expiresAtMs = snap.getLong("expiresAtMs") ?: 0L,
+      trialUsed = snap.getBoolean("trialUsed") ?: false,
+      trialEndsAtMs = snap.getLong("trialEndsAtMs") ?: 0L,
+      founderUsed = snap.getBoolean("founderUsed") ?: false,
+      referralBonusDays = (snap.getLong("referralBonusDays") ?: 0L).toInt(),
+      referralCount = (snap.getLong("referralCount") ?: 0L).toInt(),
+      lastPaymentUtr = snap.getString("lastPaymentUtr").orEmpty(),
+      billingEnforcementEnabled = snap.getBoolean("billingEnforcementEnabled")
+        ?: com.example.domain.KarobarBillingConfig.DEFAULT_ENFORCEMENT_ENABLED,
+    )
+
   /**
    * Reads the server/admin-managed subscription entitlement document at `entitlements/{userId}`.
    * This document is strictly read-only to clients in `firestore.rules`.
    */
   suspend fun fetchEntitlement(userId: String): Result<com.example.domain.EntitlementState?> {
-    val path = "entitlements/$userId"
     return try {
       val uid = requireUserId()
       check(uid == userId) { "Authenticated user mismatch." }
       val snap = db.collection("entitlements").document(userId).get().await()
       if (!snap.exists()) return Result.success(null)
-      val state = com.example.domain.EntitlementState(
-        planTier = com.example.domain.PlanTier.fromCode(snap.getString("planTier")),
-        billingCycle = com.example.domain.BillingCycle.fromId(snap.getString("billingCycle")),
-        expiresAtMs = snap.getLong("expiresAtMs") ?: 0L,
-        trialUsed = snap.getBoolean("trialUsed") ?: false,
-        trialEndsAtMs = snap.getLong("trialEndsAtMs") ?: 0L,
-        founderUsed = snap.getBoolean("founderUsed") ?: false,
-        referralBonusDays = (snap.getLong("referralBonusDays") ?: 0L).toInt(),
-        referralCount = (snap.getLong("referralCount") ?: 0L).toInt(),
-        lastPaymentUtr = snap.getString("lastPaymentUtr").orEmpty(),
-        billingEnforcementEnabled = snap.getBoolean("billingEnforcementEnabled")
-          ?: com.example.domain.KarobarUpiConfig.DEFAULT_ENFORCEMENT_ENABLED,
-      )
-      Result.success(state)
+      Result.success(snapshotToEntitlement(snap))
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       Result.failure(e)
     }
+  }
+
+  /**
+   * Real-time listener on `entitlements/{userId}` so Cashfree webhook updates unlock plans immediately.
+   */
+  fun observeEntitlement(userId: String): Flow<com.example.domain.EntitlementState?> = callbackFlow {
+    val authUid = runCatching { requireUserId() }.getOrNull()
+    if (authUid == null || authUid != userId) {
+      close()
+      return@callbackFlow
+    }
+    val registration = db.collection("entitlements").document(userId)
+      .addSnapshotListener { snap, err ->
+        if (err != null) return@addSnapshotListener
+        if (snap != null && snap.exists()) {
+          trySend(snapshotToEntitlement(snap))
+        }
+      }
+    awaitClose { registration.remove() }
   }
 
   suspend fun deleteRemoteInvoice(userId: String, businessId: String, invoiceId: String): Result<Unit> {

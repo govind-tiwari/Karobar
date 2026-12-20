@@ -180,7 +180,7 @@ class UserPreferences(context: Context) {
         referralBonusDays = prefs[referralBonusDaysKey] ?: 0,
         referralCount = prefs[referralCountKey] ?: 0,
         lastPaymentUtr = prefs[lastPaymentUtrKey] ?: "",
-        billingEnforcementEnabled = prefs[billingEnforcementKey] ?: com.example.domain.KarobarUpiConfig.DEFAULT_ENFORCEMENT_ENABLED,
+        billingEnforcementEnabled = prefs[billingEnforcementKey] ?: com.example.domain.KarobarBillingConfig.DEFAULT_ENFORCEMENT_ENABLED,
       )
     }
 
@@ -212,12 +212,6 @@ class UserPreferences(context: Context) {
       prefs[referralCountKey] = state.referralCount
       prefs[lastPaymentUtrKey] = state.lastPaymentUtr
       prefs[billingEnforcementKey] = state.billingEnforcementEnabled
-    }
-  }
-
-  suspend fun savePendingUpiReference(utr: String) {
-    appContext.dataStore.edit { prefs ->
-      prefs[lastPaymentUtrKey] = utr.trim().take(48)
     }
   }
 

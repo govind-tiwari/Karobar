@@ -8,6 +8,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
+import com.cashfree.pg.api.CFPaymentGatewayService
+import com.cashfree.pg.core.api.callback.CFCheckoutResponseCallback
+import com.cashfree.pg.core.api.utils.CFErrorResponse
+import com.example.billing.CashfreeCheckoutBridge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -175,11 +179,12 @@ private data class TopTabItem(
   val testTag: String,
 )
 
-class MainActivity : FragmentActivity() {
+class MainActivity : FragmentActivity(), CFCheckoutResponseCallback {
   private val sharedImageUriState = mutableStateOf<Uri?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    runCatching { CFPaymentGatewayService.getInstance().setCheckoutCallback(this) }
     extractSharedImageUri(intent)?.let { sharedImageUriState.value = it }
     enableEdgeToEdge()
     setContent {
@@ -188,6 +193,14 @@ class MainActivity : FragmentActivity() {
         onConsumeSharedImageUri = { sharedImageUriState.value = null },
       )
     }
+  }
+
+  override fun onPaymentVerify(orderID: String) {
+    CashfreeCheckoutBridge.dispatchVerify(orderID)
+  }
+
+  override fun onPaymentFailure(cfErrorResponse: CFErrorResponse, orderID: String) {
+    CashfreeCheckoutBridge.dispatchFailure(cfErrorResponse, orderID)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -2104,17 +2117,37 @@ private fun LekhaAuthenticatedShell(
 
           composable(ROUTE_PRICING) {
             val invCfg = com.example.domain.BusinessConfigCodec.parseInvoiceConfig(activeBiz.invoiceSettingsJson)
+            val checkoutStatus by viewModel.cashfreeCheckoutStatus.collectAsStateWithLifecycle()
+            val hostActivity = LocalContext.current as? androidx.activity.ComponentActivity
             com.example.ui.screens.UpgradePricingScreen(
               entitlement = entitlement,
               referralCode = activeBiz.referralCode.ifBlank { "LB-${activeBiz.id.take(6).uppercase()}" },
               userEmail = userEmail.orEmpty(),
               userId = activeBiz.userId,
+              defaultCustomerPhone = activeBiz.phone,
               businessCount = businesses.size,
               invoiceTermsCount = invCfg.termsTemplates.count { it.docType == "INVOICE" },
               quotationTermsCount = invCfg.termsTemplates.count { it.docType == "QUOTATION" },
               initialFocusTier = pricingFocusTier,
+              checkoutStatus = checkoutStatus,
+              isGatewayConfigured = viewModel.isCashfreeConfigured,
               onStartTrial = { viewModel.startFreeTrial() },
-              onSubmitPaymentReference = { tier, cycle, utr -> viewModel.submitUpiPaymentReference(tier, cycle, utr) },
+              onStartCashfreePayment = { tier, cycle, phone ->
+                if (hostActivity == null) {
+                  viewModel.postMessage("Unable to open checkout. Please restart the app and try again.")
+                } else {
+                  viewModel.startCashfreeCheckout(
+                    activity = hostActivity,
+                    tier = tier,
+                    cycle = cycle,
+                    customerPhone = phone,
+                    customerEmail = userEmail.orEmpty(),
+                    customerName = activeBiz.tradeName.ifBlank { activeBiz.legalName },
+                  )
+                }
+              },
+              onRecheckPayment = { viewModel.recheckPendingCashfreeOrder() },
+              onDismissCheckout = { viewModel.resetCashfreeCheckoutStatus() },
               onRefreshPlanStatus = { viewModel.refreshPlanStatus() },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
               onBack = { navController.popBackStack() },

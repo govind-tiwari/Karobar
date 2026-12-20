@@ -41,4 +41,9 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn javax.annotation.**
+# Cashfree PG Android SDK
+-keep class com.cashfree.** { *; }
+-dontwarn com.cashfree.**
+-keepclassmembers class com.cashfree.pg.** { *; }
+
 -dontwarn java.lang.invoke.**

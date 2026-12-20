@@ -245,9 +245,7 @@ data class EntitlementState(
     get() = !founderUsed
 }
 
-object KarobarUpiConfig {
-  const val UPI_ID: String = "7909052103@okbizaxis"
-  const val PAYEE_NAME: String = "Karobar"
+object KarobarBillingConfig {
   const val SUPPORT_WHATSAPP_NUMBER: String = "919934309053"
   const val SUPPORT_WHATSAPP_DISPLAY: String = "+91 99343 09053"
   const val TRIAL_DURATION_DAYS: Long = 14L
@@ -256,30 +254,6 @@ object KarobarUpiConfig {
 
   fun buildSupportWhatsAppUri(message: String): String =
     "https://wa.me/$SUPPORT_WHATSAPP_NUMBER?text=${Uri.encode(message)}"
-
-  fun buildSubscriptionUpiUri(
-    planTier: PlanTier,
-    cycle: BillingCycle,
-    amountInr: Int,
-    orderRef: String,
-    includeAmount: Boolean = true,
-  ): String {
-    val amt = String.format(java.util.Locale.ENGLISH, "%.2f", amountInr.toDouble())
-    val cleanPlanName = planTier.displayName.removePrefix("Karobar ").trim()
-    val note = "Karobar $cleanPlanName ${cycle.label} ($orderRef)"
-    return Uri.Builder()
-      .scheme("upi")
-      .authority("pay")
-      .appendQueryParameter("pa", UPI_ID)
-      .appendQueryParameter("pn", PAYEE_NAME)
-      .apply {
-        if (includeAmount) appendQueryParameter("am", amt)
-      }
-      .appendQueryParameter("cu", "INR")
-      .appendQueryParameter("tn", note)
-      .build()
-      .toString()
-  }
 }
 
 object KarobarPricingCatalog {

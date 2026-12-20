@@ -1,0 +1,14 @@
+name = "karobar-cashfree-worker"
+main = "src/index.js"
+compatibility_date = "2025-05-01"
+
+[vars]
+CASHFREE_ENV = "SANDBOX"
+CASHFREE_API_VERSION = "2026-01-01"
+FIREBASE_PROJECT_ID = "gen-lang-client-0178866984"
+FIREBASE_DATABASE_ID = "ai-studio-android-lekhabil-8b68e835-75b4-4416-ac6a-f601cf528c03"
+
+# Set secrets via CLI (NEVER commit real secrets here):
+#   npx wrangler secret put CASHFREE_APP_ID
+#   npx wrangler secret put CASHFREE_SECRET_KEY
+#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON

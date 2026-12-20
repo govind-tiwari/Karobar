@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -20,6 +21,15 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val envFile = rootProject.file(".env")
+    val envProps = Properties().apply {
+      if (envFile.exists()) envFile.inputStream().use { load(it) }
+    }
+    val cashfreeBackendUrl = (System.getenv("CASHFREE_BACKEND_URL")
+      ?: envProps.getProperty("CASHFREE_BACKEND_URL")
+      ?: "").trim().trim('"').trimEnd('/')
+    buildConfigField("String", "CASHFREE_BACKEND_URL", "\"$cashfreeBackendUrl\"")
   }
 
   androidResources {
@@ -97,6 +107,7 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("CASHFREE_BACKEND_URL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -131,6 +142,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.android.image.cropper)
+  implementation(libs.cashfree.pg.api)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)

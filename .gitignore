@@ -19,3 +19,4 @@ debug.keystore
 .android-preview/
 *-debug.log
 
+.agent/skills/cashfree-skills/

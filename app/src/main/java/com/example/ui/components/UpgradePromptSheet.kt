@@ -40,7 +40,7 @@ import com.example.domain.BillingCycle
 import com.example.domain.EntitlementState
 import com.example.domain.GatedFeature
 import com.example.domain.KarobarPricingCatalog
-import com.example.domain.KarobarUpiConfig
+import com.example.domain.KarobarBillingConfig
 import com.example.domain.PlanTier
 import com.example.ui.theme.LocalLedgerColors
 
@@ -246,14 +246,14 @@ fun GatedLockChip(
  * Helper to open the user's support WhatsApp chat (`+91 99343 09053`) or fall back to generic share.
  */
 fun openKarobarSupportWhatsApp(context: android.content.Context, message: String) {
-  val waUri = Uri.parse(KarobarUpiConfig.buildSupportWhatsAppUri(message))
+  val waUri = Uri.parse(KarobarBillingConfig.buildSupportWhatsAppUri(message))
   val opened = runCatching {
     context.startActivity(Intent(Intent.ACTION_VIEW, waUri))
   }.isSuccess
   if (!opened) {
     val share = Intent(Intent.ACTION_SEND).apply {
       type = "text/plain"
-      putExtra(Intent.EXTRA_TEXT, "$message\nSupport: ${KarobarUpiConfig.SUPPORT_WHATSAPP_DISPLAY}")
+      putExtra(Intent.EXTRA_TEXT, "$message\nSupport: ${KarobarBillingConfig.SUPPORT_WHATSAPP_DISPLAY}")
     }
     runCatching { context.startActivity(Intent.createChooser(share, "Share with Karobar Support")) }
   }
