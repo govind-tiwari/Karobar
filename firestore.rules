@@ -66,6 +66,15 @@ service cloud.firestore {
              (isActiveStaff(userId, businessId) && staffRole(userId, businessId) in allowedRoles);
     }
 
+    function canSyncCloud(userId) {
+      let entPath = /databases/$(database)/documents/entitlements/$(userId);
+      return !exists(entPath) ||
+             get(entPath).data.get('billingEnforcementEnabled', false) != true ||
+             get(entPath).data.get('planTier', 'FREE') in ['PLUS', 'BUSINESS'] ||
+             (get(entPath).data.get('trialEndsAtMs', 0) is int &&
+              get(entPath).data.get('trialEndsAtMs', 0) > request.time.toMillis());
+    }
+
     function isValidTs(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -482,6 +491,22 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(inviteCode) && isOwner(existing().ownerUid);
     }
 
+    // Subscription entitlements (strictly client read-only; managed directly in Firebase Console / Admin SDK)
+    // Schema:
+    //   - planTier: string
+    //   - billingCycle: string
+    //   - expiresAtMs: int
+    //   - trialUsed: bool
+    //   - trialEndsAtMs: int
+    //   - founderUsed: bool
+    //   - referralBonusDays: int
+    //   - referralCount: int
+    //   - billingEnforcementEnabled: bool
+    match /entitlements/{userId} {
+      allow read: if isOwner(userId);
+      allow create, update, delete: if false;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if isOwner(userId);
@@ -532,7 +557,8 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['userId', 'legalName', 'tradeName', 'phone', 'email', 'gstin', 'gstRegistered', 'stateCode', 'stateName', 'address', 'invoicePrefix', 'nextInvoiceNumber', 'upiId', 'termsAndConditions', 'fyStartMonth', 'gstRegType', 'isGodownEnabled', 'selectedThemeId', 'themeColorHex', 'loyaltyEnabled', 'loyaltyPointsPer100Rs', 'allowNegativeStock', 'pinHash', 'referralCode', 'referredByCode', 'customFieldsConfigJson', 'invoiceSettingsJson', 'lastResetAtMs', 'deleted', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidTs(incoming().createdAt) &&
                          isValidTs(incoming().updatedAt) &&
-                         isValidBusiness(incoming(), userId);
+                         isValidBusiness(incoming(), userId) &&
+                         canSyncCloud(userId);
         allow update: if isValidId(businessId) &&
                          isValidBusiness(incoming(), userId) &&
                          incoming().userId == existing().userId &&
@@ -548,7 +574,8 @@ service cloud.firestore {
                              incoming().nextInvoiceNumber >= existing().nextInvoiceNumber &&
                              incoming().diff(existing()).affectedKeys().hasOnly(['nextInvoiceNumber', 'clientUpdatedAtMs', 'updatedAt'])
                            )
-                         );
+                         ) &&
+                         canSyncCloud(userId);
         allow delete: if isOwner(userId) && isValidId(businessId);
 
         match /staffGrants/{staffUid} {
@@ -570,7 +597,8 @@ service cloud.firestore {
                                incoming().active == true &&
                                isValidInviteClaim(incoming().inviteCode, userId, businessId, incoming().role, incoming().staffId)
                              )
-                           );
+                           ) &&
+                           canSyncCloud(userId);
           allow update: if isOwner(userId) &&
                            isValidId(businessId) &&
                            isValidId(staffUid) &&
@@ -580,7 +608,8 @@ service cloud.firestore {
                            incoming().staffUid == existing().staffUid &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'staffName', 'email', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role', 'staffName', 'email', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(staffUid);
         }
 
@@ -595,7 +624,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidParty(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(partyId) &&
@@ -604,7 +634,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'contactPerson', 'customFieldsJson', 'lastRemindedAtMs', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'phone', 'email', 'gstin', 'stateCode', 'stateName', 'billingAddress', 'openingBalancePaise', 'creditLimitPaise', 'pan', 'creditPeriodDays', 'categoryId', 'shippingAddress', 'loyaltyPoints', 'dobMs', 'notes', 'contactPerson', 'customFieldsJson', 'lastRemindedAtMs', 'deleted', 'clientUpdatedAtMs', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(partyId);
         }
 
@@ -619,7 +650,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidItem(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(itemId) &&
@@ -628,7 +660,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'imageUri', 'purchaseTaxInclusive', 'customFieldsJson', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemType', 'sku', 'hsnSac', 'unit', 'salePricePaise', 'purchasePricePaise', 'taxRateBps', 'taxInclusive', 'stockQtyMilli', 'lowStockAlertMilli', 'categoryId', 'mrpPaise', 'wholesalePricePaise', 'wholesaleMinQtyMilli', 'cessRateBps', 'barcodeValue', 'altUnit', 'altUnitConversionMilli', 'batchNo', 'expiryMs', 'serialTracking', 'imageUri', 'purchaseTaxInclusive', 'customFieldsJson', 'deleted', 'clientUpdatedAtMs', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(itemId);
         }
 
@@ -643,7 +676,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidInvoice(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if isSignedIn() &&
                            isValidId(businessId) &&
                            isValidId(invoiceId) &&
@@ -662,7 +696,8 @@ service cloud.firestore {
                                incoming().diff(existing()).affectedKeys().hasOnly(['paidPaise', 'status', 'clientUpdatedAtMs', 'updatedAt'])
                              )
                            ) &&
-                           isValidInvoice(incoming(), userId, businessId);
+                           isValidInvoice(incoming(), userId, businessId) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(invoiceId);
         }
 
@@ -677,7 +712,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidPayment(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(paymentId) &&
@@ -686,7 +722,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['paymentMode', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'chequeStatus', 'chequeDateMs', 'bankName', 'discountPaise', 'receiptNumber', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['paymentMode', 'referenceNo', 'notes', 'tdsPaise', 'accountId', 'allocationsJson', 'chequeStatus', 'chequeDateMs', 'bankName', 'discountPaise', 'receiptNumber', 'deleted', 'clientUpdatedAtMs', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(paymentId);
         }
 
@@ -701,7 +738,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidCategory(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) &&
                            isValidId(categoryId) &&
@@ -710,7 +748,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'categoryType', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'categoryType', 'deleted', 'clientUpdatedAtMs', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(categoryId);
         }
 
@@ -725,7 +764,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidGodown(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) &&
                            isValidId(godownId) &&
@@ -734,7 +774,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(godownId);
         }
 
@@ -749,7 +790,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidBankAccount(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(accountId) &&
@@ -758,7 +800,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['accountType', 'aliasName', 'accountNoMasked', 'ifsc', 'bankName', 'branchName', 'upiId', 'openingBalancePaise', 'currentBalancePaise', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['accountType', 'aliasName', 'accountNoMasked', 'ifsc', 'bankName', 'branchName', 'upiId', 'openingBalancePaise', 'currentBalancePaise', 'isDefault', 'deleted', 'clientUpdatedAtMs', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(accountId);
         }
 
@@ -773,7 +816,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidCashBankTxn(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(txnId) &&
@@ -782,7 +826,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(txnId);
         }
 
@@ -797,7 +842,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidExpense(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) &&
                            isValidId(expenseId) &&
@@ -806,7 +852,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'categoryName', 'partyId', 'partyName', 'paymentMode', 'accountId', 'amountPaise', 'gstPaise', 'gstRateBps', 'expenseDateMs', 'notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'categoryName', 'partyId', 'partyName', 'paymentMode', 'accountId', 'amountPaise', 'gstPaise', 'gstRateBps', 'expenseDateMs', 'notes', 'deleted', 'clientUpdatedAtMs', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(expenseId);
         }
 
@@ -821,7 +868,8 @@ service cloud.firestore {
                            isValidTs(incoming().createdAt) &&
                            isValidTs(incoming().updatedAt) &&
                            isValidStockMovement(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) &&
                            isValidId(movementId) &&
@@ -830,7 +878,8 @@ service cloud.firestore {
                            incoming().businessId == existing().businessId &&
                            incoming().createdAt == existing().createdAt &&
                            isValidTs(incoming().updatedAt) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['remarks', 'deleted', 'clientUpdatedAtMs', 'updatedAt']);
+                           incoming().diff(existing()).affectedKeys().hasOnly(['remarks', 'deleted', 'clientUpdatedAtMs', 'updatedAt']) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(movementId);
         }
 
@@ -841,12 +890,14 @@ service cloud.firestore {
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().itemId is string && incoming().godownId is string && incoming().qtyMilli is int &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) && isValidId(stockId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(stockId);
         }
 
@@ -858,12 +909,14 @@ service cloud.firestore {
                            incoming().itemId is string && incoming().serialNo is string &&
                            incoming().status in ['IN_STOCK', 'SOLD', 'RETURNED'] &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) && isValidId(serialId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(serialId);
         }
 
@@ -875,12 +928,14 @@ service cloud.firestore {
                            incoming().partyId is string && incoming().itemId is string &&
                            incoming().customPricePaise is int && incoming().customPricePaise >= 0 &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) && isValidId(priceId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(priceId);
         }
 
@@ -892,12 +947,14 @@ service cloud.firestore {
                            incoming().partyId is string && incoming().title is string &&
                            incoming().remindAtMs is int && incoming().completed is bool &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) && isValidId(reminderId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(reminderId);
         }
 
@@ -909,12 +966,14 @@ service cloud.firestore {
                            incoming().voucherType is string && incoming().fiscalYear is string &&
                            incoming().nextSeq is int && incoming().nextSeq >= 1 &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) && isValidId(seqId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(seqId);
         }
 
@@ -926,12 +985,14 @@ service cloud.firestore {
                            incoming().title is string && incoming().partyId is string &&
                            incoming().frequency in ['DAILY', 'WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'] &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) && isValidId(templateId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt);
+                           incoming().createdAt == existing().createdAt && isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(templateId);
         }
 
@@ -946,7 +1007,8 @@ service cloud.firestore {
                            isOptStr(incoming(), 'linkedUid', 128) &&
                            isOptStr(incoming(), 'inviteCode', 32) &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN']) &&
                            isValidId(businessId) && isValidId(staffId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
@@ -955,7 +1017,8 @@ service cloud.firestore {
                            isOptStr(incoming(), 'email', 200) &&
                            isOptStr(incoming(), 'linkedUid', 128) &&
                            isOptStr(incoming(), 'inviteCode', 32) &&
-                           isValidTs(incoming().updatedAt);
+                           isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(staffId);
         }
 
@@ -967,7 +1030,8 @@ service cloud.firestore {
                            incoming().action is string && incoming().entityType is string &&
                            incoming().occurredAtMs is int &&
                            isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if false; // Audit logs are append-only
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(logId);
         }
@@ -980,12 +1044,14 @@ service cloud.firestore {
                            incoming().staffId is string && incoming().dateKey is string &&
                            incoming().status in ['PRESENT', 'ABSENT', 'HALF_DAY', 'PAID_LEAVE', 'WEEKLY_OFF'] &&
                            isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) && isValidId(attId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           isValidTs(incoming().updatedAt);
+                           isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(attId);
         }
 
@@ -996,12 +1062,14 @@ service cloud.firestore {
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().staffId is string && incoming().amountPaise is int && incoming().amountPaise >= 0 &&
                            isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER']) &&
                            isValidId(businessId) && isValidId(salId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           isValidTs(incoming().updatedAt);
+                           isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(salId);
         }
 
@@ -1012,12 +1080,14 @@ service cloud.firestore {
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().partyId is string && incoming().label is string &&
                            isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) && isValidId(addrId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           isValidTs(incoming().updatedAt);
+                           isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(addrId);
         }
 
@@ -1028,12 +1098,14 @@ service cloud.firestore {
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().itemId is string && incoming().variantName is string &&
                            isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) && isValidId(variantId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           isValidTs(incoming().updatedAt);
+                           isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(variantId);
         }
 
@@ -1042,13 +1114,15 @@ service cloud.firestore {
           allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) && isValidId(batchId) &&
                            isValidItemBatch(incoming(), userId, businessId) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
                            isValidId(businessId) && isValidId(batchId) &&
                            isValidItemBatch(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId &&
                            incoming().businessId == existing().businessId &&
-                           incoming().itemId == existing().itemId;
+                           incoming().itemId == existing().itemId &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(batchId);
         }
 
@@ -1059,12 +1133,14 @@ service cloud.firestore {
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().expenseId is string && incoming().itemName is string &&
                            isValidTs(incoming().updatedAt) &&
-                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId)) &&
+                           canSyncCloud(userId);
           allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER', 'ACCOUNTANT']) &&
                            isValidId(businessId) && isValidId(lineId) &&
                            isValidScopedDoc(incoming(), userId, businessId) &&
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
-                           isValidTs(incoming().updatedAt);
+                           isValidTs(incoming().updatedAt) &&
+                           canSyncCloud(userId);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(lineId);
         }
       }

@@ -161,6 +161,7 @@ fun InvoiceDetailScreen(
   onOpenVoucher: ((String) -> Unit)? = null,
   entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
   onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
+  onPdfShared: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -425,6 +426,8 @@ fun InvoiceDetailScreen(
                     )
                   if (res.isFailure) {
                     onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
+                  } else {
+                    onPdfShared?.invoke()
                   }
                 },
                 shape = RoundedCornerShape(12.dp),

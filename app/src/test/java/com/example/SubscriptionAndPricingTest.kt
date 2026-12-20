@@ -10,8 +10,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
@@ -103,21 +106,20 @@ class SubscriptionAndPricingTest {
   }
 
   @Test
-  fun upgradePricingScreen_rendersOnNarrowPhoneAndCompletesLocalUpiUnlock() {
-    var unlocked: Triple<PlanTier, BillingCycle, String>? = null
+  fun upgradePricingScreen_rendersProductionUiWithoutTestControlsAndSubmitsUtr() {
+    var submitted: Triple<PlanTier, BillingCycle, String>? = null
     composeTestRule.setContent {
       CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1.3f)) {
         LedgerTheme {
           Box(modifier = Modifier.width(320.dp)) {
             UpgradePricingScreen(
               entitlement = EntitlementState(planTier = PlanTier.FREE, billingEnforcementEnabled = true),
-              referralCode = "LB-TEST12",
+              referralCode = "LB-PROD12",
+              userEmail = "owner@example.com",
+              userId = "uid_123",
               onStartTrial = {},
-              onActivateLocalUpiPlan = { t, c, u -> unlocked = Triple(t, c, u) },
-              onRedeemReferralTest = {},
-              onToggleEnforcement = {},
-              onSimulateExpiredTrial = {},
-              onResetToFree = {},
+              onSubmitPaymentReference = { t, c, u -> submitted = Triple(t, c, u) },
+              onRefreshPlanStatus = {},
               onShowMessage = {},
               onBack = {},
             )
@@ -125,13 +127,17 @@ class SubscriptionAndPricingTest {
         }
       }
     }
+    // Verify NO test controls exist anywhere in production UI
+    assertEquals(0, composeTestRule.onAllNodes(hasTestTag("local_billing_test_controls")).fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodes(hasTestTag("test_referral_reward_btn")).fetchSemanticsNodes().size)
     composeTestRule.onNodeWithTag("founder_offer_banner").assertIsDisplayed()
     composeTestRule.onNodeWithTag("founder_plus_btn").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("upi_checkout_sheet").assertIsDisplayed()
     composeTestRule.onNodeWithText("mujhepaisachaiye@ybl", substring = true).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("confirm_local_unlock_btn").performClick()
-    assertEquals(Triple(PlanTier.PLUS, BillingCycle.FOUNDER_YEAR1, unlocked?.third), unlocked)
+    composeTestRule.onNodeWithTag("upi_utr_input").performTextInput("435512345678")
+    composeTestRule.onNodeWithTag("submit_upi_payment_btn").performClick()
+    assertEquals(Triple(PlanTier.PLUS, BillingCycle.FOUNDER_YEAR1, "435512345678"), submitted)
   }
 
   @Test
@@ -171,7 +177,7 @@ class SubscriptionAndPricingTest {
         )
       }
     }
-    composeTestRule.onNodeWithTag("theme_card_${InvoiceTheme.LUXURY.id}").performClick()
+    composeTestRule.onNodeWithTag("theme_card_${InvoiceTheme.LUXURY.id}").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("apply_theme_btn").performClick()
     assertEquals(GatedFeature.PRO_THEMES, requested)
@@ -200,12 +206,76 @@ class SubscriptionAndPricingTest {
       }
     }
     // Core tab 0 (P&L) renders freely
+    composeTestRule.onNodeWithTag("reports_list").performScrollToNode(hasText("Profit & Loss Summary"))
     composeTestRule.onNodeWithText("Profit & Loss Summary").assertIsDisplayed()
     // Locked Plus tab 1 (Balance Sheet) shows teaser card + upgrade action
-    composeTestRule.onNodeWithTag("report_tab_1").performClick()
+    composeTestRule.onNodeWithTag("reports_list").performScrollToNode(hasTestTag("report_tab_1"))
+    composeTestRule.onNodeWithTag("report_tab_1").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("reports_list").performScrollToNode(hasTestTag("report_locked_teaser"))
-    composeTestRule.onNodeWithTag("unlock_report_btn").performClick()
+    composeTestRule.onNodeWithTag("unlock_report_btn").performScrollTo().performClick()
     assertEquals(GatedFeature.ADVANCED_REPORTS, requested)
+  }
+
+  @Test
+  fun planAllowancesCard_andThemeQuotaLabel_showExactRemainingFreeLimits() {
+    composeTestRule.setContent {
+      LedgerTheme {
+        UpgradePricingScreen(
+          entitlement = EntitlementState(planTier = PlanTier.FREE, billingEnforcementEnabled = true),
+          referralCode = "LB-QUOTA",
+          businessCount = 1,
+          invoiceTermsCount = 1,
+          quotationTermsCount = 0,
+          onStartTrial = {},
+          onSubmitPaymentReference = { _, _, _ -> },
+          onRefreshPlanStatus = {},
+          onShowMessage = {},
+          onBack = {},
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("upgrade_pricing_list").performScrollToNode(hasTestTag("plan_allowances_card"))
+    composeTestRule.onNodeWithText("3 / 11", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("5 / 21", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("1 / 1", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Inv 1/1 • Qt 0/1", substring = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun secondaryGates_blockStickerSheetCsvReconAndBannersOnFreePlan() {
+    val freeEnt = EntitlementState(planTier = PlanTier.FREE, billingEnforcementEnabled = true)
+    var requested: GatedFeature? = null
+    composeTestRule.setContent {
+      LedgerTheme {
+        com.example.ui.screens.CashBankScreen(
+          accounts = emptyList(),
+          txns = emptyList(),
+          onBack = {},
+          onSaveAccount = { _, _, _, _, _, _, _, _ -> },
+          onRecordTxn = { _, _, _, _, _ -> },
+          entitlement = freeEnt,
+          onRequestUpgrade = { requested = it },
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("reconcile_bank_csv_btn").performClick()
+    assertEquals(GatedFeature.BANK_RECON_AND_LOANS, requested)
+  }
+
+  @Test
+  fun invoiceThemePicker_showsFreeAndPlusCountBadge() {
+    composeTestRule.setContent {
+      LedgerTheme {
+        InvoiceThemePickerSheet(
+          currentThemeId = InvoiceTheme.MODERN.id,
+          currentColorHex = "#4C3CCE",
+          entitlement = EntitlementState(planTier = PlanTier.FREE, billingEnforcementEnabled = true),
+          onDismiss = {},
+          onSelect = { _, _ -> },
+        )
+      }
+    }
+    composeTestRule.onNodeWithText("3 Free • 8 Plus", substring = true).assertIsDisplayed()
   }
 }

@@ -167,6 +167,8 @@ fun CashBankScreen(
     loanTenureMonths: Int,
     loanEmiDay: Int,
   ) -> Unit)? = null,
+  entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -269,7 +271,13 @@ fun CashBankScreen(
                 Text(strings.transferEntryLabel)
               }
               OutlinedButton(
-                onClick = { csvPickerLauncher.launch("text/*") },
+                onClick = {
+                  if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.BANK_RECON_AND_LOANS, entitlement)) {
+                    onRequestUpgrade?.invoke(com.example.domain.GatedFeature.BANK_RECON_AND_LOANS)
+                    return@OutlinedButton
+                  }
+                  csvPickerLauncher.launch("text/*")
+                },
                 modifier = Modifier.testTag("reconcile_bank_csv_btn"),
               ) {
                 Icon(Icons.Filled.UploadFile, contentDescription = "Reconcile CSV")
@@ -812,6 +820,10 @@ fun CashBankScreen(
             onUpdateAccount?.invoke(editTarget, type, alias, masked, ifsc, bank, branch, upi)
           }
         } else {
+          if (type == "LOAN" && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.BANK_RECON_AND_LOANS, entitlement)) {
+            onRequestUpgrade?.invoke(com.example.domain.GatedFeature.BANK_RECON_AND_LOANS)
+            return@AddBankAccountSheet
+          }
           if (onSaveAccountWithLoanTerms != null) {
             onSaveAccountWithLoanTerms(type, alias, masked, ifsc, bank, branch, upi, openBal, rateBps, tenureMo, emiDay)
           } else {

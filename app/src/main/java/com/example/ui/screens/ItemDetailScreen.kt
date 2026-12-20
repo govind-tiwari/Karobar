@@ -166,6 +166,8 @@ fun ItemDetailScreen(
   batches: List<ItemBatchEntity> = emptyList(),
   onSaveBatch: ((itemId: String, batchNo: String, expiryMs: Long?, qtyMilli: Long, mrpPaise: Long, purchPaise: Long, salePaise: Long, existingId: String?) -> Unit)? = null,
   onDeleteBatch: ((ItemBatchEntity) -> Unit)? = null,
+  entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -391,7 +393,13 @@ fun ItemDetailScreen(
             item {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 OutlinedButton(
-                  onClick = { showAddVariantDialog = true },
+                  onClick = {
+                    if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS, entitlement)) {
+                      onRequestUpgrade?.invoke(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS)
+                    } else {
+                      showAddVariantDialog = true
+                    }
+                  },
                   shape = RoundedCornerShape(8.dp),
                   modifier = Modifier.testTag("add_item_variant_btn"),
                 ) {
@@ -444,7 +452,13 @@ fun ItemDetailScreen(
             item {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 OutlinedButton(
-                  onClick = { showAddBatchDialog = true },
+                  onClick = {
+                    if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS, entitlement)) {
+                      onRequestUpgrade?.invoke(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS)
+                    } else {
+                      showAddBatchDialog = true
+                    }
+                  },
                   shape = RoundedCornerShape(8.dp),
                   modifier = Modifier.testTag("add_item_batch_btn"),
                 ) {
@@ -539,7 +553,16 @@ fun ItemDetailScreen(
         5 -> {
           item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-              OutlinedButton(onClick = { showAddSerialDialog = true }, shape = RoundedCornerShape(8.dp)) {
+              OutlinedButton(
+                onClick = {
+                  if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS, entitlement)) {
+                    onRequestUpgrade?.invoke(com.example.domain.GatedFeature.BATCH_SERIAL_VARIANTS)
+                  } else {
+                    showAddSerialDialog = true
+                  }
+                },
+                shape = RoundedCornerShape(8.dp),
+              ) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Add Serial / IMEI")

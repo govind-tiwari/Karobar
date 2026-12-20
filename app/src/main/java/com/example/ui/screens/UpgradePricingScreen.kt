@@ -27,7 +27,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Payment
-import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Verified
@@ -86,13 +86,15 @@ import java.util.Locale
 fun UpgradePricingScreen(
   entitlement: EntitlementState,
   referralCode: String,
+  userEmail: String = "",
+  userId: String = "",
+  businessCount: Int = 1,
+  invoiceTermsCount: Int = 0,
+  quotationTermsCount: Int = 0,
   initialFocusTier: PlanTier = PlanTier.PLUS,
   onStartTrial: () -> Unit,
-  onActivateLocalUpiPlan: (PlanTier, BillingCycle, String) -> Unit,
-  onRedeemReferralTest: () -> Unit,
-  onToggleEnforcement: (Boolean) -> Unit,
-  onSimulateExpiredTrial: () -> Unit,
-  onResetToFree: () -> Unit,
+  onSubmitPaymentReference: (PlanTier, BillingCycle, String) -> Unit,
+  onRefreshPlanStatus: () -> Unit,
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
 ) {
@@ -163,17 +165,61 @@ fun UpgradePricingScreen(
               entitlement.isTrialActive() -> "Current: 14-Day Plus Trial (${entitlement.trialDaysRemaining()} day${if (entitlement.trialDaysRemaining() == 1) "" else "s"} left)"
               else -> "Current: Free Forever"
             }
-            Surface(
-              color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
-              shape = RoundedCornerShape(8.dp),
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text(
-                text = statusText,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-              )
+              Surface(
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text(
+                  text = statusText,
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+              }
+              IconButton(
+                onClick = onRefreshPlanStatus,
+                modifier = Modifier.testTag("refresh_plan_status_btn"),
+              ) {
+                Icon(
+                  Icons.Filled.Refresh,
+                  contentDescription = "Refresh plan status",
+                  tint = MaterialTheme.colorScheme.onPrimary,
+                )
+              }
             }
+          }
+        }
+      }
+
+      // Live Plan Allowances Card (shows exact remaining limits at a glance)
+      item {
+        val unlockedThemes = if (com.example.domain.FeatureGate.isThemeAllowed(com.example.domain.InvoiceTheme.LUXURY.id, entitlement)) 11 else 3
+        val unlockedReports = if (com.example.domain.FeatureGate.isReportTabAllowed(1, entitlement)) 21 else 5
+        val maxBiz = com.example.domain.FeatureGate.maxBusinessesAllowed(entitlement)
+        val bizCapLabel = if (maxBiz == Int.MAX_VALUE) "Unlimited" else maxBiz.toString()
+        val maxTerms = com.example.domain.FeatureGate.maxTermsTemplatesAllowed(entitlement)
+        FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("plan_allowances_card")) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Your Plan Allowances (${activeTier.displayName})", style = MaterialTheme.typography.titleMedium)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              AllowanceChip("PDF Themes", "$unlockedThemes / 11", Modifier.weight(1f))
+              AllowanceChip("Reports", "$unlockedReports / 21", Modifier.weight(1f))
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              AllowanceChip("Businesses", "$businessCount / $bizCapLabel", Modifier.weight(1f))
+              AllowanceChip("Terms", "Inv $invoiceTermsCount/$maxTerms • Qt $quotationTermsCount/$maxTerms", Modifier.weight(1f))
+            }
+            Text(
+              "Unlimited invoices, quotations, parties, items & manual JSON/CSV backups on every plan.",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
       }
@@ -431,32 +477,23 @@ fun UpgradePricingScreen(
                 color = ledgerColors.collect,
               )
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Button(
-                onClick = {
-                  val pitch =
-                    "Namaste! Main free offline GST billing app *Karobar* use kar raha hoon — unlimited bills, Khata & UPI QR bill share free hai. " +
-                      "Mera referral code *$referralCode* use karke join karo to hum dono ko 1 mahina Karobar Plus FREE milega!"
-                  val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, pitch)
-                  }
-                  runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Karobar Referral")) }
-                },
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f),
-              ) {
-                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Share Code", maxLines = 1, softWrap = false)
-              }
-              OutlinedButton(
-                onClick = onRedeemReferralTest,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f).testTag("test_referral_reward_btn"),
-              ) {
-                Text("Test +30 Days", maxLines = 1, softWrap = false)
-              }
+            Button(
+              onClick = {
+                val pitch =
+                  "Namaste! Main free offline GST billing app *Karobar* use kar raha hoon — unlimited bills, Khata & UPI QR bill share free hai. " +
+                    "Mera referral code *$referralCode* use karke join karo to hum dono ko 1 mahina Karobar Plus FREE milega!"
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                  type = "text/plain"
+                  putExtra(Intent.EXTRA_TEXT, pitch)
+                }
+                runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Karobar Referral")) }
+              },
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Share Referral Code ($referralCode)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
           }
         }
@@ -490,72 +527,39 @@ fun UpgradePricingScreen(
         }
       }
 
-      // Local Test Controls (Clearly marked for testing this build!)
-      item {
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceVariant,
-          shape = RoundedCornerShape(14.dp),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("local_billing_test_controls"),
-        ) {
-          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Icon(Icons.Filled.Science, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-              Text("Local Test Controls (This Build Only)", style = MaterialTheme.typography.titleSmall)
-            }
-            Text(
-              "UPI ID: ${KarobarUpiConfig.UPI_ID} • Payee: ${KarobarUpiConfig.PAYEE_NAME} • Instant local unlock (no server check).",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text("Enforce Plan Restrictions", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-              Switch(
-                checked = entitlement.billingEnforcementEnabled,
-                onCheckedChange = onToggleEnforcement,
-                modifier = Modifier.testTag("toggle_billing_enforcement_switch"),
-              )
-            }
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedButton(onClick = onResetToFree, modifier = Modifier.testTag("test_set_free_btn")) {
-                Text("Set Free", maxLines = 1, softWrap = false)
-              }
-              OutlinedButton(onClick = onSimulateExpiredTrial, modifier = Modifier.testTag("test_expire_trial_btn")) {
-                Text("Expire Trial", maxLines = 1, softWrap = false)
-              }
-              OutlinedButton(
-                onClick = { onActivateLocalUpiPlan(PlanTier.PLUS, BillingCycle.ANNUAL, "TEST-PLUS") },
-                modifier = Modifier.testTag("test_set_plus_btn"),
-              ) {
-                Text("Test Plus", maxLines = 1, softWrap = false)
-              }
-              OutlinedButton(
-                onClick = { onActivateLocalUpiPlan(PlanTier.BUSINESS, BillingCycle.ANNUAL, "TEST-BIZ") },
-                modifier = Modifier.testTag("test_set_biz_btn"),
-              ) {
-                Text("Test Biz", maxLines = 1, softWrap = false)
-              }
-            }
-          }
-        }
-      }
     }
   }
 
   checkoutOffer?.let { offer ->
-    UpiTestCheckoutSheet(
+    UpiCheckoutSheet(
       offer = offer,
+      userEmail = userEmail,
+      userId = userId,
       onDismiss = { checkoutOffer = null },
-      onConfirmLocalUnlock = { utr ->
-        onActivateLocalUpiPlan(offer.tier, offer.cycle, utr)
+      onSubmitReference = { utr ->
+        onSubmitPaymentReference(offer.tier, offer.cycle, utr)
         checkoutOffer = null
       },
       onShowMessage = onShowMessage,
     )
+  }
+}
+
+@Composable
+private fun AllowanceChip(
+  label: String,
+  value: String,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceVariant,
+    shape = RoundedCornerShape(10.dp),
+    modifier = modifier,
+  ) {
+    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(value, style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
   }
 }
 
@@ -675,10 +679,12 @@ private fun PlanCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UpiTestCheckoutSheet(
+private fun UpiCheckoutSheet(
   offer: PlanOffer,
+  userEmail: String,
+  userId: String,
   onDismiss: () -> Unit,
-  onConfirmLocalUnlock: (String) -> Unit,
+  onSubmitReference: (String) -> Unit,
   onShowMessage: (String) -> Unit,
 ) {
   val context = LocalContext.current
@@ -700,7 +706,7 @@ private fun UpiTestCheckoutSheet(
         .testTag("upi_checkout_sheet"),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text("Pay via Personal UPI Intent", style = MaterialTheme.typography.titleLarge)
+      Text("Complete Payment via UPI", style = MaterialTheme.typography.titleLarge)
       Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(12.dp),
@@ -721,7 +727,7 @@ private fun UpiTestCheckoutSheet(
             context.startActivity(Intent.createChooser(intent, "Pay ₹${offer.amountInr} with UPI App"))
           }.isSuccess
           if (!launched) {
-            onShowMessage("No UPI app found on this device. You can still enter a UTR or use Local Test Unlock below.")
+            onShowMessage("No UPI app found. Pay manually to ${KarobarUpiConfig.UPI_ID} and enter your UTR below.")
           }
         },
         shape = RoundedCornerShape(12.dp),
@@ -729,39 +735,50 @@ private fun UpiTestCheckoutSheet(
       ) {
         Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.width(6.dp))
-        Text("Open PhonePe / GPay / Paytm (₹${offer.amountInr})", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Text("Pay ₹${offer.amountInr} with PhonePe / GPay / Paytm", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
       }
 
       OutlinedTextField(
         value = utrInput,
         onValueChange = { utrInput = it },
-        label = { Text("UTR / Transaction ID (Optional for local test)") },
+        label = { Text("Enter UTR / Transaction Reference ID") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("upi_utr_input"),
       )
 
       Button(
-        onClick = { onConfirmLocalUnlock(utrInput.ifBlank { orderRef }) },
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().testTag("confirm_local_unlock_btn"),
-      ) {
-        Text("Simulate Payment & Unlock Now (Local Test)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-      }
-
-      OutlinedButton(
         onClick = {
-          openKarobarSupportWhatsApp(
-            context,
-            "Hi Karobar, I paid ₹${offer.amountInr} for ${offer.tier.displayName} (${offer.cycle.label}).\nOrder Ref: $orderRef\nUTR: ${utrInput.ifBlank { "(pending)" }}",
-          )
+          val cleanUtr = utrInput.trim()
+          if (cleanUtr.length < 6) {
+            onShowMessage("Please enter a valid UTR / Transaction Reference ID from your UPI app.")
+            return@Button
+          }
+          val msg = buildString {
+            appendLine("Hi Karobar, I completed UPI payment for activation:")
+            appendLine("Plan: ${offer.tier.displayName} (${offer.cycle.label})")
+            appendLine("Amount: ₹${offer.amountInr}")
+            appendLine("Order Ref: $orderRef")
+            appendLine("UTR: $cleanUtr")
+            if (userEmail.isNotBlank()) appendLine("Account Email: $userEmail")
+            if (userId.isNotBlank()) appendLine("User ID: $userId")
+          }
+          onSubmitReference(cleanUtr)
+          openKarobarSupportWhatsApp(context, msg)
         },
+        enabled = utrInput.trim().length >= 6,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("submit_upi_payment_btn"),
       ) {
         Icon(Icons.Filled.SupportAgent, contentDescription = null, modifier = Modifier.size(16.dp))
         Spacer(modifier = Modifier.width(6.dp))
-        Text("Send Payment Proof on WhatsApp", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Text("Submit UTR & Notify on WhatsApp", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
       }
+
+      Text(
+        "Your plan is activated directly from our database after payment verification. Tap the refresh icon on the Plans screen anytime to sync.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
 
       TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
         Text("Cancel")

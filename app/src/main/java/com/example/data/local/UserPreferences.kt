@@ -92,6 +92,8 @@ class UserPreferences(context: Context) {
   private val referralCountKey = intPreferencesKey("sub_referral_count")
   private val lastPaymentUtrKey = stringPreferencesKey("sub_last_payment_utr")
   private val billingEnforcementKey = booleanPreferencesKey("sub_billing_enforcement")
+  private val sharedBillCountKey = intPreferencesKey("sub_shared_bill_count")
+  private val trialNudgeShownKey = booleanPreferencesKey("sub_trial_nudge_shown")
 
   val thermalWidthMm: Flow<Int> =
     appContext.dataStore.data.map { prefs -> prefs[thermalWidthKey] ?: 80 }
@@ -198,6 +200,27 @@ class UserPreferences(context: Context) {
     }
   }
 
+  suspend fun applyRemoteEntitlement(state: com.example.domain.EntitlementState) {
+    appContext.dataStore.edit { prefs ->
+      prefs[planTierKey] = state.planTier.name
+      prefs[billingCycleKey] = state.billingCycle.id
+      prefs[planExpiresAtKey] = state.expiresAtMs
+      prefs[trialUsedKey] = state.trialUsed
+      prefs[trialEndsAtKey] = state.trialEndsAtMs
+      prefs[founderUsedKey] = state.founderUsed
+      prefs[referralBonusDaysKey] = state.referralBonusDays
+      prefs[referralCountKey] = state.referralCount
+      prefs[lastPaymentUtrKey] = state.lastPaymentUtr
+      prefs[billingEnforcementKey] = state.billingEnforcementEnabled
+    }
+  }
+
+  suspend fun savePendingUpiReference(utr: String) {
+    appContext.dataStore.edit { prefs ->
+      prefs[lastPaymentUtrKey] = utr.trim().take(48)
+    }
+  }
+
   suspend fun startLocalTrial(endsAtMs: Long) {
     appContext.dataStore.edit { prefs ->
       prefs[trialUsedKey] = true
@@ -244,5 +267,26 @@ class UserPreferences(context: Context) {
       prefs[founderUsedKey] = false
       prefs[lastPaymentUtrKey] = ""
     }
+  }
+
+  val sharedBillCount: Flow<Int> =
+    appContext.dataStore.data.map { prefs -> prefs[sharedBillCountKey] ?: 0 }
+
+  val trialNudgeShown: Flow<Boolean> =
+    appContext.dataStore.data.map { prefs -> prefs[trialNudgeShownKey] ?: false }
+
+  suspend fun incrementSharedBillAndCheckNudge(): Boolean {
+    var shouldNudge = false
+    appContext.dataStore.edit { prefs ->
+      val next = (prefs[sharedBillCountKey] ?: 0) + 1
+      prefs[sharedBillCountKey] = next
+      val alreadyShown = prefs[trialNudgeShownKey] ?: false
+      val trialUsed = prefs[trialUsedKey] ?: false
+      if (next >= 3 && !alreadyShown && !trialUsed) {
+        prefs[trialNudgeShownKey] = true
+        shouldNudge = true
+      }
+    }
+    return shouldNudge
   }
 }

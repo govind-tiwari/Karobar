@@ -395,7 +395,7 @@ class LekhaViewModel(
     viewModelScope.launch {
       val current = entitlementState.value
       if (current.trialUsed) {
-        _snackbarMessage.value = "14-day free trial was already used on this device."
+        _snackbarMessage.value = "14-day free trial has already been used on this account."
         return@launch
       }
       val endsAt = System.currentTimeMillis() + com.example.domain.KarobarUpiConfig.TRIAL_DURATION_DAYS * 86_400_000L
@@ -404,54 +404,45 @@ class LekhaViewModel(
     }
   }
 
-  fun activateLocalPlanFromUpi(
+  fun submitUpiPaymentReference(
     tier: com.example.domain.PlanTier,
     cycle: com.example.domain.BillingCycle,
     utr: String,
   ) {
     viewModelScope.launch {
-      val now = System.currentTimeMillis()
-      val current = entitlementState.value
-      val base = if (current.planTier == tier && current.expiresAtMs > now) current.expiresAtMs else now
-      val expiresAt = base + cycle.durationDays * 86_400_000L
-      val isFounder = cycle == com.example.domain.BillingCycle.FOUNDER_YEAR1
-      prefs.saveLocalSubscription(
-        tier = tier,
-        cycle = cycle,
-        expiresAtMs = expiresAt,
-        utr = utr.trim(),
-        markFounderUsed = isFounder,
-      )
-      _snackbarMessage.value = "${tier.displayName} (${cycle.label}) unlocked locally for testing!"
+      val cleanUtr = utr.trim()
+      if (cleanUtr.isNotBlank()) {
+        prefs.savePendingUpiReference(cleanUtr)
+      }
+      _snackbarMessage.value =
+        "Payment reference submitted for ${tier.displayName} (${cycle.label}). Your plan activates as soon as payment is verified."
     }
   }
 
-  fun redeemReferralBonusLocal() {
+  fun refreshPlanStatus() {
     viewModelScope.launch {
-      prefs.grantReferralBonus(com.example.domain.KarobarUpiConfig.REFERRAL_BONUS_DAYS)
-      _snackbarMessage.value = "+${com.example.domain.KarobarUpiConfig.REFERRAL_BONUS_DAYS} free days of Karobar Plus added (test reward)!"
+      syncRepo.fetchEntitlement(currentUserId)
+        .onSuccess { remote ->
+          if (remote != null) {
+            prefs.applyRemoteEntitlement(remote)
+            _snackbarMessage.value = "Plan status updated: ${remote.effectiveTier().displayName}"
+          } else {
+            _snackbarMessage.value = "Current plan: ${entitlementState.value.effectiveTier().displayName}"
+          }
+        }
+        .onFailure {
+          _snackbarMessage.value = "Unable to refresh plan status. Check your internet connection."
+        }
     }
   }
 
-  fun setBillingEnforcementEnabled(enabled: Boolean) {
+  fun onBillShared(onTriggerTrialNudge: () -> Unit) {
     viewModelScope.launch {
-      prefs.setBillingEnforcementEnabled(enabled)
-      _snackbarMessage.value = if (enabled) "Plan restrictions turned ON" else "Plan restrictions turned OFF (Early Access)"
-    }
-  }
-
-  fun simulateTrialExpired() {
-    viewModelScope.launch {
-      prefs.saveLocalSubscription(com.example.domain.PlanTier.FREE, com.example.domain.BillingCycle.ANNUAL, 0L)
-      prefs.setLocalTrialEndsAt(System.currentTimeMillis() - 86_400_000L, trialUsed = true)
-      _snackbarMessage.value = "Simulated expired trial — existing data stays readable!"
-    }
-  }
-
-  fun resetEntitlementToFree() {
-    viewModelScope.launch {
-      prefs.resetLocalEntitlementToFree()
-      _snackbarMessage.value = "Reset to Free Forever (trial & Founder offer available again)"
+      if (entitlementState.value.effectiveTier() == com.example.domain.PlanTier.FREE &&
+        prefs.incrementSharedBillAndCheckNudge()
+      ) {
+        onTriggerTrialNudge()
+      }
     }
   }
 
@@ -609,6 +600,9 @@ class LekhaViewModel(
   fun syncNow(silent: Boolean = false) {
     viewModelScope.launch {
       _syncState.value = SyncUiState.Syncing
+      syncRepo.fetchEntitlement(currentUserId).getOrNull()?.let { remote ->
+        prefs.applyRemoteEntitlement(remote)
+      }
       val result = syncRepo.syncBidirectional(currentUserId)
       result.fold(
         onSuccess = { summary ->

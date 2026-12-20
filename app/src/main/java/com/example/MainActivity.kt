@@ -1140,6 +1140,8 @@ private fun LekhaAuthenticatedShell(
                   customFieldsJson = customJson,
                 )
               },
+              entitlement = entitlement,
+              onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
             )
           }
 
@@ -1364,7 +1366,18 @@ private fun LekhaAuthenticatedShell(
                   navController.popBackStack()
                 }
               },
-              onSaveTermsTemplate = { tpl -> viewModel.saveTermsTemplate(tpl) },
+              onSaveTermsTemplate = { tpl ->
+                val cfg = com.example.domain.BusinessConfigCodec.parseInvoiceConfig(activeBiz.invoiceSettingsJson)
+                val sameType = cfg.termsTemplates.filter { it.docType == tpl.docType }
+                val isNew = sameType.none { it.id == tpl.id }
+                if (isNew && sameType.size >= com.example.domain.FeatureGate.maxTermsTemplatesAllowed(entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.EXTRA_TERMS_TEMPLATES
+                } else {
+                  viewModel.saveTermsTemplate(tpl)
+                }
+              },
+              entitlement = entitlement,
+              onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
             )
           }
 
@@ -1408,6 +1421,13 @@ private fun LekhaAuthenticatedShell(
                 ),
                 entitlement = entitlement,
                 onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
+                onPdfShared = {
+                  viewModel.onBillShared {
+                    if (activeUpgradeFeature == null) {
+                      activeUpgradeFeature = com.example.domain.GatedFeature.PRO_THEMES
+                    }
+                  }
+                },
                 allInvoices = invoices,
                 onOpenVoucher = { targetId -> navController.navigate("$ROUTE_INVOICE_DETAIL/$targetId") },
                 onEditInvoice = { editInvId ->
@@ -1713,6 +1733,8 @@ private fun LekhaAuthenticatedShell(
               },
               onDeleteBatch = { batch -> viewModel.deleteItemBatch(batch) },
               strings = strings,
+              entitlement = entitlement,
+              onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
             )
           }
 
@@ -1783,12 +1805,27 @@ private fun LekhaAuthenticatedShell(
                 viewModel.updateInvoiceSettings(prefix, terms, hsn, bank, sig, freeQty, themeId, colorHex, extJson)
               },
               onSaveSignaturePath = { path ->
-                viewModel.updateBusinessBranding(signaturePath = path)
+                if (path.isNotBlank() && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.SIGNATURE_EMBED
+                } else {
+                  viewModel.updateBusinessBranding(signaturePath = path)
+                }
               },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
-              onSaveTermsTemplate = { tpl -> viewModel.saveTermsTemplate(tpl) },
+              onSaveTermsTemplate = { tpl ->
+                val cfg = com.example.domain.BusinessConfigCodec.parseInvoiceConfig(activeBiz.invoiceSettingsJson)
+                val sameType = cfg.termsTemplates.filter { it.docType == tpl.docType }
+                val isNew = sameType.none { it.id == tpl.id }
+                if (isNew && sameType.size >= com.example.domain.FeatureGate.maxTermsTemplatesAllowed(entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.EXTRA_TERMS_TEMPLATES
+                } else {
+                  viewModel.saveTermsTemplate(tpl)
+                }
+              },
               onDeleteTermsTemplate = { id -> viewModel.deleteTermsTemplate(id) },
               onSetDefaultTermsTemplate = { id, docType -> viewModel.setDefaultTermsTemplate(id, docType) },
+              entitlement = entitlement,
+              onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
             )
           }
 
@@ -1875,6 +1912,8 @@ private fun LekhaAuthenticatedShell(
               onUpdateAccountWithLoanTerms = { existing, accType, alias, masked, ifsc, bank, branch, upi, rateBps, tenureMo, emiDay ->
                 viewModel.updateBankAccount(existing, accType, alias, masked, ifsc, bank, branch, upi, rateBps, tenureMo, emiDay)
               },
+              entitlement = entitlement,
+              onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
             )
           }
 
@@ -1971,6 +2010,22 @@ private fun LekhaAuthenticatedShell(
               biometricEnabled = biometricEnabled,
               onSetBiometric = { enabled -> scope.launch { prefs.setBiometricLockEnabled(enabled) } },
               onUpdateBranding = { logo, sig, themeId, colorHex, loyaltyOn, loyaltyRate, godownOn, gstType ->
+                if (sig != null && sig.isNotBlank() && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.SIGNATURE_EMBED
+                  return@SettingsScreen
+                }
+                if (themeId != null && !com.example.domain.FeatureGate.isThemeAllowed(themeId, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.PRO_THEMES
+                  return@SettingsScreen
+                }
+                if (godownOn == true && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.MULTI_GODOWN, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.MULTI_GODOWN
+                  return@SettingsScreen
+                }
+                if (loyaltyOn == true && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.LOYALTY_REWARDS, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.LOYALTY_REWARDS
+                  return@SettingsScreen
+                }
                 viewModel.updateBusinessBranding(
                   logoPath = logo,
                   signaturePath = sig,
@@ -2008,8 +2063,20 @@ private fun LekhaAuthenticatedShell(
               onSaveTypedSignature = { text, styleId, colorHex -> viewModel.saveBusinessTypedSignature(text, styleId, colorHex) },
               onClearTypedSignature = { viewModel.clearBusinessTypedSignature() },
               onOpenInvoiceSettings = { navController.navigate(ROUTE_INVOICE_SETTINGS) },
-              onOpenStaffAttendance = { navController.navigate(ROUTE_STAFF_ATTENDANCE) },
-              onOpenLoyalty = { navController.navigate(ROUTE_LOYALTY) },
+              onOpenStaffAttendance = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.STAFF_PAYROLL, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.STAFF_PAYROLL
+                } else {
+                  navController.navigate(ROUTE_STAFF_ATTENDANCE)
+                }
+              },
+              onOpenLoyalty = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.LOYALTY_REWARDS, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.LOYALTY_REWARDS
+                } else {
+                  navController.navigate(ROUTE_LOYALTY)
+                }
+              },
               onOpenGstFinder = { navController.navigate(ROUTE_GST_FINDER) },
               onOpenRecycleBin = { navController.navigate(ROUTE_RECYCLE_BIN) },
               overdueAlertsEnabled = overdueAlertsEnabled,
@@ -2036,16 +2103,19 @@ private fun LekhaAuthenticatedShell(
           }
 
           composable(ROUTE_PRICING) {
+            val invCfg = com.example.domain.BusinessConfigCodec.parseInvoiceConfig(activeBiz.invoiceSettingsJson)
             com.example.ui.screens.UpgradePricingScreen(
               entitlement = entitlement,
               referralCode = activeBiz.referralCode.ifBlank { "LB-${activeBiz.id.take(6).uppercase()}" },
+              userEmail = userEmail.orEmpty(),
+              userId = activeBiz.userId,
+              businessCount = businesses.size,
+              invoiceTermsCount = invCfg.termsTemplates.count { it.docType == "INVOICE" },
+              quotationTermsCount = invCfg.termsTemplates.count { it.docType == "QUOTATION" },
               initialFocusTier = pricingFocusTier,
               onStartTrial = { viewModel.startFreeTrial() },
-              onActivateLocalUpiPlan = { tier, cycle, utr -> viewModel.activateLocalPlanFromUpi(tier, cycle, utr) },
-              onRedeemReferralTest = { viewModel.redeemReferralBonusLocal() },
-              onToggleEnforcement = { enabled -> viewModel.setBillingEnforcementEnabled(enabled) },
-              onSimulateExpiredTrial = { viewModel.simulateTrialExpired() },
-              onResetToFree = { viewModel.resetEntitlementToFree() },
+              onSubmitPaymentReference = { tier, cycle, utr -> viewModel.submitUpiPaymentReference(tier, cycle, utr) },
+              onRefreshPlanStatus = { viewModel.refreshPlanStatus() },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
               onBack = { navController.popBackStack() },
             )

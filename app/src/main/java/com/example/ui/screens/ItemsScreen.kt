@@ -238,6 +238,8 @@ fun ItemsScreen(
     purchaseTaxInclusive: Boolean,
     customFieldsJson: String,
   ) -> Unit)? = null,
+  entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -335,6 +337,10 @@ fun ItemsScreen(
             }
             IconButton(
               onClick = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.STICKER_SHEETS, entitlement)) {
+                  onRequestUpgrade?.invoke(com.example.domain.GatedFeature.STICKER_SHEETS)
+                  return@IconButton
+                }
                 if (business != null && filtered.isNotEmpty()) {
                   showStickerSheetDialog = true
                 } else {

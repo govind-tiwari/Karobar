@@ -122,6 +122,8 @@ fun InvoiceSettingsScreen(
   onSaveTermsTemplate: ((com.example.domain.TermsTemplateItem) -> Unit)? = null,
   onDeleteTermsTemplate: ((String) -> Unit)? = null,
   onSetDefaultTermsTemplate: ((String, String) -> Unit)? = null,
+  entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val initialExt = remember(business?.invoiceSettingsJson) {
@@ -288,19 +290,47 @@ fun InvoiceSettingsScreen(
       item {
         InvoiceBrandingCustomizationSection(
           headerEnabled = headerEnabled,
-          onHeaderEnabledChange = { headerEnabled = it },
+          onHeaderEnabledChange = { enabled ->
+            if (enabled && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.CUSTOM_BANNERS, entitlement)) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              headerEnabled = enabled
+            }
+          },
           headerText = headerText,
           onHeaderTextChange = { headerText = it },
           headerImagePath = headerImagePath,
-          onHeaderImageChange = { headerImagePath = it },
+          onHeaderImageChange = { path ->
+            if (path.isNotBlank() && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.CUSTOM_BANNERS, entitlement)) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              headerImagePath = path
+            }
+          },
           footerEnabled = footerEnabled,
-          onFooterEnabledChange = { footerEnabled = it },
+          onFooterEnabledChange = { enabled ->
+            if (enabled && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.CUSTOM_BANNERS, entitlement)) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              footerEnabled = enabled
+            }
+          },
           footerText = footerText,
           onFooterTextChange = { footerText = it },
           footerImagePath = footerImagePath,
-          onFooterImageChange = { footerImagePath = it },
+          onFooterImageChange = { path ->
+            if (path.isNotBlank() && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.CUSTOM_BANNERS, entitlement)) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CUSTOM_BANNERS)
+            } else {
+              footerImagePath = path
+            }
+          },
           signaturePath = sigPath,
           onSignaturePathChange = {
+            if (it.isNotBlank() && !com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlement)) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.SIGNATURE_EMBED)
+              return@InvoiceBrandingCustomizationSection
+            }
             sigPath = it
             if (it.isNotBlank()) {
               showSignature = true
@@ -314,6 +344,10 @@ fun InvoiceSettingsScreen(
           typedSignatureStyle = typedSigStyle,
           typedSignatureColorHex = typedSigColorHex,
           onSaveTypedSignature = { text, styleId, colorHex ->
+            if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlement)) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.SIGNATURE_EMBED)
+              return@InvoiceBrandingCustomizationSection
+            }
             typedSigText = text
             typedSigStyle = styleId
             typedSigColorHex = colorHex
@@ -324,7 +358,13 @@ fun InvoiceSettingsScreen(
             typedSigText = ""
             if (signatureMode == "TYPED") signatureMode = if (sigPath.isNotBlank()) "IMAGE" else ""
           },
-          onOpenSignaturePad = { showSignaturePad = true },
+          onOpenSignaturePad = {
+            if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.SIGNATURE_EMBED, entitlement)) {
+              onRequestUpgrade?.invoke(com.example.domain.GatedFeature.SIGNATURE_EMBED)
+            } else {
+              showSignaturePad = true
+            }
+          },
           onShowMessage = onShowMessage,
           collapsible = false,
           modifier = Modifier.widthIn(max = 720.dp),

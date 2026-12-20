@@ -322,6 +322,8 @@ fun CreateInvoiceScreen(
     customColumnsJson: String,
   ) -> Unit)? = null,
   onSaveTermsTemplate: ((com.example.domain.TermsTemplateItem) -> Unit)? = null,
+  entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -2496,7 +2498,13 @@ fun CreateInvoiceScreen(
         typedSignatureStyleOverride = invTypedSigStyle,
         typedSignatureColorHexOverride = invTypedSigColorHex,
         termsOverride = invTermsText,
+        showKarobarFooter = com.example.domain.FeatureGate.showKarobarFooter(entitlement),
       ),
+      entitlement = entitlement,
+      onRequestUpgrade = { feat ->
+        showThemePreviewSheet = false
+        onRequestUpgrade?.invoke(feat)
+      },
       onDismiss = { showThemePreviewSheet = false },
       onSelect = { tid, colorHex ->
         invThemeId = tid

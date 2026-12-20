@@ -98,6 +98,38 @@ class FirestoreSyncRepository(
     }
   }
 
+  /**
+   * Reads the server/admin-managed subscription entitlement document at `entitlements/{userId}`.
+   * This document is strictly read-only to clients in `firestore.rules`.
+   */
+  suspend fun fetchEntitlement(userId: String): Result<com.example.domain.EntitlementState?> {
+    val path = "entitlements/$userId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Authenticated user mismatch." }
+      val snap = db.collection("entitlements").document(userId).get().await()
+      if (!snap.exists()) return Result.success(null)
+      val state = com.example.domain.EntitlementState(
+        planTier = com.example.domain.PlanTier.fromCode(snap.getString("planTier")),
+        billingCycle = com.example.domain.BillingCycle.fromId(snap.getString("billingCycle")),
+        expiresAtMs = snap.getLong("expiresAtMs") ?: 0L,
+        trialUsed = snap.getBoolean("trialUsed") ?: false,
+        trialEndsAtMs = snap.getLong("trialEndsAtMs") ?: 0L,
+        founderUsed = snap.getBoolean("founderUsed") ?: false,
+        referralBonusDays = (snap.getLong("referralBonusDays") ?: 0L).toInt(),
+        referralCount = (snap.getLong("referralCount") ?: 0L).toInt(),
+        lastPaymentUtr = snap.getString("lastPaymentUtr").orEmpty(),
+        billingEnforcementEnabled = snap.getBoolean("billingEnforcementEnabled")
+          ?: com.example.domain.KarobarUpiConfig.DEFAULT_ENFORCEMENT_ENABLED,
+      )
+      Result.success(state)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
   suspend fun deleteRemoteInvoice(userId: String, businessId: String, invoiceId: String): Result<Unit> {
     val path = "users/$userId/businesses/$businessId/invoices/$invoiceId"
     return try {

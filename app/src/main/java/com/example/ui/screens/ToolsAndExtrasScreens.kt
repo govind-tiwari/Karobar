@@ -626,7 +626,11 @@ fun InvoiceThemePickerSheet(
               modifier = Modifier.weight(1.3f).fillMaxHeight(),
             )
             Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              Text("All Invoice Themes (${InvoiceTheme.entries.size})", style = MaterialTheme.typography.labelLarge)
+              Text(
+              if (FeatureGate.isThemeAllowed(InvoiceTheme.LUXURY.id, entitlement)) "All Invoice Themes (${InvoiceTheme.entries.size} Unlocked)"
+              else "All Invoice Themes (3 Free • 8 Plus)",
+              style = MaterialTheme.typography.labelLarge,
+            )
               LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -686,7 +690,11 @@ fun InvoiceThemePickerSheet(
               maxPreviewHeight = mobilePreviewMaxH,
             )
 
-            Text("All Invoice Themes (${InvoiceTheme.entries.size})", style = MaterialTheme.typography.labelLarge)
+            Text(
+              if (FeatureGate.isThemeAllowed(InvoiceTheme.LUXURY.id, entitlement)) "All Invoice Themes (${InvoiceTheme.entries.size} Unlocked)"
+              else "All Invoice Themes (3 Free • 8 Plus)",
+              style = MaterialTheme.typography.labelLarge,
+            )
             Row(
               modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
