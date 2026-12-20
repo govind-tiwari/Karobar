@@ -835,10 +835,15 @@ fun PartyEditorBottomSheet(
         TextButton(
           enabled = gstin.length == 15 && IndianStates.isValidGstin(gstin) && !isLookingUpGstin,
           onClick = {
+            val checkErr = IndianStates.validateGstinForLookup(gstin)
+            if (checkErr != null) {
+              gstinStatus = checkErr
+              return@TextButton
+            }
             isLookingUpGstin = true
             gstinStatus = strings.fetchingGstinLabel
             scope.launch {
-              FreePublicApis.lookupGstin(gstin).fold(
+              FreePublicApis.lookupGstin(gstin, forceRefresh = gstinStatus?.contains("Retry") == true || gstinStatus?.contains("error") == true).fold(
                 onSuccess = { info ->
                   isLookingUpGstin = false
                   if (name.isBlank()) {
@@ -851,13 +856,13 @@ fun PartyEditorBottomSheet(
                 },
                 onFailure = { e ->
                   isLookingUpGstin = false
-                  gstinStatus = e.message ?: "Lookup failed"
+                  gstinStatus = e.message ?: "Lookup failed. Tap Retry or fill manually."
                 },
               )
             }
           },
           modifier = Modifier.testTag("verify_party_gstin_btn"),
-        ) { Text(if (isLookingUpGstin) "..." else strings.verifyGstinLabel) }
+        ) { Text(if (isLookingUpGstin) "..." else if (gstinStatus?.contains("failed") == true || gstinStatus?.contains("error") == true || gstinStatus?.contains("Retry") == true) "Retry" else strings.verifyGstinLabel, maxLines = 1, softWrap = false) }
       }
 
       IndianStatePicker(

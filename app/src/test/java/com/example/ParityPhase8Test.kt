@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -48,7 +49,20 @@ import com.example.data.local.StaffMemberEntity
 import com.example.data.local.StaffSalaryPaymentEntity
 import com.example.data.local.VoucherSequenceEntity
 import com.example.data.remote.FreePublicApis
+import com.example.data.remote.GstinHttpResponse
 import com.example.domain.BusinessConfigCodec
+import com.example.domain.IndianStates
+import com.example.ui.components.CropPreset
+import com.example.ui.components.buildLibraryCropOptions
+import com.example.ui.components.computeCropSourceBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicInteger
 import com.example.domain.BusinessCustomConfig
 import com.example.domain.InvoiceExtendedConfig
 import com.example.domain.InvoiceTheme
@@ -1053,10 +1067,10 @@ class ParityPhase8Test {
     }
     composeTestRule.onNodeWithTag("dashboard_alerts_bell_btn").assertIsDisplayed().performClick()
     composeTestRule.onNodeWithText("Notification & Alert Inbox").assertIsDisplayed()
-    composeTestRule.onNodeWithText("• 1 bill(s) past due date").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("• 2 item(s) at or below low-stock alert").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("• 1 pending cheque(s) due today or earlier").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithText("• 2 party follow-up reminder(s) due").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 1 bill past due date").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 2 items at or below low-stock alert").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 1 pending cheque due today or earlier").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("• 2 party follow-up reminders due").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("Close").performClick()
     composeTestRule.onNodeWithTag("dashboard_quick_tour_btn").performClick()
     composeTestRule.onNodeWithText("1/4 • Fast GST Billing & POS Counter").assertIsDisplayed()
@@ -1926,6 +1940,7 @@ class ParityPhase8Test {
     }
     composeTestRule.onNodeWithTag("invoice_live_preview_card").assertIsDisplayed()
     composeTestRule.onNodeWithTag("theme_card_${InvoiceTheme.MODERN.id}").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("apply_theme_btn").performClick()
     assertEquals(InvoiceTheme.MODERN.id, selectedTheme)
   }
@@ -2103,6 +2118,7 @@ class ParityPhase8Test {
     }
     composeTestRule.onAllNodesWithText("Calculator", substring = true).assertCountEquals(0)
     composeTestRule.onAllNodesWithText("Voice Bill", substring = true).assertCountEquals(0)
+    composeTestRule.onNodeWithTag("tools_hub_list").performScrollToNode(hasText("Reports", substring = true))
     composeTestRule.onNodeWithText("Reports", substring = true).assertIsDisplayed()
   }
 
@@ -2137,5 +2153,867 @@ class ParityPhase8Test {
     composeTestRule.onAllNodesWithText("Voice Bill", substring = true).assertCountEquals(0)
     composeTestRule.onNodeWithText("Sales", substring = true).assertIsDisplayed()
     composeTestRule.onNodeWithText("Cash & Bank", substring = true).performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun audit_gstinChecksumAndReliabilityMatrixAndLogs() {
+    runBlocking {
+      assertTrue(IndianStates.isValidGstinChecksum("10AFDPO0092A1ZB"))
+      assertFalse(IndianStates.isValidGstinChecksum("27ABCDE1234F1Z5"))
+      assertTrue(IndianStates.validateGstinForLookup("27ABCDE1234F1Z5")?.contains("check digit") == true)
+
+      val originalTransport = FreePublicApis.gstTransport
+      val originalDelay = FreePublicApis.retryDelayMs
+      val calls = AtomicInteger(0)
+      try {
+        FreePublicApis.retryDelayMs = { 0L }
+        FreePublicApis.clearGstinCache()
+        FreePublicApis.clearGstinLogsForTest()
+
+        val validBody = """{"success":true,"data":{"gstin":"10AFDPO0092A1ZB","lgnm":"LAL BIHARI OJHA","tradeNam":"Om Shree Lakshmipati Enterprises","sts":"Active","dty":"Regular","principal_address":"Patna, Bihar"}}"""
+
+        // 1. Invalid check-digit caught locally (0 network calls)
+        FreePublicApis.gstTransport = { calls.incrementAndGet(); GstinHttpResponse(200, validBody) }
+        val invalidRes = FreePublicApis.lookupGstin("27ABCDE1234F1Z5")
+        assertTrue(invalidRes.isFailure)
+        assertEquals(0, calls.get())
+
+        // 2. HTTP 400 is NOT retried
+        calls.set(0)
+        FreePublicApis.gstTransport = { calls.incrementAndGet(); GstinHttpResponse(400, """{"message":"Bad GSTIN"}""") }
+        val badReq = FreePublicApis.lookupGstin("10AFDPO0092A1ZB", forceRefresh = true)
+        assertTrue(badReq.isFailure)
+        assertEquals(1, calls.get())
+
+        // 3. HTTP 500 retries once and recovers cleanly + populates cache
+        calls.set(0)
+        FreePublicApis.gstTransport = {
+          val n = calls.incrementAndGet()
+          if (n == 1) GstinHttpResponse(500, "Internal error") else GstinHttpResponse(200, validBody)
+        }
+        val recovered = FreePublicApis.lookupGstin("10AFDPO0092A1ZB", forceRefresh = true)
+        assertTrue(recovered.isSuccess)
+        assertEquals("LAL BIHARI OJHA", recovered.getOrThrow().legalName)
+        assertEquals(2, calls.get())
+
+        // 4. Subsequent call hits TTL cache (0 extra network calls)
+        val cached = FreePublicApis.lookupGstin("10AFDPO0092A1ZB", forceRefresh = false)
+        assertTrue(cached.isSuccess)
+        assertEquals(2, calls.get())
+
+        // 5. Timeout retries up to MAX_TRANSIENT_RETRIES (3 total calls) and fails cleanly
+        calls.set(0)
+        FreePublicApis.gstTransport = { calls.incrementAndGet(); throw SocketTimeoutException("read timed out") }
+        val timeoutRes = FreePublicApis.lookupGstin("10AFDPO0092A1ZB", forceRefresh = true)
+        assertTrue(timeoutRes.isFailure)
+        assertEquals(3, calls.get())
+        assertTrue(timeoutRes.exceptionOrNull()?.message?.contains("timed out") == true)
+
+        // 6. UnknownHostException does not waste retries
+        calls.set(0)
+        FreePublicApis.gstTransport = { calls.incrementAndGet(); throw UnknownHostException("no internet") }
+        val offlineRes = FreePublicApis.lookupGstin("10AFDPO0092A1ZB", forceRefresh = true)
+        assertTrue(offlineRes.isFailure)
+        assertEquals(1, calls.get())
+
+        // 7. Single-flight deduplication shares one network request across concurrent calls
+        calls.set(0)
+        FreePublicApis.gstTransport = {
+          calls.incrementAndGet()
+          kotlinx.coroutines.delay(40)
+          GstinHttpResponse(200, validBody)
+        }
+        val results = listOf(
+          async { FreePublicApis.lookupGstin("10AFDPO0092A1ZB", forceRefresh = true) },
+          async { FreePublicApis.lookupGstin("10AFDPO0092A1ZB", forceRefresh = true) },
+        ).awaitAll()
+        assertTrue(results.all { it.isSuccess })
+        assertEquals(1, calls.get())
+
+        val logs = FreePublicApis.getRecentGstinLogs()
+        assertTrue(logs.any { it.failureCategory == "INVALID_GSTIN_LOCAL" })
+        assertTrue(logs.any { it.failureCategory == "HTTP_400_BAD_REQUEST" && it.retryCount == 0 })
+        assertTrue(logs.any { it.outcome == "SUCCESS" && it.retryCount == 1 })
+        assertTrue(logs.any { it.fromCache })
+        assertTrue(logs.any { it.failureCategory == "TIMEOUT" && it.retryCount == 2 })
+        assertTrue(logs.any { it.failureCategory == "NO_NETWORK" && it.retryCount == 0 })
+      } finally {
+        FreePublicApis.gstTransport = originalTransport
+        FreePublicApis.retryDelayMs = originalDelay
+        FreePublicApis.clearGstinCache()
+      }
+    }
+  }
+
+  @Test
+  fun audit_footerImageCodecAndCropMathAndInvoicePreviewWork() {
+    val encoded = BusinessConfigCodec.encodeInvoiceConfig(
+      InvoiceExtendedConfig(
+        customFooterEnabled = true,
+        customFooterText = "Thank you for visiting!",
+        customFooterImagePath = "/tmp/footer_banner.png",
+      )
+    )
+    val decoded = BusinessConfigCodec.parseInvoiceConfig(encoded)
+    assertTrue(decoded.customFooterEnabled)
+    assertEquals("/tmp/footer_banner.png", decoded.customFooterImagePath)
+
+    val biz = BusinessEntity(
+      id = "b_foot",
+      userId = "u_foot",
+      legalName = "Karobar Pvt Ltd",
+      invoiceSettingsJson = encoded,
+    )
+    val resolved = InvoicePdfGenerator.resolveCustomization(biz, null)
+    assertEquals("/tmp/footer_banner.png", resolved.footerImagePath)
+
+    val bounds = computeCropSourceBounds(
+      sourceWidth = 400,
+      sourceHeight = 200,
+      cropFrameInView = Rect(100f, 50f, 300f, 150f),
+      viewSize = Size(400f, 200f),
+      zoom = 1f,
+      panOffset = Offset.Zero,
+    )
+    assertEquals(100, bounds.left)
+    assertEquals(50, bounds.top)
+    assertEquals(200, bounds.width)
+    assertEquals(100, bounds.height)
+    val bannerOpts = buildLibraryCropOptions("Crop Footer Banner", CropPreset.BANNER, 1200)
+    assertTrue(bannerOpts.fixAspectRatio)
+    assertEquals(5, bannerOpts.aspectRatioX)
+    assertEquals(1, bannerOpts.aspectRatioY)
+    assertTrue(bannerOpts.allowRotation)
+    assertEquals(android.graphics.Bitmap.CompressFormat.PNG, bannerOpts.outputCompressFormat)
+  }
+
+  @Test
+  fun audit_defaultThemeIsLightAndBusinessDeletionCleansAllChildRowsAtomically() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    runBlocking {
+      val prefs = com.example.data.local.UserPreferences(context)
+      assertEquals("LIGHT", prefs.themeMode.first())
+
+      val db = Room.inMemoryDatabaseBuilder(context, LekhaDatabase::class.java)
+        .allowMainThreadQueries()
+        .build()
+      try {
+        val dao = db.lekhaDao()
+        val bizA = BusinessEntity(id = "biz_del_A", userId = "u1", legalName = "Delete Me Store")
+        val bizB = BusinessEntity(id = "biz_keep_B", userId = "u1", legalName = "Keep Me Store")
+        dao.upsertBusiness(bizA)
+        dao.upsertBusiness(bizB)
+        dao.upsertParty(PartyEntity(id = "p_a", userId = "u1", businessId = bizA.id, name = "Party A"))
+        dao.upsertParty(PartyEntity(id = "p_b", userId = "u1", businessId = bizB.id, name = "Party B"))
+        dao.upsertItem(ItemEntity(id = "i_a", userId = "u1", businessId = bizA.id, name = "Item A", unit = "PCS", salePricePaise = 1000L, stockQtyMilli = 1000L))
+        dao.upsertItem(ItemEntity(id = "i_b", userId = "u1", businessId = bizB.id, name = "Item B", unit = "PCS", salePricePaise = 2000L, stockQtyMilli = 2000L))
+        dao.upsertInvoice(
+          InvoiceEntity(
+            id = "inv_a", userId = "u1", businessId = bizA.id, partyId = "p_a", partyName = "Party A",
+            partyStateCode = "27", invoiceNumber = "A-1", invoiceSeq = 1L, invoiceDateMs = 1L,
+            supplyType = "INTRA_STATE", gstInvoice = false, subtotalPaise = 1000L, discountPaise = 0L,
+            additionalChargesPaise = 0L, cgstPaise = 0L, sgstPaise = 0L, igstPaise = 0L, roundOffPaise = 0L,
+            grandTotalPaise = 1000L, paidPaise = 0L, status = "UNPAID",
+          )
+        )
+        dao.insertInvoiceLines(
+          listOf(
+            InvoiceLineEntity(
+              id = "line_a", invoiceId = "inv_a", itemId = "i_a", name = "Item A", hsnSac = "",
+              unit = "PCS", qtyMilli = 1000L, ratePaise = 1000L, discountPaise = 0L, taxRateBps = 0,
+              taxablePaise = 1000L, cgstPaise = 0L, sgstPaise = 0L, igstPaise = 0L, totalPaise = 1000L,
+            )
+          )
+        )
+
+        dao.deleteBusinessPermanentlyAtomically(bizA.id)
+
+        assertTrue(dao.getBusinessById(bizA.id) == null)
+        assertTrue(dao.observeParties("u1", bizA.id).first().isEmpty())
+        assertTrue(dao.observeItems("u1", bizA.id).first().isEmpty())
+        assertTrue(dao.observeInvoices("u1", bizA.id).first().isEmpty())
+        assertTrue(dao.getInvoiceWithLines("inv_a") == null)
+        // Other business MUST remain completely intact
+        assertTrue(dao.getBusinessById(bizB.id) != null)
+        assertEquals(1, dao.observeParties("u1", bizB.id).first().size)
+        assertEquals(1, dao.observeItems("u1", bizB.id).first().size)
+      } finally {
+        db.close()
+      }
+    }
+  }
+
+  @Test
+  fun audit_settingsDeleteBusinessRequiresOwnerAndTypedConfirmation() {
+    val biz = BusinessEntity(id = "biz_owner", userId = "u1", legalName = "Apex Traders")
+    var deletedId = ""
+    composeTestRule.setContent {
+      LedgerTheme {
+        SettingsScreen(
+          activeBusiness = biz,
+          userEmail = "owner@karobar.in",
+          lastSyncMs = 0L,
+          pendingSyncCount = 0,
+          syncState = SyncUiState.Idle,
+          themeMode = "LIGHT",
+          onSetThemeMode = {},
+          onEditBusiness = {},
+          onAddBusiness = {},
+          onSyncNow = {},
+          onBuildBackupJson = { "{}" },
+          onSignOut = {},
+          contentPadding = PaddingValues(0.dp),
+          isJoinedStaffDevice = false,
+          onDeleteBusiness = { deletedId = it },
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("settings_lazy_column").performScrollToNode(hasTestTag("delete_business_btn"))
+    composeTestRule.onNodeWithTag("delete_business_btn").performClick()
+    composeTestRule.onNodeWithTag("confirm_delete_business_btn").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("delete_business_confirm_input").performTextInput("DELETE")
+    composeTestRule.onNodeWithTag("confirm_delete_business_btn").assertIsEnabled().performClick()
+    assertEquals("biz_owner", deletedId)
+  }
+
+  @Test
+  fun audit_settingsHidesDeleteBusinessOnJoinedStaffDevice() {
+    val biz = BusinessEntity(id = "biz_staff", userId = "owner_uid", legalName = "Owner Shop")
+    composeTestRule.setContent {
+      LedgerTheme {
+        SettingsScreen(
+          activeBusiness = biz,
+          userEmail = "staff@karobar.in",
+          lastSyncMs = 0L,
+          pendingSyncCount = 0,
+          syncState = SyncUiState.Idle,
+          themeMode = "LIGHT",
+          onSetThemeMode = {},
+          onEditBusiness = {},
+          onAddBusiness = {},
+          onSyncNow = {},
+          onBuildBackupJson = { "{}" },
+          onSignOut = {},
+          contentPadding = PaddingValues(0.dp),
+          isJoinedStaffDevice = true,
+          onDeleteBusiness = {},
+        )
+      }
+    }
+    composeTestRule.onAllNodesWithText("Delete Business Permanently").assertCountEquals(0)
+  }
+
+  @Test
+  fun audit_typedSignatureCodecFittingStylesAndFallback() {
+    val encoded = BusinessConfigCodec.encodeInvoiceConfig(
+      InvoiceExtendedConfig(
+        signatureMode = "TYPED",
+        typedSignatureText = "Rajesh Kumar",
+        typedSignatureStyle = com.example.ui.components.TypedSignatureStyle.CALLIGRAPHY.id,
+        typedSignatureColorHex = "#1D4ED8",
+      )
+    )
+    val parsed = BusinessConfigCodec.parseInvoiceConfig(encoded)
+    assertEquals("TYPED", parsed.signatureMode)
+    assertEquals("Rajesh Kumar", parsed.typedSignatureText)
+    assertEquals("calligraphy", parsed.typedSignatureStyle)
+    assertEquals("#1D4ED8", parsed.typedSignatureColorHex)
+
+    // Unknown style falls back safely to CLASSIC_SCRIPT
+    assertEquals(
+      com.example.ui.components.TypedSignatureStyle.CLASSIC_SCRIPT,
+      com.example.ui.components.TypedSignatureStyle.fromId("unknown_missing_font"),
+    )
+
+    // Long name shrinks font cleanly instead of clipping (deterministic measureWidth avoids Robolectric stub 0f)
+    val measureFn: (String, Float) -> Float = { s, sz -> s.length * sz * 0.56f }
+    val shortSize = com.example.ui.components.TypedSignatureRenderer.computeFittedTextSize("A. Roy", 240f, 80f, measureFn)
+    val longSize = com.example.ui.components.TypedSignatureRenderer.computeFittedTextSize(
+      "Dr. Venkatasubramanian Krishnamurthy Iyer",
+      240f,
+      80f,
+      measureFn,
+    )
+    assertTrue("Expected long name to auto-shrink ($longSize < $shortSize)", longSize < shortSize)
+
+    // Every style creates a valid bitmap with expected dimensions & fallback typefaces
+    com.example.ui.components.TypedSignatureStyle.entries.forEach { style ->
+      val bmp = com.example.ui.components.TypedSignatureRenderer.renderPreviewBitmap(
+        text = "Karobar Owner",
+        styleId = style.id,
+        colorHex = "#0F172A",
+        widthPx = 360,
+        heightPx = 110,
+      )
+      assertEquals(360, bmp.width)
+      assertEquals(110, bmp.height)
+      org.junit.Assert.assertNotNull(com.example.ui.components.TypedSignatureRenderer.resolveTypeface(style))
+      bmp.recycle()
+    }
+  }
+
+  @Test
+  fun audit_typedSignatureSheetValidatesAndSaves() {
+    var savedResult: Triple<String, String, String>? = null
+    composeTestRule.setContent {
+      LedgerTheme {
+        com.example.ui.components.TypedSignatureGeneratorSheet(
+          initialText = "",
+          onDismiss = {},
+          onSave = { text, styleId, colorHex -> savedResult = Triple(text, styleId, colorHex) },
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    // Saving empty text shows validation error and does not invoke onSave
+    composeTestRule.onNodeWithTag("typed_sig_save_btn").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    org.junit.Assert.assertNull(savedResult)
+    composeTestRule.onNodeWithTag("typed_sig_error_text", useUnmergedTree = true).assertExists()
+
+    // Enter name, switch style, save
+    composeTestRule.onNodeWithTag("typed_sig_name_input").performScrollTo().performTextInput("Atul Kumar")
+    composeTestRule.onNodeWithTag("typed_sig_style_elegant_serif").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("typed_sig_save_btn").performScrollTo().performClick()
+    assertEquals("Atul Kumar", savedResult?.first)
+    assertEquals("elegant_serif", savedResult?.second)
+  }
+
+  @Test
+  fun audit_cropperComputesAccurateRegionAcrossPresets() {
+    val src = android.graphics.Bitmap.createBitmap(400, 200, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(src)
+    c.drawColor(android.graphics.Color.RED)
+    val greenPaint = android.graphics.Paint().apply { color = android.graphics.Color.GREEN }
+    // Distinct green patch centered inside source bitmap
+    c.drawRect(150f, 70f, 250f, 130f, greenPaint)
+
+    val viewSize = androidx.compose.ui.geometry.Size(400f, 200f)
+    val b1 = com.example.ui.components.computeCropSourceBounds(
+      sourceWidth = 400,
+      sourceHeight = 200,
+      cropFrameInView = androidx.compose.ui.geometry.Rect(160f, 80f, 240f, 120f),
+      viewSize = viewSize,
+      zoom = 1f,
+      panOffset = androidx.compose.ui.geometry.Offset.Zero,
+    )
+    assertEquals(160, b1.left)
+    assertEquals(80, b1.top)
+    assertEquals(80, b1.width)
+    assertEquals(40, b1.height)
+
+    // Zoomed 2x + panned shifts source region accurately while clamping safely inside source bounds
+    val b2 = com.example.ui.components.computeCropSourceBounds(
+      sourceWidth = 1000,
+      sourceHeight = 500,
+      cropFrameInView = androidx.compose.ui.geometry.Rect(100f, 50f, 300f, 150f),
+      viewSize = viewSize,
+      zoom = 2f,
+      panOffset = androidx.compose.ui.geometry.Offset(-40f, 20f),
+    )
+    assertTrue(b2.left >= 0 && b2.top >= 0 && b2.left + b2.width <= 1000 && b2.top + b2.height <= 500)
+    assertEquals(250, b2.width)
+    assertEquals(125, b2.height)
+
+    // Verify library CropImageOptions configuration across all presets
+    val logoOpts = buildLibraryCropOptions("Crop Logo", CropPreset.LOGO, 600)
+    assertTrue(logoOpts.fixAspectRatio)
+    assertEquals(1, logoOpts.aspectRatioX)
+    assertEquals(1, logoOpts.aspectRatioY)
+    assertEquals(600, logoOpts.outputRequestWidth)
+    assertTrue(logoOpts.allowRotation && logoOpts.allowFlipping)
+
+    val sigOpts = buildLibraryCropOptions("Crop Signature", CropPreset.SIGNATURE, 800)
+    assertTrue(sigOpts.fixAspectRatio)
+    assertEquals(3, sigOpts.aspectRatioX)
+    assertEquals(1, sigOpts.aspectRatioY)
+
+    val freeOpts = buildLibraryCropOptions("Free Crop", CropPreset.FREE, 1000)
+    assertFalse(freeOpts.fixAspectRatio)
+    assertEquals(com.canhub.cropper.CropImageView.RequestSizeOptions.RESIZE_INSIDE, freeOpts.outputRequestSizeOptions)
+
+    // Banner 5:1 preset ratio is preserved
+    assertEquals(5f, com.example.ui.components.CropPreset.BANNER.ratio)
+    assertEquals(1f, com.example.ui.components.CropPreset.LOGO.ratio)
+    assertEquals(3f, com.example.ui.components.CropPreset.SIGNATURE.ratio)
+    assertEquals(4f, com.example.ui.components.CropPreset.WIDE.ratio)
+    src.recycle()
+  }
+
+  @Test
+  fun audit_headerFooterBannersAndTypedSigRenderBroadlyWithMargins() {
+    val ctx = ApplicationProvider.getApplicationContext<Context>()
+    val dir = File(ctx.filesDir, "branding_test").apply { mkdirs() }
+    val headerFile = File(dir, "hdr.png")
+    val footerFile = File(dir, "ftr.png")
+    // Create vivid 5:1 blue header & teal footer banners
+    android.graphics.Bitmap.createBitmap(1000, 200, android.graphics.Bitmap.Config.ARGB_8888).apply {
+      android.graphics.Canvas(this).drawColor(android.graphics.Color.rgb(30, 64, 175))
+      java.io.FileOutputStream(headerFile).use { compress(android.graphics.Bitmap.CompressFormat.PNG, 95, it) }
+      recycle()
+    }
+    android.graphics.Bitmap.createBitmap(1000, 200, android.graphics.Bitmap.Config.ARGB_8888).apply {
+      android.graphics.Canvas(this).drawColor(android.graphics.Color.rgb(15, 118, 110))
+      java.io.FileOutputStream(footerFile).use { compress(android.graphics.Bitmap.CompressFormat.PNG, 95, it) }
+      recycle()
+    }
+    val extJson = BusinessConfigCodec.encodeInvoiceConfig(
+      InvoiceExtendedConfig(
+        customHeaderEnabled = true,
+        customHeaderImagePath = headerFile.absolutePath,
+        customFooterEnabled = true,
+        customFooterImagePath = footerFile.absolutePath,
+        signatureMode = "TYPED",
+        typedSignatureText = "Atul Sharma",
+        typedSignatureStyle = "classic_script",
+        typedSignatureColorHex = "#0F172A",
+      )
+    )
+    val biz = BusinessEntity(
+      id = "biz_hf",
+      userId = "u1",
+      legalName = "Karobar Enterprise Pvt Ltd",
+      gstin = "10AFDPO0092A1ZB",
+      stateCode = "10",
+      stateName = "Bihar",
+      invoiceSettingsJson = extJson,
+    )
+    val resolved = com.example.pdf.InvoicePdfGenerator.resolveCustomization(biz, null)
+    assertEquals("TYPED", resolved.signatureMode)
+    assertEquals("Atul Sharma", resolved.typedSignatureText)
+    assertTrue(resolved.headerEnabled)
+    assertTrue(resolved.footerEnabled)
+
+    // Verify broad horizontal coverage (>89% page width) WITH consistent left/right margins across A4, A5 & A5 Landscape
+    val (a4W, a4HdrH) = com.example.pdf.InvoicePdfGenerator.computeBannerOuterMetrics(595f, 28f, 1f, 1000, 200, 108f, 32f)
+    assertTrue("A4 banner width should cover ~90% of page ($a4W/595)", a4W / 595f > 0.89f && a4W < 595f)
+    assertTrue("A4 5:1 banner height should be balanced ($a4HdrH)", a4HdrH in 100f..120f)
+    val (a5W, a5HdrH) = com.example.pdf.InvoicePdfGenerator.computeBannerOuterMetrics(420f, 20f, 0.85f, 1000, 200, 108f, 32f)
+    assertTrue("A5 banner width should cover ~90% of page ($a5W/420)", a5W / 420f > 0.89f && a5W < 420f)
+    assertTrue("A5 5:1 banner height should be balanced ($a5HdrH)", a5HdrH in 68f..95f)
+    val (a5lW, _) = com.example.pdf.InvoicePdfGenerator.computeBannerOuterMetrics(595f, 18f, 0.74f, 1000, 200, 108f, 32f)
+    assertTrue("A5L banner width should cover >92% of page ($a5lW/595)", a5lW / 595f > 0.92f && a5lW < 595f)
+
+    // Render A4, A5 Portrait, and A5 Landscape previews cleanly
+    listOf(InvoiceTheme.MODERN, InvoiceTheme.BILLBOOK_A5, InvoiceTheme.A5_LANDSCAPE).forEach { theme ->
+      val bmp = com.example.pdf.InvoicePdfGenerator.renderThemePreviewBitmap(
+        business = biz,
+        theme = theme,
+        colorHex = "#3730A3",
+        targetWidthPx = 600,
+      )
+      org.junit.Assert.assertNotNull(bmp)
+      assertEquals(600, bmp.width)
+      assertTrue(bmp.height > 250)
+      bmp.recycle()
+    }
+    headerFile.delete()
+    footerFile.delete()
+    dir.delete()
+  }
+
+  @Test
+  fun audit_dashboardSyncBadgeNeverWrapsVerticallyAtNarrowWidth() {
+    val biz = BusinessEntity(id = "biz_narrow", userId = "u1", legalName = "Fake Enterprise With Long Name", gstin = "10AFDPO0092A1ZB")
+    composeTestRule.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+          density = androidx.compose.ui.platform.LocalDensity.current.density,
+          fontScale = 1.35f,
+        )
+      ) {
+        LedgerTheme {
+          androidx.compose.foundation.layout.Box(modifier = androidx.compose.ui.Modifier.width(320.dp)) {
+            DashboardScreen(
+              activeBusiness = biz,
+              businesses = listOf(biz),
+              metrics = DashboardMetrics(),
+              recentInvoices = emptyList(),
+              syncState = SyncUiState.Idle,
+              onSelectBusiness = {},
+              onAddNewBusiness = {},
+              onSyncNow = {},
+              onCreateInvoice = {},
+              onQuickAddParty = {},
+              onQuickAddItem = {},
+              onQuickRecordPayment = {},
+              onOpenInvoice = {},
+              onOpenLowStockItems = {},
+              contentPadding = PaddingValues(0.dp),
+            )
+          }
+        }
+      }
+    }
+    val node = composeTestRule.onNodeWithText("Cloud Synced", useUnmergedTree = true).assertIsDisplayed()
+    val bounds = node.fetchSemanticsNode().boundsInRoot
+    // Single-line text height stays compact (~35px at 1.35x fontScale in Robolectric) rather than wrapping 12 characters vertically (~420px)
+    assertTrue("Expected Cloud Synced pill text to stay single-line (height=${bounds.height})", bounds.height <= 48f)
+  }
+
+  @Test
+  fun audit_invoicePaginationPreservesAllRowsAndSummaryPageAndDistinctThemes() {
+    // 1. Short invoice stays on 1 page
+    val shortPrep = (0 until 3).map { i ->
+      com.example.pdf.PreparedInvoiceLine(
+        globalIndex = i,
+        line = InvoiceLineEntity(id = "l$i", invoiceId = "i1", itemId = "it$i", name = "Item $i", hsnSac = "8471", unit = "PCS", qtyMilli = 1000L, ratePaise = 10000L, discountPaise = 0L, taxRateBps = 1800, taxablePaise = 10000L, cgstPaise = 900L, sgstPaise = 900L, igstPaise = 0L, totalPaise = 11800L),
+        nameLines = listOf("Item $i"),
+        metaLines = emptyList(),
+        rowH = 20f,
+      )
+    }
+    val shortPages = com.example.pdf.InvoicePdfGenerator.paginatePreparedLines(shortPrep, 240f, 400f, 160f, isThermal = false)
+    assertEquals(1, shortPages.size)
+    assertTrue(shortPages.first().isFirstPage && shortPages.first().isLastPage)
+    assertEquals(3, shortPages.first().lines.size)
+
+    // 2. Long 30-line invoice keeps ALL 30 items continuously across multiple pages with zero drops
+    val longPrep = (0 until 30).map { i ->
+      com.example.pdf.PreparedInvoiceLine(
+        globalIndex = i,
+        line = InvoiceLineEntity(id = "l$i", invoiceId = "i1", itemId = "it$i", name = "Industrial Valve Size $i", hsnSac = if (i % 2 == 0) "8481" else "7318", unit = "PCS", qtyMilli = 2000L, ratePaise = 50000L, discountPaise = 0L, taxRateBps = 1800, taxablePaise = 100000L, cgstPaise = 9000L, sgstPaise = 9000L, igstPaise = 0L, totalPaise = 118000L),
+        nameLines = listOf("Industrial Valve Size $i"),
+        metaLines = emptyList(),
+        rowH = 22f,
+      )
+    }
+    val longPages = com.example.pdf.InvoicePdfGenerator.paginatePreparedLines(longPrep, 180f, 220f, 150f, isThermal = false)
+    assertTrue("Expected multi-page split (>= 3 pages), got ${longPages.size}", longPages.size >= 3)
+    val allIndices = longPages.flatMap { p -> p.lines.map { it.globalIndex } }
+    assertEquals((0 until 30).toList(), allIndices)
+    assertTrue(longPages.first().isFirstPage && !longPages.first().isLastPage)
+    assertTrue(longPages.last().isLastPage)
+
+    // 3. Summary overflow pushes onto its own dedicated last page instead of colliding/dropping
+    val edgePages = com.example.pdf.InvoicePdfGenerator.paginatePreparedLines(shortPrep, 65f, 200f, 120f, isThermal = false)
+    assertEquals(2, edgePages.size)
+    assertTrue(edgePages.last().showSummaryOnly && edgePages.last().isLastPage)
+
+    // 4. HSN Tax Summary aggregates correctly across duplicate HSN codes
+    val hsnSummary = com.example.pdf.InvoicePdfGenerator.buildHsnTaxSummary(longPrep.map { it.line })
+    assertEquals(2, hsnSummary.size)
+    assertEquals("7318", hsnSummary[0].hsnSac)
+    assertEquals(15 * 100000L, hsnSummary[0].taxablePaise)
+    assertEquals(15 * 18000L, hsnSummary[0].totalTaxPaise)
+
+    // 5. All 11 themes have genuinely distinct specs and render cleanly
+    val luxurySpec = com.example.pdf.InvoicePdfGenerator.themeStyleSpec(InvoiceTheme.LUXURY)
+    val tallySpec = com.example.pdf.InvoicePdfGenerator.themeStyleSpec(InvoiceTheme.TALLY)
+    val simpleSpec = com.example.pdf.InvoicePdfGenerator.themeStyleSpec(InvoiceTheme.SIMPLE)
+    val stylishSpec = com.example.pdf.InvoicePdfGenerator.themeStyleSpec(InvoiceTheme.STYLISH)
+    val modernSpec = com.example.pdf.InvoicePdfGenerator.themeStyleSpec(InvoiceTheme.MODERN)
+    val gstSpec = com.example.pdf.InvoicePdfGenerator.themeStyleSpec(InvoiceTheme.ADVANCED_GST)
+    assertTrue(luxurySpec.useSerif && luxurySpec.outerFrame == "DOUBLE_GOLD")
+    assertTrue(tallySpec.tableGrid == "VERTICAL_BOXED" && tallySpec.outerFrame == "ACCENT_BOX")
+    assertTrue(simpleSpec.outerFrame == "NONE" && simpleSpec.headerVariant == "MINIMAL")
+    assertEquals("FULL_BANNER", stylishSpec.headerVariant)
+    assertEquals("LEFT_STRIPE", modernSpec.headerVariant)
+    assertTrue(gstSpec.showHsnSummary && gstSpec.tableGrid == "VERTICAL_BOXED")
+
+    val biz = BusinessEntity(id = "b_all", userId = "u1", legalName = "Karobar Enterprise Pvt Ltd With Extended Legal Title", gstin = "10AFDPO0092A1ZB", stateCode = "10", stateName = "Bihar")
+    InvoiceTheme.entries.forEach { t ->
+      val pageCount = com.example.pdf.InvoicePdfGenerator.countPreviewPages(biz, t, "#3730A3")
+      assertTrue("Expected >= 1 page for ${t.id}", pageCount >= 1)
+      val bmp = com.example.pdf.InvoicePdfGenerator.renderThemePreviewBitmap(biz, t, "#3730A3", targetWidthPx = 400, pageIndex = 0)
+      assertEquals(400, bmp.width)
+      bmp.recycle()
+    }
+  }
+
+  @Test
+  fun salarySaathi_termsTemplatesSeparateInvoiceVsQuotationAndPreserveHistoricalSnapshots() {
+    val invTpl = com.example.domain.TermsTemplateItem(
+      id = "inv_1",
+      docType = "INVOICE",
+      title = "Standard GST Invoice",
+      content = "1. Payment due in 15 days.\n2. Subject to Patna jurisdiction.",
+      isDefault = true,
+    )
+    val qtTpl = com.example.domain.TermsTemplateItem(
+      id = "qt_1",
+      docType = "QUOTATION",
+      title = "15-Day Estimate",
+      content = "1. Quote valid for 15 days.\n2. 50% advance with PO.",
+      isDefault = true,
+    )
+    val bizCfgJson = BusinessConfigCodec.encodeInvoiceConfig(
+      InvoiceExtendedConfig(termsTemplates = listOf(invTpl, qtTpl))
+    )
+    assertTrue("Expected business JSON to stay safely below Firestore 4000 char limit (${bizCfgJson.length})", bizCfgJson.length < 4000)
+
+    val parsed = BusinessConfigCodec.parseInvoiceConfig(bizCfgJson)
+    assertEquals(2, parsed.termsTemplates.size)
+
+    // Strict separation: Quotation NEVER inherits Invoice terms
+    val onlyInvCfg = InvoiceExtendedConfig(termsTemplates = listOf(invTpl))
+    assertEquals(
+      "",
+      BusinessConfigCodec.resolveDefaultTermsText("Legacy Invoice Terms", onlyInvCfg, VoucherType.QUOTATION.code),
+    )
+    assertEquals(
+      invTpl.content,
+      BusinessConfigCodec.resolveDefaultTermsText("Legacy Invoice Terms", onlyInvCfg, VoucherType.SALES_INVOICE.code),
+    )
+    assertEquals(
+      qtTpl.content,
+      BusinessConfigCodec.resolveDefaultTermsText("Legacy Invoice Terms", parsed, VoucherType.QUOTATION.code),
+    )
+
+    // Historical document snapshot remains immutable even after business template is edited/deleted
+    val bizEdited = BusinessEntity(
+      id = "biz_t",
+      userId = "u1",
+      legalName = "Karobar Traders",
+      termsAndConditions = "New Changed Business Terms",
+      invoiceSettingsJson = BusinessConfigCodec.encodeInvoiceConfig(
+        InvoiceExtendedConfig(
+          termsTemplates = listOf(invTpl.copy(content = "UPDATED TEMPLATE v2"))
+        )
+      ),
+    )
+    val issuedInvoice = InvoiceEntity(
+      id = "old_inv",
+      userId = "u1",
+      businessId = "biz_t",
+      partyId = "p1",
+      partyName = "Old Customer",
+      partyStateCode = "10",
+      invoiceNumber = "LB-0001",
+      invoiceSeq = 1L,
+      invoiceDateMs = System.currentTimeMillis(),
+      supplyType = "INTRA_STATE",
+      gstInvoice = true,
+      subtotalPaise = 10000L,
+      discountPaise = 0L,
+      additionalChargesPaise = 0L,
+      cgstPaise = 900L,
+      sgstPaise = 900L,
+      igstPaise = 0L,
+      roundOffPaise = 0L,
+      grandTotalPaise = 11800L,
+      paidPaise = 0L,
+      status = "UNPAID",
+      customColumnsJson = BusinessConfigCodec.encodeInvoiceConfig(
+        InvoiceExtendedConfig(termsTemplateId = "inv_1", termsTextOverride = "ORIGINAL ISSUED TERMS v1")
+      ),
+    )
+    val resolvedIssued = InvoicePdfGenerator.resolveCustomization(bizEdited, issuedInvoice)
+    assertEquals("ORIGINAL ISSUED TERMS v1", resolvedIssued.termsText)
+  }
+
+  @Test
+  fun salarySaathi_termsManagerSheetSwitchesTabsAndCreatesTemplate() {
+    var saved: com.example.domain.TermsTemplateItem? = null
+    composeTestRule.setContent {
+      LedgerTheme {
+        com.example.ui.components.TermsTemplatesManagerSheet(
+          templates = emptyList(),
+          onDismiss = {},
+          onSaveTemplate = { saved = it },
+          onDeleteTemplate = {},
+          onSetDefault = { _, _ -> },
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("terms_tab_QUOTATION").performClick()
+    composeTestRule.onNodeWithTag("add_terms_template_btn").performClick()
+    composeTestRule.onNodeWithTag("terms_title_input").performTextInput("Quote Validity")
+    composeTestRule.onNodeWithTag("terms_content_input").performTextInput("Valid for 15 days.")
+    composeTestRule.onNodeWithTag("save_terms_template_btn").performClick()
+    assertEquals("QUOTATION", saved?.docType)
+    assertEquals("Quote Validity", saved?.title)
+    assertEquals("Valid for 15 days.", saved?.content)
+  }
+
+  @Test
+  fun salarySaathi_invoiceDetailConvertButtonAndReportsAmountsNeverWrapVertically() {
+    val biz = BusinessEntity(id = "b_ss", userId = "u1", legalName = "Karobar Pvt Ltd", gstin = "10AFDPO0092A1ZB")
+    val qtInv = InvoiceEntity(
+      id = "qt1",
+      userId = "u1",
+      businessId = "b_ss",
+      partyId = "p1",
+      partyName = "GP PARSIK SAHAKARI BANK LIMITED.",
+      partyStateCode = "10",
+      voucherType = VoucherType.QUOTATION.code,
+      invoiceNumber = "QT-0001",
+      invoiceSeq = 1L,
+      invoiceDateMs = System.currentTimeMillis(),
+      supplyType = "INTER_STATE",
+      gstInvoice = true,
+      subtotalPaise = 150000L,
+      discountPaise = 0L,
+      additionalChargesPaise = 53800L,
+      cgstPaise = 0L,
+      sgstPaise = 0L,
+      igstPaise = 27000L,
+      roundOffPaise = 0L,
+      grandTotalPaise = 227800L,
+      paidPaise = 0L,
+      status = "UNPAID",
+    )
+    val qtLine = InvoiceLineEntity(
+      id = "ql1",
+      invoiceId = "qt1",
+      itemId = "it1",
+      name = "Sprite",
+      hsnSac = "GJAHABO76",
+      unit = "PCS",
+      qtyMilli = 10000L,
+      ratePaise = 15000L,
+      discountPaise = 0L,
+      taxRateBps = 1800,
+      taxablePaise = 150000L,
+      cgstPaise = 0L,
+      sgstPaise = 0L,
+      igstPaise = 27000L,
+      totalPaise = 177000L,
+    )
+    composeTestRule.setContent {
+      LedgerTheme {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.width(320.dp)) {
+          InvoiceDetailScreen(
+            business = biz,
+            party = null,
+            invoiceWithLines = InvoiceWithLines(qtInv, listOf(qtLine)),
+            payments = emptyList(),
+            onBack = {},
+            onRecordPayment = { _, _, _, _, _, _, _ -> },
+            onCancelInvoice = {},
+            onShowMessage = {},
+            onMoveToRecycleBin = {},
+            onDuplicateInvoice = {},
+            onConvertVoucher = { _, _ -> },
+            onConvertVoucherPartial = { _, _, _, _ -> },
+          )
+        }
+      }
+    }
+    composeTestRule.onNodeWithTag("convert_voucher_full_btn").performScrollTo().assertIsDisplayed()
+    val convertBounds = composeTestRule.onNodeWithTag("convert_voucher_full_btn").fetchSemanticsNode().boundsInRoot
+    assertTrue("Convert button should stay compact single-line (height=${convertBounds.height})", convertBounds.height <= 80f)
+    composeTestRule.onNodeWithTag("partial_convert_btn").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun salarySaathi_reportsKpiReconcilesCategoriesAndLongPartyNamesNeverWrapAmounts() {
+    val biz = BusinessEntity(id = "b_rep", userId = "u1", legalName = "Karobar Pvt Ltd", gstin = "10AFDPO0092A1ZB")
+    val longName = "GP PARSIK SAHAKARI BANK LIMITED."
+    val saleInv = InvoiceEntity(
+      id = "inv_s1",
+      userId = "u1",
+      businessId = "b_rep",
+      partyId = "p_long",
+      partyName = longName,
+      partyStateCode = "10",
+      voucherType = VoucherType.SALES_INVOICE.code,
+      invoiceNumber = "LB-0005",
+      invoiceSeq = 5L,
+      invoiceDateMs = System.currentTimeMillis(),
+      dueDateMs = System.currentTimeMillis() - 86_400_000L, // overdue
+      supplyType = "INTRA_STATE",
+      gstInvoice = true,
+      subtotalPaise = 2300L,
+      discountPaise = 0L,
+      additionalChargesPaise = 0L,
+      cgstPaise = 200L,
+      sgstPaise = 200L,
+      igstPaise = 0L,
+      roundOffPaise = 0L,
+      grandTotalPaise = 2700L,
+      paidPaise = 1000L,
+      status = "PARTIAL",
+    )
+    val qtInv = saleInv.copy(id = "qt_ex", voucherType = VoucherType.QUOTATION.code, invoiceNumber = "QT-0001", grandTotalPaise = 227800L, paidPaise = 0L)
+    val cancelledInv = saleInv.copy(id = "can_ex", invoiceNumber = "LB-0099", status = "CANCELLED", grandTotalPaise = 999900L, paidPaise = 0L)
+    val line = InvoiceLineEntity(
+      id = "sl1",
+      invoiceId = "inv_s1",
+      itemId = "it1",
+      name = "Sprite",
+      hsnSac = "2201",
+      unit = "PCS",
+      qtyMilli = 1000L,
+      ratePaise = 2300L,
+      discountPaise = 0L,
+      taxRateBps = 1800,
+      taxablePaise = 2300L,
+      cgstPaise = 200L,
+      sgstPaise = 200L,
+      igstPaise = 0L,
+      totalPaise = 2700L,
+    )
+    val pWithBal = PartyWithBalance(
+      party = PartyEntity(id = "p_long", userId = "u1", businessId = "b_rep", name = longName, partyType = "CUSTOMER", stateCode = "10", stateName = "Bihar"),
+      balancePaise = 1700L,
+      invoiceCount = 1,
+    )
+    composeTestRule.setContent {
+      LedgerTheme {
+        ReportsScreen(
+          business = biz,
+          invoices = listOf(InvoiceWithLines(saleInv, listOf(line)), InvoiceWithLines(qtInv, emptyList()), InvoiceWithLines(cancelledInv, emptyList())),
+          parties = listOf(pWithBal),
+          items = listOf(ItemEntity(id = "it1", userId = "u1", businessId = "b_rep", name = "Sprite", unit = "PCS", purchasePricePaise = 1200L, salePricePaise = 2300L, stockQtyMilli = 54000L)),
+          payments = emptyList(),
+          expenses = emptyList(),
+          bankAccounts = emptyList(),
+          onBack = {},
+          onShowMessage = {},
+        )
+      }
+    }
+    // KPI reconciles ONLY active SALES_INVOICE (₹27.00 total, ₹10.00 collected, ₹17.00 outstanding/overdue) — NOT quotation or cancelled!
+    composeTestRule.onNodeWithText("Total Sales").assertIsDisplayed()
+    composeTestRule.onNodeWithText("₹27.00").assertIsDisplayed()
+    composeTestRule.onNodeWithText("₹10.00").assertIsDisplayed()
+    // 6-category grouped nav pills present
+    composeTestRule.onNodeWithTag("report_group_0").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("report_group_1").assertIsDisplayed()
+    // Switch to Sales -> Item by Party & verify singular "1 bill" grammar while header is visible
+    composeTestRule.onNodeWithTag("report_group_1").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("report_tab_12").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("reports_list").performScrollToNode(hasText("1 bill", substring = true))
+    composeTestRule.onNodeWithText("1 bill", substring = true).assertIsDisplayed()
+    // Switch back to Overview -> P&L / Bill-Wise Profit & verify long party row amount stays compact single-line
+    composeTestRule.onNodeWithTag("reports_list").performScrollToNode(hasTestTag("report_group_0"))
+    composeTestRule.onNodeWithTag("report_group_0").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("reports_list").performScrollToNode(hasText("+₹11.00", substring = true))
+    val amtNode = composeTestRule.onNodeWithText("+₹11.00", useUnmergedTree = true).assertIsDisplayed()
+    assertTrue("Expected single-line profit text (height=${amtNode.fetchSemanticsNode().boundsInRoot.height})", amtNode.fetchSemanticsNode().boundsInRoot.height <= 48f)
+  }
+
+  @Test
+  fun karobar_meaningfulPdfFilenamesAndClauseReorderAndFullImageCropChoice() {
+    val bizWithGstin = BusinessEntity(id = "b1", userId = "u1", legalName = "Om Shree / Enterprises* Pvt:Ltd?", gstin = "10AFDPO0092A1ZB")
+    val bizNoGstin = BusinessEntity(id = "b2", userId = "u1", legalName = "Very Long Company Name That Exceeds Thirty Six Characters Easily", gstin = "")
+    val inv = InvoiceEntity(
+      id = "i1", userId = "u1", businessId = "b1", partyId = "p1", partyName = "A", partyStateCode = "10",
+      voucherType = VoucherType.SALES_INVOICE.code, invoiceNumber = "INV-2026/001", invoiceSeq = 1L,
+      invoiceDateMs = 0L, supplyType = "INTRA_STATE", gstInvoice = true,
+      subtotalPaise = 0L, discountPaise = 0L, additionalChargesPaise = 0L, cgstPaise = 0L, sgstPaise = 0L, igstPaise = 0L, roundOffPaise = 0L, grandTotalPaise = 0L, paidPaise = 0L, status = "UNPAID",
+    )
+    val qt = inv.copy(voucherType = VoucherType.QUOTATION.code, invoiceNumber = "QT-0001")
+
+    val fn1 = InvoicePdfGenerator.buildDocumentFileName(bizWithGstin, inv)
+    val fn2 = InvoicePdfGenerator.buildDocumentFileName(bizWithGstin, inv)
+    assertEquals("Repeated downloads must keep exact stable filename", fn1, fn2)
+    assertEquals("Om_Shree_Enterprises_Pvt_Ltd_10AFDPO0092A1ZB_Invoice_INV-2026_001.pdf", fn1)
+    assertFalse(fn1.contains('/') || fn1.contains('*') || fn1.contains('?') || fn1.contains(':'))
+
+    val fnQt = InvoicePdfGenerator.buildDocumentFileName(bizNoGstin, qt)
+    assertTrue("Expected Quotation doc type in filename ($fnQt)", fnQt.contains("_Quotation_QT-0001.pdf"))
+    assertFalse("Expected no empty double underscore when GSTIN missing ($fnQt)", fnQt.contains("__"))
+    assertTrue("Expected safe bounded filename length (${fnQt.length})", fnQt.length <= 80)
+
+    // Verify clause reordering helper
+    val list = listOf("Clause A", "Clause B", "Clause C")
+    assertEquals(listOf("Clause B", "Clause A", "Clause C"), com.example.ui.components.reorderTermsClauses(list, 0, 1))
+    assertEquals(listOf("Clause A", "Clause C", "Clause B"), com.example.ui.components.reorderTermsClauses(list, 2, 1))
+    assertEquals(list, com.example.ui.components.reorderTermsClauses(list, -1, 1))
   }
 }

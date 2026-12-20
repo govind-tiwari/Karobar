@@ -173,16 +173,17 @@ fun CaExportScreen(
       }
     },
   ) { innerPadding ->
-    LazyColumn(
-      modifier = Modifier.fillMaxSize(),
-      contentPadding = PaddingValues(
-        top = innerPadding.calculateTopPadding() + 10.dp,
-        bottom = innerPadding.calculateBottomPadding() + 16.dp,
-        start = 16.dp,
-        end = 16.dp,
-      ),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+          top = innerPadding.calculateTopPadding() + 10.dp,
+          bottom = innerPadding.calculateBottomPadding() + 16.dp,
+          start = 16.dp,
+          end = 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+      ) {
       item {
         FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -213,7 +214,7 @@ fun CaExportScreen(
               }
             }
             Text(
-              "Included in period: ${filteredVouchers.size} vouchers, ${filteredExpenses.size} expenses",
+              "Included in period: ${filteredVouchers.size} ${if (filteredVouchers.size == 1) "voucher" else "vouchers"}, ${filteredExpenses.size} ${if (filteredExpenses.size == 1) "expense" else "expenses"}",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -87,7 +87,19 @@ import com.example.domain.OfflineProductLibrary
 import com.example.domain.StarterProductTemplate
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
+import com.example.ui.components.CropPreset
+import com.example.ui.components.ImageCropperDialog
 import com.example.ui.components.IndianStatePicker
+import com.example.ui.components.TypedSignatureGeneratorSheet
+import com.example.ui.components.TypedSignaturePreviewBox
+import com.example.ui.components.TypedSignatureStyle
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import android.graphics.BitmapFactory
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
@@ -149,6 +161,7 @@ fun BusinessSetupScreen(
   ) -> Unit)? = null,
   onJoinByCode: ((code: String, onJoined: () -> Unit) -> Unit)? = null,
   onLookupGstin: ((String, (Result<GstinLookupResult>) -> Unit) -> Unit)? = null,
+  onSaveTypedSignatureSetup: ((text: String, styleId: String, colorHex: String) -> Unit)? = null,
   snackbarHost: @Composable () -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -192,24 +205,62 @@ fun BusinessSetupScreen(
   }
   var logoPath by remember(existingBusiness) { mutableStateOf(existingBusiness?.logoPath.orEmpty()) }
   var signaturePath by remember(existingBusiness) { mutableStateOf(existingBusiness?.signaturePath.orEmpty()) }
+  val initInvExt = remember(existingBusiness) {
+    BusinessConfigCodec.parseInvoiceConfig(existingBusiness?.invoiceSettingsJson.orEmpty())
+  }
+  var signatureMode by remember(existingBusiness) { mutableStateOf(initInvExt.signatureMode) }
+  var typedSigText by remember(existingBusiness) { mutableStateOf(initInvExt.typedSignatureText) }
+  var typedSigStyle by remember(existingBusiness) { mutableStateOf(initInvExt.typedSignatureStyle.ifBlank { TypedSignatureStyle.CLASSIC_SCRIPT.id }) }
+  var typedSigColorHex by remember(existingBusiness) { mutableStateOf(initInvExt.typedSignatureColorHex.ifBlank { "#0F172A" }) }
   var showSignaturePad by remember { mutableStateOf(false) }
+  var showTypedSigSheet by remember { mutableStateOf(false) }
   var isLookingUpGstin by remember { mutableStateOf(false) }
   var gstinLookupStatus by remember { mutableStateOf<String?>(null) }
+  var gstinLookupFailed by remember { mutableStateOf(false) }
+  var pendingLogoCropUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingSigCropUri by remember { mutableStateOf<Uri?>(null) }
+  var mediaErrorMessage by remember { mutableStateOf<String?>(null) }
   var showValidationError by remember { mutableStateOf(false) }
   var showJoinDialog by remember { mutableStateOf(false) }
   var joinCodeInput by remember { mutableStateOf("") }
 
   val logoPicker =
     rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-      if (uri != null) {
-        val dir = File(context.filesDir, "branding").apply { mkdirs() }
-        val out = File(dir, "logo_draft_${existingBusiness?.id ?: "new"}.png")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-          FileOutputStream(out).use { output -> input.copyTo(output) }
-        }
-        logoPath = out.absolutePath
-      }
+      if (uri != null) pendingLogoCropUri = uri
     }
+
+  val sigImagePicker =
+    rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+      if (uri != null) pendingSigCropUri = uri
+    }
+
+  pendingLogoCropUri?.let { uri ->
+    ImageCropperDialog(
+      title = "Crop Business Logo",
+      sourceUri = uri,
+      filePrefix = "logo_${existingBusiness?.id ?: "new"}",
+      defaultPreset = CropPreset.LOGO,
+      outputMaxWidthPx = 600,
+      onReplaceImage = { pendingLogoCropUri = null; logoPicker.launch("image/*") },
+      onDismiss = { pendingLogoCropUri = null },
+      onCroppedSaved = { path -> logoPath = path; mediaErrorMessage = null; pendingLogoCropUri = null },
+      onError = { err -> mediaErrorMessage = err },
+    )
+  }
+
+  pendingSigCropUri?.let { uri ->
+    ImageCropperDialog(
+      title = "Crop Signature",
+      sourceUri = uri,
+      filePrefix = "sig_${existingBusiness?.id ?: "new"}",
+      defaultPreset = CropPreset.SIGNATURE,
+      outputMaxWidthPx = 800,
+      onReplaceImage = { pendingSigCropUri = null; sigImagePicker.launch("image/*") },
+      onDismiss = { pendingSigCropUri = null },
+      onCroppedSaved = { path -> signaturePath = path; signatureMode = "IMAGE"; mediaErrorMessage = null; pendingSigCropUri = null },
+      onError = { err -> mediaErrorMessage = err },
+    )
+  }
 
   val gstinInvalid = gstRegistered && gstin.isNotBlank() && !IndianStates.isValidGstin(gstin)
   val emailInvalid = email.isNotBlank() && (!email.contains("@") || !email.contains("."))
@@ -586,7 +637,10 @@ fun BusinessSetupScreen(
                       supportingText = {
                         when {
                           gstinInvalid -> Text("Invalid 15-character GSTIN format")
-                          gstinLookupStatus != null -> Text(gstinLookupStatus!!)
+                          gstinLookupStatus != null -> Text(
+                            gstinLookupStatus!!,
+                            color = if (gstinLookupFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                          )
                           derivedPan.isNotBlank() -> Text("Auto-detected PAN: $derivedPan")
                         }
                       },
@@ -604,33 +658,44 @@ fun BusinessSetupScreen(
                     TextButton(
                       enabled = gstin.length == 15 && !gstinInvalid && !isLookingUpGstin,
                       onClick = {
+                        val checkErr = IndianStates.validateGstinForLookup(gstin)
+                        if (checkErr != null) {
+                          gstinLookupFailed = true
+                          gstinLookupStatus = checkErr
+                          return@TextButton
+                        }
                         isLookingUpGstin = true
+                        gstinLookupFailed = false
                         gstinLookupStatus = strings.fetchingGstinLabel
                         val handler: (Result<GstinLookupResult>) -> Unit = { res ->
                           isLookingUpGstin = false
                           res.fold(
                             onSuccess = { info ->
+                              gstinLookupFailed = false
                               if (info.legalName.isNotBlank()) legalName = info.legalName
                               if (info.tradeName.isNotBlank()) tradeName = info.tradeName
                               if (info.address.isNotBlank()) address = info.address
                               if (info.stateCode.isNotBlank()) stateCode = info.stateCode
                               gstinLookupStatus = "${info.status.ifBlank { "Active" }} • ${info.taxpayerType}".trim(' ', '•')
                             },
-                            onFailure = { e -> gstinLookupStatus = e.message ?: "Lookup failed" },
+                            onFailure = { e ->
+                              gstinLookupFailed = true
+                              gstinLookupStatus = e.message ?: "Lookup failed. Tap Retry or fill manually."
+                            },
                           )
                         }
                         if (onLookupGstin != null) {
                           onLookupGstin(gstin, handler)
                         } else {
-                          scope.launch { handler(FreePublicApis.lookupGstin(gstin)) }
+                          scope.launch { handler(FreePublicApis.lookupGstin(gstin, forceRefresh = gstinLookupFailed)) }
                         }
                       },
                       modifier = Modifier.testTag("verify_business_gstin_btn"),
                     ) {
                       if (isLookingUpGstin) {
-                        CircularProgressIndicator(modifier = Modifier.height(18.dp))
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                       } else {
-                        Text(strings.verifyGstinLabel)
+                        Text(if (gstinLookupFailed) "Retry" else strings.verifyGstinLabel, maxLines = 1, softWrap = false)
                       }
                     }
                   }
@@ -817,22 +882,77 @@ fun BusinessSetupScreen(
                 )
 
                 Text("Business Logo & Signature (Optional)", style = MaterialTheme.typography.titleSmall)
+                mediaErrorMessage?.let { err ->
+                  Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                val setupLogoBmp = remember(logoPath) {
+                  if (logoPath.isNotBlank() && File(logoPath).exists()) BitmapFactory.decodeFile(logoPath) else null
+                }
+                val setupSigBmp = remember(signaturePath) {
+                  if (signaturePath.isNotBlank() && File(signaturePath).exists()) BitmapFactory.decodeFile(signaturePath) else null
+                }
+                val showTypedSetup =
+                  (signatureMode.equals("TYPED", ignoreCase = true) && typedSigText.isNotBlank()) ||
+                    (setupSigBmp == null && typedSigText.isNotBlank())
+                if (setupLogoBmp != null || showTypedSetup || setupSigBmp != null) {
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (setupLogoBmp != null) {
+                      Surface(color = Color.White, shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).height(64.dp)) {
+                        Image(bitmap = setupLogoBmp.asImageBitmap(), contentDescription = "Logo preview", contentScale = ContentScale.Fit, modifier = Modifier.padding(6.dp))
+                      }
+                    }
+                    if (showTypedSetup) {
+                      TypedSignaturePreviewBox(
+                        text = typedSigText,
+                        styleId = typedSigStyle,
+                        colorHex = typedSigColorHex,
+                        modifier = Modifier.weight(1f).height(64.dp).testTag("setup_typed_sig_preview"),
+                      )
+                    } else if (setupSigBmp != null) {
+                      Surface(color = Color.White, shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).height(64.dp)) {
+                        Image(bitmap = setupSigBmp.asImageBitmap(), contentDescription = "Signature preview", contentScale = ContentScale.Fit, modifier = Modifier.padding(6.dp))
+                      }
+                    }
+                  }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                   OutlinedButton(
                     onClick = { logoPicker.launch("image/*") },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f).testTag("setup_pick_logo_btn"),
                   ) {
-                    Icon(Icons.Filled.Image, contentDescription = null)
+                    Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                    Text(if (logoPath.isNotBlank()) "Logo Added" else "Upload Logo")
+                    Text(if (logoPath.isNotBlank()) "Replace Logo" else "Upload Logo", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                   }
                   OutlinedButton(
+                    onClick = { sigImagePicker.launch("image/*") },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).testTag("setup_upload_sig_btn"),
+                  ) {
+                    Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                    Text(if (signaturePath.isNotBlank()) "Replace Sign" else "Upload Sign", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                  }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  OutlinedButton(
                     onClick = { showSignaturePad = true },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f).testTag("setup_draw_sig_btn"),
                   ) {
-                    Icon(Icons.Filled.Draw, contentDescription = null)
+                    Icon(Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                    Text(if (signaturePath.isNotBlank()) "Sign Added" else "Draw Sign")
+                    Text(if (signaturePath.isNotBlank()) "Re-draw" else "Draw Sign", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                  }
+                  OutlinedButton(
+                    onClick = { showTypedSigSheet = true },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).testTag("setup_type_sig_btn"),
+                  ) {
+                    Icon(Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                    Text(if (showTypedSetup) "Edit Typed" else "Type Sign", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                   }
                 }
 
@@ -921,7 +1041,30 @@ fun BusinessSetupScreen(
       onDismiss = { showSignaturePad = false },
       onSaved = { path ->
         signaturePath = path
+        signatureMode = "IMAGE"
         showSignaturePad = false
+      },
+    )
+  }
+
+  if (showTypedSigSheet) {
+    TypedSignatureGeneratorSheet(
+      initialText = typedSigText,
+      initialStyleId = typedSigStyle,
+      initialColorHex = typedSigColorHex,
+      onDismiss = { showTypedSigSheet = false },
+      onSave = { text, styleId, colorHex ->
+        typedSigText = text
+        typedSigStyle = styleId
+        typedSigColorHex = colorHex
+        signatureMode = "TYPED"
+        onSaveTypedSignatureSetup?.invoke(text, styleId, colorHex)
+        showTypedSigSheet = false
+      },
+      onClear = {
+        typedSigText = ""
+        if (signatureMode == "TYPED") signatureMode = if (signaturePath.isNotBlank()) "IMAGE" else ""
+        onSaveTypedSignatureSetup?.invoke("", "", "")
       },
     )
   }

@@ -321,6 +321,7 @@ fun CreateInvoiceScreen(
     extraChargesJson: String,
     customColumnsJson: String,
   ) -> Unit)? = null,
+  onSaveTermsTemplate: ((com.example.domain.TermsTemplateItem) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -419,6 +420,9 @@ fun CreateInvoiceScreen(
   var customFooterText by remember(editingInvoice?.invoice?.id, invExtConfig) {
     mutableStateOf(editExtConfig?.customFooterText ?: invExtConfig.customFooterText)
   }
+  var customFooterImagePath by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.customFooterImagePath ?: invExtConfig.customFooterImagePath)
+  }
   var invSignaturePath by remember(editingInvoice?.invoice?.id, business.signaturePath, invExtConfig) {
     val initial = when {
       editExtConfig?.signatureRemoved == true -> ""
@@ -430,6 +434,28 @@ fun CreateInvoiceScreen(
   }
   var invSignatureRemoved by remember(editingInvoice?.invoice?.id) {
     mutableStateOf(editExtConfig?.signatureRemoved ?: false)
+  }
+  var invSignatureMode by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.signatureMode?.ifBlank { invExtConfig.signatureMode } ?: invExtConfig.signatureMode)
+  }
+  var invTypedSigText by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.typedSignatureText?.ifBlank { invExtConfig.typedSignatureText } ?: invExtConfig.typedSignatureText)
+  }
+  var invTypedSigStyle by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.typedSignatureStyle?.ifBlank { invExtConfig.typedSignatureStyle } ?: invExtConfig.typedSignatureStyle.ifBlank { "classic_script" })
+  }
+  var invTypedSigColorHex by remember(editingInvoice?.invoice?.id, invExtConfig) {
+    mutableStateOf(editExtConfig?.typedSignatureColorHex?.ifBlank { invExtConfig.typedSignatureColorHex } ?: invExtConfig.typedSignatureColorHex.ifBlank { "#0F172A" })
+  }
+  var invTermsTemplateId by remember(editingInvoice?.invoice?.id) {
+    mutableStateOf(editExtConfig?.termsTemplateId.orEmpty())
+  }
+  var invTermsText by remember(editingInvoice?.invoice?.id, voucherType, invExtConfig, business.termsAndConditions) {
+    val existingSnap = editExtConfig?.termsTextOverride
+    mutableStateOf(
+      if (!existingSnap.isNullOrBlank()) existingSnap
+      else BusinessConfigCodec.resolveDefaultTermsText(business.termsAndConditions, invExtConfig, voucherType.code)
+    )
   }
   var invThemeId by remember(editingInvoice?.invoice?.id, business.selectedThemeId) {
     mutableStateOf(editExtConfig?.themeIdOverride?.ifBlank { business.selectedThemeId } ?: business.selectedThemeId)
@@ -696,10 +722,17 @@ fun CreateInvoiceScreen(
       customHeaderImagePath = customHeaderImagePath,
       customFooterEnabled = customFooterEnabled,
       customFooterText = customFooterText,
+      customFooterImagePath = customFooterImagePath,
       signatureImagePathOverride = if (!invSignatureRemoved && invSignaturePath != business.signaturePath) invSignaturePath else "",
       signatureRemoved = invSignatureRemoved,
+      signatureMode = if (!invSignatureRemoved) invSignatureMode else "",
+      typedSignatureText = if (!invSignatureRemoved) invTypedSigText else "",
+      typedSignatureStyle = if (!invSignatureRemoved) invTypedSigStyle else "",
+      typedSignatureColorHex = if (!invSignatureRemoved) invTypedSigColorHex else "",
       themeIdOverride = if (invThemeId != business.selectedThemeId) invThemeId else "",
       themeColorHexOverride = if (invColorHex != business.themeColorHex) invColorHex else "",
+      termsTemplateId = invTermsTemplateId,
+      termsTextOverride = invTermsText.trim(),
     )
     val hasPerInvOverrides =
       invExtConfig.customColumnHeaders.isNotEmpty() ||
@@ -707,8 +740,12 @@ fun CreateInvoiceScreen(
         customFooterEnabled ||
         invSignatureRemoved ||
         perInvoiceConfig.signatureImagePathOverride.isNotBlank() ||
+        invSignatureMode != invExtConfig.signatureMode ||
+        invTypedSigText != invExtConfig.typedSignatureText ||
+        invTypedSigStyle != invExtConfig.typedSignatureStyle.ifBlank { "classic_script" } ||
         perInvoiceConfig.themeIdOverride.isNotBlank() ||
-        perInvoiceConfig.themeColorHexOverride.isNotBlank()
+        perInvoiceConfig.themeColorHexOverride.isNotBlank() ||
+        perInvoiceConfig.termsTextOverride.isNotBlank()
     val encodedColsJson =
       if (!hasPerInvOverrides) ""
       else BusinessConfigCodec.encodeInvoiceConfig(perInvoiceConfig)
@@ -962,7 +999,7 @@ fun CreateInvoiceScreen(
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                "${lines.size} item(s) • Grand Total",
+                "${lines.size} ${if (lines.size == 1) "item" else "items"} • Grand Total",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -1346,16 +1383,18 @@ fun CreateInvoiceScreen(
                             .testTag("pos_quick_item_${cat.name}"),
                       ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(cat.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f))
+                          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(cat.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             if (inCartQtyMilli > 0L) {
-                              Text("×${GstCalculator.formatQty(inCartQtyMilli)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                              Text("×${GstCalculator.formatQty(inCartQtyMilli)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
                             }
                           }
                           Text(
                             "${GstCalculator.formatInr(cat.salePricePaise)} • Stock ${GstCalculator.formatQty(cat.stockQtyMilli)} ${cat.unit}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                           )
                         }
                       }
@@ -1836,7 +1875,7 @@ fun CreateInvoiceScreen(
         val gstComplianceWarnings =
           buildList {
             if (gstInvoice && calculation.lines.any { it.hsnSac.isBlank() }) {
-              add("HSN/SAC missing on item(s) — mandatory on GST Tax Invoices (4-digit up to ₹5Cr turnover, 6-digit above ₹5Cr).")
+              add("HSN/SAC missing on items — mandatory on GST Tax Invoices (4-digit up to ₹5Cr turnover, 6-digit above ₹5Cr).")
             }
             if (gstInvoice && calculation.lines.any { it.hsnSac.isNotBlank() && it.hsnSac.length < 4 }) {
               add("Some HSN/SAC codes have fewer than 4 digits — verify before GSTR-1 export.")
@@ -1908,18 +1947,23 @@ fun CreateInvoiceScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f))
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text(
                 if (currencyCode == "INR") "Grand Total" else "Grand Total ($currencyCode)",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
               )
               Text(
                 GstCalculator.formatCurrency(calculation.grandTotalPaise, curSym),
                 style = TabularMoneyLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                softWrap = false,
               )
             }
             if (currencyCode != "INR") {
@@ -1927,6 +1971,37 @@ fun CreateInvoiceScreen(
             }
           }
         }
+
+        // Document-specific Terms & Conditions (immutable snapshot, strictly separated Invoice vs Quotation)
+        com.example.ui.components.DocumentTermsSelectorSection(
+          docType = BusinessConfigCodec.termsDocTypeForVoucher(voucherType.code),
+          templates = invExtConfig.termsTemplates,
+          selectedTemplateId = invTermsTemplateId,
+          termsText = invTermsText,
+          onSelectTemplate = { tpl ->
+            invTermsTemplateId = tpl.id
+            invTermsText = tpl.content
+          },
+          onTermsTextChange = { text ->
+            invTermsText = text
+            if (invTermsTemplateId.isNotBlank()) invTermsTemplateId = ""
+          },
+          onSaveAsNewTemplate = onSaveTermsTemplate?.let { cb ->
+            { title, content ->
+              val docT = BusinessConfigCodec.termsDocTypeForVoucher(voucherType.code)
+              val newTpl = com.example.domain.TermsTemplateItem(
+                id = java.util.UUID.randomUUID().toString().replace("-", "").take(12),
+                docType = docT,
+                title = title,
+                content = content,
+                isDefault = false,
+                updatedAtMs = System.currentTimeMillis(),
+              )
+              cb(newTpl)
+              invTermsTemplateId = newTpl.id
+            }
+          },
+        )
 
         // Optional Invoice Header, Footer, Signature & Theme Preview (Phase 3 & 5)
         InvoiceBrandingCustomizationSection(
@@ -1940,10 +2015,35 @@ fun CreateInvoiceScreen(
           onFooterEnabledChange = { customFooterEnabled = it },
           footerText = customFooterText,
           onFooterTextChange = { customFooterText = it },
+          footerImagePath = customFooterImagePath,
+          onFooterImageChange = { customFooterImagePath = it },
           signaturePath = invSignaturePath,
           onSignaturePathChange = { path ->
             invSignaturePath = path
-            invSignatureRemoved = path.isBlank()
+            if (path.isNotBlank()) {
+              invSignatureRemoved = false
+              invSignatureMode = "IMAGE"
+            } else if (invSignatureMode == "IMAGE" || invTypedSigText.isBlank()) {
+              invSignatureRemoved = true
+            }
+          },
+          signatureMode = if (invSignatureRemoved) "" else invSignatureMode,
+          typedSignatureText = if (invSignatureRemoved) "" else invTypedSigText,
+          typedSignatureStyle = invTypedSigStyle,
+          typedSignatureColorHex = invTypedSigColorHex,
+          onSaveTypedSignature = { text, styleId, colorHex ->
+            invTypedSigText = text
+            invTypedSigStyle = styleId
+            invTypedSigColorHex = colorHex
+            invSignatureMode = "TYPED"
+            invSignatureRemoved = false
+          },
+          onClearTypedSignature = {
+            invTypedSigText = ""
+            if (invSignatureMode == "TYPED") {
+              invSignatureMode = if (invSignaturePath.isNotBlank()) "IMAGE" else ""
+              invSignatureRemoved = invSignaturePath.isBlank()
+            }
           },
           onOpenSignaturePad = { showInvSignaturePad = true },
           onShowMessage = onShowMessage,
@@ -2314,6 +2414,7 @@ fun CreateInvoiceScreen(
       onDismiss = { showInvSignaturePad = false },
       onSaved = { path ->
         invSignaturePath = path
+        invSignatureMode = "IMAGE"
         invSignatureRemoved = false
         showInvSignaturePad = false
       },
@@ -2388,7 +2489,13 @@ fun CreateInvoiceScreen(
         headerImagePathOverride = customHeaderImagePath,
         footerEnabledOverride = customFooterEnabled,
         footerTextOverride = customFooterText,
+        footerImagePathOverride = customFooterImagePath,
         signaturePathOverride = invSignaturePath,
+        signatureModeOverride = if (!invSignatureRemoved) invSignatureMode.ifBlank { null } else null,
+        typedSignatureTextOverride = if (!invSignatureRemoved) invTypedSigText else "",
+        typedSignatureStyleOverride = invTypedSigStyle,
+        typedSignatureColorHexOverride = invTypedSigColorHex,
+        termsOverride = invTermsText,
       ),
       onDismiss = { showThemePreviewSheet = false },
       onSelect = { tid, colorHex ->
@@ -2404,17 +2511,23 @@ fun CreateInvoiceScreen(
 private fun SummaryLine(label: String, value: String) {
   Row(
     modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalAlignment = Alignment.CenterVertically,
   ) {
     Text(
       text = label,
       style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onPrimaryContainer,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
     )
     Text(
       text = value,
       style = TabularMoneyMedium,
       color = MaterialTheme.colorScheme.onPrimaryContainer,
+      maxLines = 1,
+      softWrap = false,
     )
   }
 }
@@ -2568,20 +2681,24 @@ private fun AddInvoiceLineBottomSheet(
             ) {
               Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text(cat.name, style = MaterialTheme.typography.titleSmall)
+                  Text(cat.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                   Text(
                     "Stock: ${GstCalculator.formatQty(cat.stockQtyMilli)} ${cat.unit} • GST ${GstCalculator.formatTaxRate(cat.taxRateBps)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
                 Text(
                   GstCalculator.formatInr(if (isPurchaseVoucher) cat.purchasePricePaise else cat.salePricePaise),
                   style = TabularMoneyMedium,
+                  maxLines = 1,
+                  softWrap = false,
                 )
               }
             }

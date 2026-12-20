@@ -163,6 +163,15 @@ data class BusinessCustomConfig(
   val businessType: String = "Retailer",
 )
 
+data class TermsTemplateItem(
+  val id: String,
+  val docType: String, // "INVOICE" or "QUOTATION"
+  val title: String,
+  val content: String,
+  val isDefault: Boolean = false,
+  val updatedAtMs: Long = System.currentTimeMillis(),
+)
+
 data class InvoiceExtendedConfig(
   val customColumnHeaders: List<String> = emptyList(),
   val invoiceCopyLabel: String = "Original for Recipient",
@@ -173,10 +182,18 @@ data class InvoiceExtendedConfig(
   val customHeaderImagePath: String = "",
   val customFooterEnabled: Boolean = false,
   val customFooterText: String = "",
+  val customFooterImagePath: String = "",
   val signatureImagePathOverride: String = "",
   val signatureRemoved: Boolean = false,
+  val signatureMode: String = "",
+  val typedSignatureText: String = "",
+  val typedSignatureStyle: String = "",
+  val typedSignatureColorHex: String = "",
   val themeIdOverride: String = "",
   val themeColorHexOverride: String = "",
+  val termsTemplates: List<TermsTemplateItem> = emptyList(),
+  val termsTemplateId: String = "",
+  val termsTextOverride: String = "",
 )
 
 object BusinessConfigCodec {
@@ -235,6 +252,27 @@ object BusinessConfigCodec {
           if (v.isNotEmpty()) cols += v
         }
       }
+      val tTemplates = mutableListOf<TermsTemplateItem>()
+      val tArr = obj.optJSONArray("termsTemplates")
+      if (tArr != null) {
+        for (i in 0 until tArr.length()) {
+          val o = tArr.optJSONObject(i) ?: continue
+          val id = o.optString("id").trim()
+          val title = o.optString("title").trim()
+          val content = o.optString("content").trim()
+          val docType = if (o.optString("docType").equals("QUOTATION", ignoreCase = true)) "QUOTATION" else "INVOICE"
+          if (id.isNotEmpty() && title.isNotEmpty() && content.isNotEmpty()) {
+            tTemplates += TermsTemplateItem(
+              id = id,
+              docType = docType,
+              title = title,
+              content = content,
+              isDefault = o.optBoolean("isDefault", false),
+              updatedAtMs = o.optLong("updatedAtMs", 0L),
+            )
+          }
+        }
+      }
       InvoiceExtendedConfig(
         customColumnHeaders = cols.take(3),
         invoiceCopyLabel = obj.optString("invoiceCopyLabel", "Original for Recipient").ifBlank { "Original for Recipient" },
@@ -245,10 +283,18 @@ object BusinessConfigCodec {
         customHeaderImagePath = obj.optString("customHeaderImagePath", ""),
         customFooterEnabled = obj.optBoolean("customFooterEnabled", false),
         customFooterText = obj.optString("customFooterText", ""),
+        customFooterImagePath = obj.optString("customFooterImagePath", ""),
         signatureImagePathOverride = obj.optString("signatureImagePathOverride", ""),
         signatureRemoved = obj.optBoolean("signatureRemoved", false),
+        signatureMode = obj.optString("signatureMode", ""),
+        typedSignatureText = obj.optString("typedSignatureText", ""),
+        typedSignatureStyle = obj.optString("typedSignatureStyle", ""),
+        typedSignatureColorHex = obj.optString("typedSignatureColorHex", ""),
         themeIdOverride = obj.optString("themeIdOverride", ""),
         themeColorHexOverride = obj.optString("themeColorHexOverride", ""),
+        termsTemplates = tTemplates.take(10),
+        termsTemplateId = obj.optString("termsTemplateId", ""),
+        termsTextOverride = obj.optString("termsTextOverride", ""),
       )
     }.getOrDefault(InvoiceExtendedConfig())
   }
@@ -264,11 +310,56 @@ object BusinessConfigCodec {
       if (cfg.customHeaderImagePath.isNotBlank()) put("customHeaderImagePath", cfg.customHeaderImagePath)
       if (cfg.customFooterEnabled) put("customFooterEnabled", true)
       if (cfg.customFooterText.isNotBlank()) put("customFooterText", cfg.customFooterText.trim().take(240))
+      if (cfg.customFooterImagePath.isNotBlank()) put("customFooterImagePath", cfg.customFooterImagePath)
       if (cfg.signatureImagePathOverride.isNotBlank()) put("signatureImagePathOverride", cfg.signatureImagePathOverride)
       if (cfg.signatureRemoved) put("signatureRemoved", true)
+      if (cfg.signatureMode.isNotBlank()) put("signatureMode", cfg.signatureMode)
+      if (cfg.typedSignatureText.isNotBlank()) put("typedSignatureText", cfg.typedSignatureText.trim().take(64))
+      if (cfg.typedSignatureStyle.isNotBlank()) put("typedSignatureStyle", cfg.typedSignatureStyle)
+      if (cfg.typedSignatureColorHex.isNotBlank()) put("typedSignatureColorHex", cfg.typedSignatureColorHex)
       if (cfg.themeIdOverride.isNotBlank()) put("themeIdOverride", cfg.themeIdOverride)
       if (cfg.themeColorHexOverride.isNotBlank()) put("themeColorHexOverride", cfg.themeColorHexOverride)
+      if (cfg.termsTemplates.isNotEmpty()) {
+        val arr = org.json.JSONArray()
+        cfg.termsTemplates.take(10).forEach { tpl ->
+          val cleanDocType = if (tpl.docType.equals("QUOTATION", ignoreCase = true)) "QUOTATION" else "INVOICE"
+          arr.put(org.json.JSONObject().apply {
+            put("id", tpl.id.take(40))
+            put("docType", cleanDocType)
+            put("title", tpl.title.trim().take(60))
+            put("content", tpl.content.trim().take(600))
+            if (tpl.isDefault) put("isDefault", true)
+            if (tpl.updatedAtMs > 0L) put("updatedAtMs", tpl.updatedAtMs)
+          })
+        }
+        put("termsTemplates", arr)
+      }
+      if (cfg.termsTemplateId.isNotBlank()) put("termsTemplateId", cfg.termsTemplateId.take(40))
+      if (cfg.termsTextOverride.isNotBlank()) put("termsTextOverride", cfg.termsTextOverride.trim().take(1200))
     }.toString()
+
+  /**
+   * Resolves the Terms & Conditions category strictly separated between QUOTATION and INVOICE.
+   * Quotations do NOT automatically inherit Invoice terms.
+   */
+  fun termsDocTypeForVoucher(voucherTypeCode: String?): String =
+    when (VoucherType.fromCode(voucherTypeCode)) {
+      VoucherType.QUOTATION, VoucherType.PROFORMA -> "QUOTATION"
+      else -> "INVOICE"
+    }
+
+  fun resolveDefaultTermsText(
+    businessTerms: String,
+    bizConfig: InvoiceExtendedConfig,
+    voucherTypeCode: String?,
+  ): String {
+    val docType = termsDocTypeForVoucher(voucherTypeCode)
+    val matching = bizConfig.termsTemplates.filter { it.docType.equals(docType, ignoreCase = true) }
+    val explicitDefault = matching.firstOrNull { it.isDefault }?.content
+    if (!explicitDefault.isNullOrBlank()) return explicitDefault
+    // Only fall back to legacy business.termsAndConditions for INVOICE documents (never leak invoice terms onto quotations)
+    return if (docType == "INVOICE") businessTerms else ""
+  }
 
   fun parseExtraCharges(json: String): List<NamedChargeItem> {
     if (json.isBlank()) return emptyList()

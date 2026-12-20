@@ -1572,6 +1572,114 @@ interface LekhaDao {
     }
   }
 
+  @Query("DELETE FROM invoice_lines WHERE invoiceId IN (SELECT id FROM invoices WHERE businessId = :businessId)")
+  suspend fun hardDeleteInvoiceLinesForBusiness(businessId: String)
+
+  @Query("DELETE FROM invoices WHERE businessId = :businessId")
+  suspend fun hardDeleteInvoicesForBusiness(businessId: String)
+
+  @Query("DELETE FROM payments WHERE businessId = :businessId")
+  suspend fun hardDeletePaymentsForBusiness(businessId: String)
+
+  @Query("DELETE FROM expense_lines WHERE businessId = :businessId")
+  suspend fun hardDeleteExpenseLinesForBusiness(businessId: String)
+
+  @Query("DELETE FROM expenses WHERE businessId = :businessId")
+  suspend fun hardDeleteExpensesForBusiness(businessId: String)
+
+  @Query("DELETE FROM cash_bank_txns WHERE businessId = :businessId")
+  suspend fun hardDeleteCashBankTxnsForBusiness(businessId: String)
+
+  @Query("DELETE FROM bank_accounts WHERE businessId = :businessId")
+  suspend fun hardDeleteBankAccountsForBusiness(businessId: String)
+
+  @Query("DELETE FROM item_godown_stock WHERE businessId = :businessId")
+  suspend fun hardDeleteGodownStockForBusiness(businessId: String)
+
+  @Query("DELETE FROM stock_movements WHERE businessId = :businessId")
+  suspend fun hardDeleteStockMovementsForBusiness(businessId: String)
+
+  @Query("DELETE FROM item_serials WHERE businessId = :businessId")
+  suspend fun hardDeleteItemSerialsForBusiness(businessId: String)
+
+  @Query("DELETE FROM item_batches WHERE businessId = :businessId")
+  suspend fun hardDeleteItemBatchesForBusiness(businessId: String)
+
+  @Query("DELETE FROM item_variants WHERE businessId = :businessId")
+  suspend fun hardDeleteItemVariantsForBusiness(businessId: String)
+
+  @Query("DELETE FROM party_item_prices WHERE businessId = :businessId")
+  suspend fun hardDeletePartyItemPricesForBusiness(businessId: String)
+
+  @Query("DELETE FROM party_addresses WHERE businessId = :businessId")
+  suspend fun hardDeletePartyAddressesForBusiness(businessId: String)
+
+  @Query("DELETE FROM party_reminders WHERE businessId = :businessId")
+  suspend fun hardDeletePartyRemindersForBusiness(businessId: String)
+
+  @Query("DELETE FROM parties WHERE businessId = :businessId")
+  suspend fun hardDeletePartiesForBusiness(businessId: String)
+
+  @Query("DELETE FROM items WHERE businessId = :businessId")
+  suspend fun hardDeleteItemsForBusiness(businessId: String)
+
+  @Query("DELETE FROM categories WHERE businessId = :businessId")
+  suspend fun hardDeleteCategoriesForBusiness(businessId: String)
+
+  @Query("DELETE FROM godowns WHERE businessId = :businessId")
+  suspend fun hardDeleteGodownsForBusiness(businessId: String)
+
+  @Query("DELETE FROM voucher_sequences WHERE businessId = :businessId")
+  suspend fun hardDeleteVoucherSequencesForBusiness(businessId: String)
+
+  @Query("DELETE FROM recurring_templates WHERE businessId = :businessId")
+  suspend fun hardDeleteRecurringTemplatesForBusiness(businessId: String)
+
+  @Query("DELETE FROM staff_attendance WHERE businessId = :businessId")
+  suspend fun hardDeleteStaffAttendanceForBusiness(businessId: String)
+
+  @Query("DELETE FROM staff_salary_payments WHERE businessId = :businessId")
+  suspend fun hardDeleteStaffSalaryPaymentsForBusiness(businessId: String)
+
+  @Query("DELETE FROM staff_members WHERE businessId = :businessId")
+  suspend fun hardDeleteStaffMembersForBusiness(businessId: String)
+
+  @Query("DELETE FROM audit_logs WHERE businessId = :businessId")
+  suspend fun hardDeleteAuditLogsForBusiness(businessId: String)
+
+  @Query("DELETE FROM businesses WHERE id = :businessId")
+  suspend fun hardDeleteBusinessRow(businessId: String)
+
+  @Transaction
+  suspend fun deleteBusinessPermanentlyAtomically(businessId: String) {
+    hardDeleteInvoiceLinesForBusiness(businessId)
+    hardDeleteInvoicesForBusiness(businessId)
+    hardDeletePaymentsForBusiness(businessId)
+    hardDeleteExpenseLinesForBusiness(businessId)
+    hardDeleteExpensesForBusiness(businessId)
+    hardDeleteCashBankTxnsForBusiness(businessId)
+    hardDeleteBankAccountsForBusiness(businessId)
+    hardDeleteGodownStockForBusiness(businessId)
+    hardDeleteStockMovementsForBusiness(businessId)
+    hardDeleteItemSerialsForBusiness(businessId)
+    hardDeleteItemBatchesForBusiness(businessId)
+    hardDeleteItemVariantsForBusiness(businessId)
+    hardDeletePartyItemPricesForBusiness(businessId)
+    hardDeletePartyAddressesForBusiness(businessId)
+    hardDeletePartyRemindersForBusiness(businessId)
+    hardDeletePartiesForBusiness(businessId)
+    hardDeleteItemsForBusiness(businessId)
+    hardDeleteCategoriesForBusiness(businessId)
+    hardDeleteGodownsForBusiness(businessId)
+    hardDeleteVoucherSequencesForBusiness(businessId)
+    hardDeleteRecurringTemplatesForBusiness(businessId)
+    hardDeleteStaffAttendanceForBusiness(businessId)
+    hardDeleteStaffSalaryPaymentsForBusiness(businessId)
+    hardDeleteStaffMembersForBusiness(businessId)
+    hardDeleteAuditLogsForBusiness(businessId)
+    hardDeleteBusinessRow(businessId)
+  }
+
   @Transaction
   suspend fun upsertRemoteInvoice(invoice: InvoiceEntity, lines: List<InvoiceLineEntity>) {
     upsertInvoice(invoice)

@@ -174,103 +174,116 @@ fun DashboardScreen(
     modifier = Modifier.fillMaxSize(),
     contentPadding =
       PaddingValues(
-        top = contentPadding.calculateTopPadding() + 12.dp,
+        top = contentPadding.calculateTopPadding() + 8.dp,
         bottom = contentPadding.calculateBottomPadding() + 92.dp,
         start = 16.dp,
         end = 16.dp,
       ),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    // Top Header Row
+    // Top Header Row — business switcher + actions + compact sync status pill (never wraps vertically)
     item {
-      Row(
+      Column(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Box {
-          Surface(
-            onClick = { switcherExpanded = true },
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.testTag("business_switcher_button"),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(modifier = Modifier.weight(1f)) {
+            Surface(
+              onClick = { switcherExpanded = true },
+              shape = RoundedCornerShape(14.dp),
+              color = MaterialTheme.colorScheme.surface,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth().testTag("business_switcher_button"),
             ) {
-              Icon(
-                Icons.Filled.Storefront,
-                contentDescription = "Switch business",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-              )
-              Column {
-                Text(
-                  text = activeBusiness.legalName,
-                  style = MaterialTheme.typography.titleMedium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+              ) {
+                Icon(
+                  Icons.Filled.Storefront,
+                  contentDescription = "Switch business",
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(20.dp),
                 )
-                Text(
-                  text =
-                    if (activeBusiness.gstin.isNotBlank()) "GSTIN: ${activeBusiness.gstin}"
-                    else "${activeBusiness.stateName} (${activeBusiness.stateCode})",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = activeBusiness.legalName,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text =
+                      if (activeBusiness.gstin.isNotBlank()) "GSTIN: ${activeBusiness.gstin}"
+                      else "${activeBusiness.stateName} (${activeBusiness.stateCode})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
               }
             }
-          }
-          DropdownMenu(
-            expanded = switcherExpanded,
-            onDismissRequest = { switcherExpanded = false },
-          ) {
-            businesses.forEach { biz ->
+            DropdownMenu(
+              expanded = switcherExpanded,
+              onDismissRequest = { switcherExpanded = false },
+            ) {
+              businesses.forEach { biz ->
+                DropdownMenuItem(
+                  text = { Text(biz.legalName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                  onClick = {
+                    onSelectBusiness(biz.id)
+                    switcherExpanded = false
+                  },
+                )
+              }
               DropdownMenuItem(
-                text = { Text(biz.legalName) },
+                text = { Text("+ Add Another Business") },
                 onClick = {
-                  onSelectBusiness(biz.id)
                   switcherExpanded = false
+                  onAddNewBusiness()
                 },
               )
             }
-            DropdownMenuItem(
-              text = { Text("+ Add Another Business") },
-              onClick = {
-                switcherExpanded = false
-                onAddNewBusiness()
-              },
-            )
           }
-        }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-          IconButton(
-            onClick = {
-              tourStep = 0
-              showQuickTour = true
-            },
-            modifier = Modifier.testTag("dashboard_quick_tour_btn"),
-          ) {
-            Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = strings.quickTourLabel)
-          }
-          val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount
-          IconButton(
-            onClick = { showAlertsDialog = true },
-            modifier = Modifier.testTag("dashboard_alerts_bell_btn"),
-          ) {
-            if (totalAlerts > 0) {
-              BadgedBox(badge = { Badge { Text(totalAlerts.toString()) } }) {
-                Icon(Icons.Filled.Notifications, contentDescription = "Alerts ($totalAlerts)")
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+              onClick = {
+                tourStep = 0
+                showQuickTour = true
+              },
+              modifier = Modifier.size(40.dp).testTag("dashboard_quick_tour_btn"),
+            ) {
+              Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = strings.quickTourLabel)
+            }
+            val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount
+            IconButton(
+              onClick = { showAlertsDialog = true },
+              modifier = Modifier.size(40.dp).testTag("dashboard_alerts_bell_btn"),
+            ) {
+              if (totalAlerts > 0) {
+                BadgedBox(badge = { Badge { Text(totalAlerts.toString()) } }) {
+                  Icon(Icons.Filled.Notifications, contentDescription = "Alerts ($totalAlerts)")
+                }
+              } else {
+                Icon(Icons.Filled.Notifications, contentDescription = "Alerts")
               }
-            } else {
-              Icon(Icons.Filled.Notifications, contentDescription = "Alerts")
             }
           }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.End,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           SyncStatusBadge(
             syncState = syncState,
             pendingCount = metrics.pendingSyncCount,
@@ -336,27 +349,32 @@ fun DashboardScreen(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
       ) {
         Column(
-          modifier = Modifier.padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+          modifier = Modifier.padding(12.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Top,
           ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
               Text(
                 strings.monthSales,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
               Text(
                 text = GstCalculator.formatInr(metrics.monthSalesPaise),
                 style = TabularMoneyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
               )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
               Surface(
                 color = ledgerColors.gstContainer,
                 shape = RoundedCornerShape(10.dp),
@@ -366,11 +384,15 @@ fun DashboardScreen(
                     "GST Output",
                     style = MaterialTheme.typography.labelSmall,
                     color = ledgerColors.onGstContainer,
+                    maxLines = 1,
+                    softWrap = false,
                   )
                   Text(
                     GstCalculator.formatInr(metrics.monthGstPaise),
                     style = TabularMoneyMedium,
                     color = ledgerColors.onGstContainer,
+                    maxLines = 1,
+                    softWrap = false,
                   )
                 }
               }
@@ -452,13 +474,13 @@ fun DashboardScreen(
               tint = ledgerColors.onPayContainer,
             )
             Text(
-              text = "$overdueCount ${strings.overdueBillsLabel.lowercase()} invoice(s) past due date",
+              text = "$overdueCount ${strings.overdueBillsLabel.lowercase()} ${if (overdueCount == 1) "invoice" else "invoices"} past due date",
               style = MaterialTheme.typography.titleSmall,
               color = ledgerColors.onPayContainer,
               modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onOpenReports) {
-              Text("Ageing")
+              Text("Ageing", maxLines = 1, softWrap = false)
             }
           }
         }
@@ -485,9 +507,10 @@ fun DashboardScreen(
               tint = ledgerColors.onGstContainer,
             )
             Text(
-              text = "${metrics.lowStockCount} item(s) at or below low-stock threshold",
+              text = "${metrics.lowStockCount} ${if (metrics.lowStockCount == 1) "item" else "items"} at or below low-stock threshold",
               style = MaterialTheme.typography.titleSmall,
               color = ledgerColors.onGstContainer,
+              modifier = Modifier.weight(1f),
             )
           }
         }
@@ -587,9 +610,9 @@ fun DashboardScreen(
               horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-              Column {
-                Text(strings.cashAndBank, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(GstCalculator.formatInr(metrics.cashAndBankPaise), style = TabularMoneyMedium, maxLines = 1)
+              Column(modifier = Modifier.weight(1f)) {
+                Text(strings.cashAndBank, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(GstCalculator.formatInr(metrics.cashAndBankPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
             }
           }
@@ -606,9 +629,9 @@ fun DashboardScreen(
               horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               Icon(Icons.Filled.Receipt, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
-              Column {
-                Text(strings.expenses, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(GstCalculator.formatInr(metrics.monthExpensesPaise), style = TabularMoneyMedium, maxLines = 1)
+              Column(modifier = Modifier.weight(1f)) {
+                Text(strings.expenses, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(GstCalculator.formatInr(metrics.monthExpensesPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
             }
           }
@@ -660,12 +683,18 @@ fun DashboardScreen(
           Column(modifier = Modifier.padding(14.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Text(inv.partyName, style = MaterialTheme.typography.titleMedium)
+                  Text(
+                    inv.partyName,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                  )
                   if (isOverdue) {
                     StatusPill(
                       text = strings.overdueBillsLabel,
@@ -679,12 +708,16 @@ fun DashboardScreen(
                   "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))}",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
               Column(horizontalAlignment = Alignment.End) {
                 Text(
                   GstCalculator.formatInr(inv.grandTotalPaise),
                   style = TabularMoneyMedium,
+                  maxLines = 1,
+                  softWrap = false,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 InvoiceStatusPill(inv.status)
@@ -744,25 +777,25 @@ fun DashboardScreen(
             Text("All caught up — zero overdue bills, due cheques, reminders, or low-stock alerts.", style = MaterialTheme.typography.bodyMedium)
           } else {
             if (overdueCount > 0) {
-              Text("• $overdueCount bill(s) past due date", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.pay)
+              Text("• $overdueCount ${if (overdueCount == 1) "bill" else "bills"} past due date", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.pay)
               TextButton(onClick = { showAlertsDialog = false; onOpenReports() }) {
                 Text("Open Party Ageing ->")
               }
             }
             if (metrics.lowStockCount > 0) {
-              Text("• ${metrics.lowStockCount} item(s) at or below low-stock alert", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.gstBadge)
+              Text("• ${metrics.lowStockCount} ${if (metrics.lowStockCount == 1) "item" else "items"} at or below low-stock alert", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.gstBadge)
               TextButton(onClick = { showAlertsDialog = false; onOpenLowStockItems() }) {
                 Text("View Low Stock Items ->")
               }
             }
             if (dueChequesTodayCount > 0) {
-              Text("• $dueChequesTodayCount pending cheque(s) due today or earlier", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+              Text("• $dueChequesTodayCount pending ${if (dueChequesTodayCount == 1) "cheque" else "cheques"} due today or earlier", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
               TextButton(onClick = { showAlertsDialog = false; onOpenCashBank() }) {
                 Text("Open Cheque Tracker ->")
               }
             }
             if (dueRemindersCount > 0) {
-              Text("• $dueRemindersCount party follow-up reminder(s) due", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+              Text("• $dueRemindersCount party follow-up ${if (dueRemindersCount == 1) "reminder" else "reminders"} due", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
               TextButton(onClick = { showAlertsDialog = false; onOpenPartiesFiltered("ALL") }) {
                 Text("Open Party Follow-ups ->")
               }
@@ -842,14 +875,17 @@ private fun PolarityMetricCard(
           text = label,
           style = MaterialTheme.typography.labelLarge,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
-      Spacer(modifier = Modifier.height(10.dp))
+      Spacer(modifier = Modifier.height(6.dp))
       Text(
         text = amount,
         style = TabularMoneyLarge.copy(fontWeight = FontWeight.Bold),
         color = accentColor,
         maxLines = 1,
+        softWrap = false,
         overflow = TextOverflow.Ellipsis,
       )
     }
@@ -863,8 +899,8 @@ private fun SevenDaySalesChart(
   trackColor: Color,
 ) {
   val maxVal = (points.maxOfOrNull { it.totalPaise } ?: 0L).coerceAtLeast(1L)
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Canvas(modifier = Modifier.fillMaxWidth().height(72.dp)) {
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Canvas(modifier = Modifier.fillMaxWidth().height(54.dp)) {
       if (points.isEmpty()) return@Canvas
       val count = points.size
       val slotWidth = size.width / count

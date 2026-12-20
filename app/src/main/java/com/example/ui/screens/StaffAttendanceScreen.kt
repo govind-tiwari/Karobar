@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
@@ -211,17 +212,19 @@ fun StaffAttendanceScreen(
                   Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                       modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
                       verticalAlignment = Alignment.CenterVertically,
                     ) {
-                      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                      Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PartyAvatarBadge(name = member.name, size = 32.dp)
-                        Column {
-                          Text(member.name, style = MaterialTheme.typography.titleMedium)
+                        Column(modifier = Modifier.weight(1f)) {
+                          Text(member.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                           Text(
                             "${member.role} • ${GstCalculator.formatInr(member.dailyRatePaise)}/day",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                           )
                         }
                       }
@@ -326,21 +329,25 @@ fun StaffAttendanceScreen(
                 val member = activeStaff.first { it.id == p.staffId }
                 FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
                   Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                      Column {
-                        Text(p.staffName, style = MaterialTheme.typography.titleMedium)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(p.staffName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                           "P+WO: ${p.effectivePresentDays}d • PL: ${p.paidLeaveDays}d • A: ${p.absentDays}d",
                           style = MaterialTheme.typography.bodySmall,
                           color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
                         )
                       }
                       Column(horizontalAlignment = Alignment.End) {
-                        Text("Net Due", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Net Due", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         Text(
                           GstCalculator.formatInr(p.netBalanceDuePaise),
                           style = TabularMoneyMedium,
                           color = if (p.netBalanceDuePaise > 0L) ledgerColors.pay else ledgerColors.collect,
+                          maxLines = 1,
+                          softWrap = false,
                         )
                       }
                     }
@@ -357,13 +364,13 @@ fun StaffAttendanceScreen(
                       ) {
                         Icon(Icons.Filled.Payments, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.paySalaryLabel)
+                        Text(strings.paySalaryLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                       }
                       OutlinedButton(
                         onClick = { salaryTarget = member to "ADVANCE" },
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f),
-                      ) { Text(strings.advanceBonusLabel) }
+                      ) { Text(strings.advanceBonusLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                       if (business != null) {
                         IconButton(onClick = {
                           InvoicePdfGenerator.generateAndSharePayslipPdf(
@@ -402,12 +409,12 @@ fun StaffAttendanceScreen(
                   onClick = { rateTarget = member },
                   modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
                 ) {
-                  Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                      Text(member.name, style = MaterialTheme.typography.titleSmall)
-                      Text("${member.role} • Cycle: ${member.salaryCycle}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(member.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                      Text("${member.role} • Cycle: ${member.salaryCycle}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text("${GstCalculator.formatInr(member.dailyRatePaise)}/day", style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("${GstCalculator.formatInr(member.dailyRatePaise)}/day", style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
                   }
                 }
               }
@@ -416,10 +423,10 @@ fun StaffAttendanceScreen(
               }
               items(salaryPayments.take(30), key = { it.id }) { entry ->
                 FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-                  Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                      Text("${entry.staffName} • ${entry.entryType}", style = MaterialTheme.typography.titleSmall)
-                      Text("${entry.monthKey} • ${entry.paymentMode}${if (entry.notes.isNotBlank()) " • ${entry.notes}" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text("${entry.staffName} • ${entry.entryType}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                      Text("${entry.monthKey} • ${entry.paymentMode}${if (entry.notes.isNotBlank()) " • ${entry.notes}" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     StatusPill(
                       text = GstCalculator.formatInr(entry.amountPaise),

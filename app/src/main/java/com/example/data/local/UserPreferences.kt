@@ -39,7 +39,7 @@ class UserPreferences(context: Context) {
   }
 
   val themeMode: Flow<String> =
-    appContext.dataStore.data.map { prefs -> prefs[themeModeKey] ?: "SYSTEM" }
+    appContext.dataStore.data.map { prefs -> prefs[themeModeKey] ?: "LIGHT" }
 
   suspend fun setThemeMode(mode: String) {
     appContext.dataStore.edit { prefs -> prefs[themeModeKey] = mode }

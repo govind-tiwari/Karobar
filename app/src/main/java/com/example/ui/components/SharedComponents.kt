@@ -77,6 +77,80 @@ import com.example.ui.SyncUiState
 import com.example.ui.theme.LocalLedgerColors
 
 @Composable
+fun LedgerAmountText(
+  text: String,
+  modifier: Modifier = Modifier,
+  color: Color = MaterialTheme.colorScheme.onSurface,
+  style: androidx.compose.ui.text.TextStyle = com.example.ui.theme.TabularMoneyMedium,
+) {
+  Text(
+    text = text,
+    style = style,
+    color = color,
+    maxLines = 1,
+    softWrap = false,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier,
+  )
+}
+
+@Composable
+fun LedgerMetricCardRow(
+  title: String,
+  subtitle: String,
+  amountText: String,
+  modifier: Modifier = Modifier,
+  amountColor: Color = MaterialTheme.colorScheme.onSurface,
+  amountSubtitle: String? = null,
+  onClick: (() -> Unit)? = null,
+) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    shape = RoundedCornerShape(12.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = modifier
+      .fillMaxWidth()
+      .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleSmall,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (subtitle.isNotBlank()) {
+          Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+      Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        LedgerAmountText(text = amountText, color = amountColor)
+        if (!amountSubtitle.isNullOrBlank()) {
+          Text(
+            text = amountSubtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
 fun StatusPill(
   text: String,
   containerColor: Color,
@@ -129,19 +203,25 @@ fun SyncStatusBadge(
     }
   Surface(
     color = tint.copy(alpha = 0.12f),
-    shape = RoundedCornerShape(20.dp),
+    shape = RoundedCornerShape(16.dp),
     modifier = Modifier
-      .minimumInteractiveComponentSize()
       .semantics(mergeDescendants = true) {}
       .clickable(onClick = onClick),
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
       Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-      Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = tint,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }

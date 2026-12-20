@@ -7,11 +7,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -33,6 +35,7 @@ import com.example.domain.PartyLedgerRow
 import com.example.domain.SupplyType
 import com.example.domain.SupportedCurrencies
 import com.example.domain.VoucherType
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -52,7 +55,13 @@ data class InvoiceRenderOptions(
   val headerImagePathOverride: String? = null,
   val footerEnabledOverride: Boolean? = null,
   val footerTextOverride: String? = null,
+  val footerImagePathOverride: String? = null,
   val signaturePathOverride: String? = null,
+  val signatureModeOverride: String? = null,
+  val typedSignatureTextOverride: String? = null,
+  val typedSignatureStyleOverride: String? = null,
+  val typedSignatureColorHexOverride: String? = null,
+  val termsOverride: String? = null,
 )
 
 data class ResolvedInvoiceCustomization(
@@ -61,11 +70,17 @@ data class ResolvedInvoiceCustomization(
   val headerImagePath: String,
   val footerEnabled: Boolean,
   val footerText: String,
+  val footerImagePath: String,
   val showSignature: Boolean,
   val signaturePath: String,
+  val signatureMode: String,
+  val typedSignatureText: String,
+  val typedSignatureStyle: String,
+  val typedSignatureColorHex: String,
   val themeId: String,
   val themeColorHex: String,
   val copyLabel: String,
+  val termsText: String = "",
 )
 
 internal data class PdfLabels(
@@ -88,6 +103,41 @@ internal fun pdfLabelsFor(lang: String): PdfLabels =
     "hig" -> PdfLabels("Item", "Qty", "Rate", "Tax", "Total", "Taxable Subtotal", "Discount", "GRAND TOTAL (INR)", "Paid", "Baaki Balance")
     else -> PdfLabels("Item", "Qty", "Rate", "Tax", "Total", "Taxable Subtotal", "Discount", "GRAND TOTAL (INR)", "Paid", "Balance Due")
   }
+
+internal data class HsnTaxSummaryRow(
+  val hsnSac: String,
+  val taxablePaise: Long,
+  val cgstPaise: Long,
+  val sgstPaise: Long,
+  val igstPaise: Long,
+  val cessPaise: Long,
+) {
+  val totalTaxPaise: Long get() = cgstPaise + sgstPaise + igstPaise + cessPaise
+}
+
+internal data class ThemeStyleSpec(
+  val outerFrame: String, // NONE, SINGLE, ACCENT_BOX, DOUBLE_GOLD
+  val headerVariant: String, // LEFT_STRIPE, FULL_BANNER, MINIMAL, CENTER_CREST, GRID_BOX, COMPACT_A5L, GST_HEADER
+  val tableGrid: String, // CLEAN_RULE, VERTICAL_BOXED
+  val useSerif: Boolean = false,
+  val showHsnSummary: Boolean = false,
+  val filledGrandTotal: Boolean = false,
+)
+
+internal data class PreparedInvoiceLine(
+  val globalIndex: Int,
+  val line: InvoiceLineEntity,
+  val nameLines: List<String>,
+  val metaLines: List<String>,
+  val rowH: Float,
+)
+
+internal data class InvoicePageSlice(
+  val lines: List<PreparedInvoiceLine>,
+  val isFirstPage: Boolean,
+  val isLastPage: Boolean,
+  val showSummaryOnly: Boolean = false,
+)
 
 object InvoicePdfGenerator {
 
@@ -140,8 +190,9 @@ object InvoicePdfGenerator {
         sample *= 2
       }
       val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-      val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+      val rawDecoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
         ?: return Result.failure(IllegalArgumentException("Unable to decode image"))
+      val decoded = applyExifOrientation(bytes, rawDecoded)
 
       val finalBmp =
         if (decoded.width > maxWidthPx) {
@@ -162,6 +213,29 @@ object InvoicePdfGenerator {
       Result.success(out.absolutePath)
     } catch (e: Exception) {
       Result.failure(e)
+    }
+  }
+
+  private fun applyExifOrientation(bytes: ByteArray, bitmap: Bitmap): Bitmap {
+    return try {
+      val orientation = ExifInterface(ByteArrayInputStream(bytes))
+        .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+      val matrix = Matrix()
+      when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+        else -> return bitmap
+      }
+      Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+        if (it !== bitmap) bitmap.recycle()
+      }
+    } catch (_: Throwable) {
+      bitmap
     }
   }
 
@@ -197,6 +271,23 @@ object InvoicePdfGenerator {
         bytes[6] == 'y'.code.toByte() &&
         bytes[7] == 'p'.code.toByte()
     return isPng || isJpg || isWebp || isGif || isBmp || isHeif
+  }
+
+  internal fun computeBannerOuterMetrics(
+    pageW: Float,
+    margin: Float,
+    scale: Float,
+    bmpW: Int,
+    bmpH: Int,
+    maxInnerHeight: Float,
+    minInnerHeight: Float,
+  ): Pair<Float, Float> {
+    val bannerWidth = (pageW - margin * 2f).coerceAtLeast(100f)
+    val bannerPad = 4f * scale
+    val innerW = (bannerWidth - bannerPad * 2f).coerceAtLeast(60f)
+    val natH = (bmpH.toFloat() / bmpW.toFloat().coerceAtLeast(1f)) * innerW
+    val drawH = natH.coerceIn(minInnerHeight * scale, maxInnerHeight * scale)
+    return bannerWidth to (drawH + bannerPad * 2f)
   }
 
   fun fitAspectRect(
@@ -250,7 +341,23 @@ object InvoicePdfGenerator {
     val footerText =
       options.footerTextOverride
         ?: invCfg.customFooterText.ifBlank { bizCfg.customFooterText }
+    val footerImg =
+      options.footerImagePathOverride
+        ?: invCfg.customFooterImagePath.ifBlank { bizCfg.customFooterImagePath }
     val sigRemoved = hasPerInv && invCfg.signatureRemoved
+    val typedText =
+      when {
+        sigRemoved -> ""
+        options.typedSignatureTextOverride != null -> options.typedSignatureTextOverride
+        invCfg.typedSignatureText.isNotBlank() -> invCfg.typedSignatureText
+        else -> bizCfg.typedSignatureText
+      }
+    val typedStyle =
+      options.typedSignatureStyleOverride?.ifBlank { null }
+        ?: invCfg.typedSignatureStyle.ifBlank { bizCfg.typedSignatureStyle }
+    val typedColor =
+      options.typedSignatureColorHexOverride?.ifBlank { null }
+        ?: invCfg.typedSignatureColorHex.ifBlank { bizCfg.typedSignatureColorHex.ifBlank { "#0F172A" } }
     val sigPath =
       when {
         sigRemoved -> ""
@@ -258,17 +365,39 @@ object InvoicePdfGenerator {
         invCfg.signatureImagePathOverride.isNotBlank() -> invCfg.signatureImagePathOverride
         else -> business.signaturePath
       }
+    val sigMode =
+      when {
+        sigRemoved -> ""
+        !options.signatureModeOverride.isNullOrBlank() -> options.signatureModeOverride
+        invCfg.signatureMode.isNotBlank() -> invCfg.signatureMode
+        bizCfg.signatureMode.isNotBlank() -> bizCfg.signatureMode
+        sigPath.isNotBlank() -> "IMAGE"
+        typedText.isNotBlank() -> "TYPED"
+        else -> ""
+      }
+    val resolvedTerms =
+      when {
+        options.termsOverride != null -> options.termsOverride
+        invCfg.termsTextOverride.isNotBlank() -> invCfg.termsTextOverride
+        else -> BusinessConfigCodec.resolveDefaultTermsText(business.termsAndConditions, bizCfg, invoice?.voucherType)
+      }
     return ResolvedInvoiceCustomization(
       headerEnabled = headerEnabled,
       headerText = headerText,
       headerImagePath = headerImg,
       footerEnabled = footerEnabled,
       footerText = footerText,
+      footerImagePath = footerImg,
       showSignature = options.showSignature && !sigRemoved,
       signaturePath = sigPath,
+      signatureMode = sigMode,
+      typedSignatureText = typedText,
+      typedSignatureStyle = typedStyle,
+      typedSignatureColorHex = typedColor,
       themeId = invCfg.themeIdOverride.ifBlank { business.selectedThemeId },
       themeColorHex = invCfg.themeColorHexOverride.ifBlank { business.themeColorHex },
       copyLabel = invCfg.invoiceCopyLabel.ifBlank { bizCfg.invoiceCopyLabel },
+      termsText = resolvedTerms,
     )
   }
 
@@ -418,9 +547,259 @@ object InvoicePdfGenerator {
     return party to InvoiceWithLines(inv, lines)
   }
 
+  internal fun themeStyleSpec(theme: InvoiceTheme): ThemeStyleSpec =
+    when (theme) {
+      InvoiceTheme.MODERN -> ThemeStyleSpec(outerFrame = "SINGLE", headerVariant = "LEFT_STRIPE", tableGrid = "CLEAN_RULE", filledGrandTotal = true)
+      InvoiceTheme.SIMPLE -> ThemeStyleSpec(outerFrame = "NONE", headerVariant = "MINIMAL", tableGrid = "CLEAN_RULE")
+      InvoiceTheme.ADVANCED_GST, InvoiceTheme.ADVANCED_GST_A5 -> ThemeStyleSpec(outerFrame = "SINGLE", headerVariant = "GST_HEADER", tableGrid = "VERTICAL_BOXED", showHsnSummary = true, filledGrandTotal = true)
+      InvoiceTheme.BILLBOOK, InvoiceTheme.BILLBOOK_A5 -> ThemeStyleSpec(outerFrame = "ACCENT_BOX", headerVariant = "GRID_BOX", tableGrid = "VERTICAL_BOXED", filledGrandTotal = true)
+      InvoiceTheme.A5_LANDSCAPE -> ThemeStyleSpec(outerFrame = "SINGLE", headerVariant = "COMPACT_A5L", tableGrid = "CLEAN_RULE")
+      InvoiceTheme.STYLISH -> ThemeStyleSpec(outerFrame = "SINGLE", headerVariant = "FULL_BANNER", tableGrid = "CLEAN_RULE", filledGrandTotal = true)
+      InvoiceTheme.TALLY -> ThemeStyleSpec(outerFrame = "ACCENT_BOX", headerVariant = "GRID_BOX", tableGrid = "VERTICAL_BOXED")
+      InvoiceTheme.LUXURY -> ThemeStyleSpec(outerFrame = "DOUBLE_GOLD", headerVariant = "CENTER_CREST", tableGrid = "CLEAN_RULE", useSerif = true)
+      InvoiceTheme.THERMAL -> ThemeStyleSpec(outerFrame = "NONE", headerVariant = "MINIMAL", tableGrid = "CLEAN_RULE")
+    }
+
+  internal fun buildHsnTaxSummary(lines: List<InvoiceLineEntity>): List<HsnTaxSummaryRow> =
+    lines
+      .groupBy { it.hsnSac.ifBlank { "N/A" } }
+      .entries
+      .sortedBy { it.key }
+      .map { (hsn, grp) ->
+        HsnTaxSummaryRow(
+          hsnSac = hsn,
+          taxablePaise = grp.sumOf { it.taxablePaise },
+          cgstPaise = grp.sumOf { it.cgstPaise },
+          sgstPaise = grp.sumOf { it.sgstPaise },
+          igstPaise = grp.sumOf { it.igstPaise },
+          cessPaise = grp.sumOf { it.cessPaise },
+        )
+      }
+
   /**
-   * Renders an offscreen preview bitmap using the exact same [drawPage] PDF layout engine.
-   * Ensures 100% visual consistency between Theme Preview and exported PDFs without disk I/O.
+   * Pure deterministic content-aware paginator shared by BOTH live preview and final PDF export.
+   * Prevents silently dropped lines and prevents summary/signatory collision with footer banners.
+   */
+  internal fun paginatePreparedLines(
+    prepared: List<PreparedInvoiceLine>,
+    page1BodyBudget: Float,
+    contBodyBudget: Float,
+    summaryBlockHeight: Float,
+    isThermal: Boolean,
+  ): List<InvoicePageSlice> {
+    if (isThermal) {
+      return listOf(InvoicePageSlice(lines = prepared, isFirstPage = true, isLastPage = true))
+    }
+    if (prepared.isEmpty()) {
+      return listOf(InvoicePageSlice(lines = emptyList(), isFirstPage = true, isLastPage = true))
+    }
+    val slices = mutableListOf<InvoicePageSlice>()
+    var idx = 0
+    var pageNum = 0
+    while (idx < prepared.size) {
+      val budget = (if (pageNum == 0) page1BodyBudget else contBodyBudget).coerceAtLeast(48f)
+      val chunk = mutableListOf<PreparedInvoiceLine>()
+      var usedH = 0f
+      while (idx < prepared.size) {
+        val next = prepared[idx]
+        if (chunk.isNotEmpty() && usedH + next.rowH > budget) break
+        chunk += next
+        usedH += next.rowH
+        idx++
+      }
+      val reachedEnd = idx >= prepared.size
+      if (!reachedEnd) {
+        slices += InvoicePageSlice(lines = chunk, isFirstPage = pageNum == 0, isLastPage = false)
+      } else {
+        if (usedH + summaryBlockHeight <= budget) {
+          slices += InvoicePageSlice(lines = chunk, isFirstPage = pageNum == 0, isLastPage = true)
+        } else {
+          slices += InvoicePageSlice(lines = chunk, isFirstPage = pageNum == 0, isLastPage = false)
+          slices += InvoicePageSlice(lines = emptyList(), isFirstPage = false, isLastPage = true, showSummaryOnly = true)
+        }
+      }
+      pageNum++
+    }
+    return slices
+  }
+
+  private fun computePagination(
+    business: BusinessEntity,
+    party: PartyEntity?,
+    data: InvoiceWithLines,
+    theme: InvoiceTheme,
+    pageW: Int,
+    pageH: Int,
+    options: InvoiceRenderOptions,
+  ): List<InvoicePageSlice> {
+    if (theme.isThermal) {
+      val prep = data.lines.mapIndexed { idx, l ->
+        PreparedInvoiceLine(idx, l, listOf(l.name), emptyList(), 16f)
+      }
+      return listOf(InvoicePageSlice(prep, isFirstPage = true, isLastPage = true))
+    }
+    val inv = data.invoice
+    val custom = resolveCustomization(business, inv, options)
+    val spec = themeStyleSpec(theme)
+    val margin = resolveMargin(theme, pageW)
+    val rightX = pageW - margin
+    val scale = resolveScale(theme, pageW)
+    val baseFamily = if (spec.useSerif) Typeface.SERIF else Typeface.DEFAULT
+    val bodyPaint = Paint().apply { textSize = 8.6f * scale; typeface = Typeface.create(baseFamily, Typeface.NORMAL) }
+    val mutedPaint = Paint().apply { textSize = 7.6f * scale; typeface = Typeface.create(baseFamily, Typeface.NORMAL) }
+
+    val colItem = margin + 22f * scale
+    val colQtyRight = pageW * if (theme == InvoiceTheme.A5_LANDSCAPE) 0.58f else 0.54f
+    val itemMaxW = (colQtyRight - colItem - 34f * scale).coerceAtLeast(100f)
+
+    val prepared = data.lines.mapIndexed { idx, line ->
+      val fullName = if (options.showHsn && line.hsnSac.isNotBlank()) "${line.name}  [HSN: ${line.hsnSac}]" else line.name
+      val nameWrapped = wrapLinesSimple(fullName, bodyPaint, itemMaxW, 3).ifEmpty { listOf(line.name.take(36)) }
+      val metaLines = buildList {
+        if (line.batchNo.isNotBlank()) add("Batch: ${line.batchNo}")
+        if (line.serialNumbersJson.isNotBlank()) add("SN: ${line.serialNumbersJson.take(54)}")
+        val customCols = com.example.domain.BusinessConfigCodec.parseLineColumnValues(line.customColumnsJson)
+        if (customCols.isNotEmpty()) add(customCols.entries.joinToString(" • ") { "${it.key}: ${it.value}" }.take(64))
+      }
+      val rowH = maxOf(18f * scale, (nameWrapped.size * 10.2f + metaLines.size * 8.2f + 7f) * scale)
+      PreparedInvoiceLine(idx, line, nameWrapped, metaLines, rowH)
+    }
+
+    val footerReserve = computeFooterReserve(theme, pageW, scale, margin, custom)
+    val bannerH =
+      if (custom.headerEnabled && custom.headerImagePath.isNotBlank() && File(custom.headerImagePath).exists()) {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(custom.headerImagePath, opts)
+        if (opts.outWidth > 0 && opts.outHeight > 0) {
+          computeBannerOuterMetrics(pageW.toFloat(), margin, scale, opts.outWidth, opts.outHeight, 100f, 30f).second + 8f * scale
+        } else 0f
+      } else 0f
+    val headerTextH = if (custom.headerEnabled && custom.headerText.isNotBlank()) 26f * scale else 0f
+    val titleBandH = if (theme == InvoiceTheme.A5_LANDSCAPE) 34f * scale else 44f * scale
+    val sellerAndPartyH =
+      when {
+        theme == InvoiceTheme.A5_LANDSCAPE -> 74f * scale
+        spec.headerVariant == "CENTER_CREST" -> 142f * scale
+        spec.headerVariant == "FULL_BANNER" -> 126f * scale
+        else -> 136f * scale
+      }
+    val tblHdrH = 22f * scale
+    val contHdrH = 22f * scale + tblHdrH
+    val page1HdrH = bannerH + headerTextH + titleBandH + sellerAndPartyH + tblHdrH + 14f * scale
+
+    val hsnCount = if (spec.showHsnSummary && inv.gstInvoice) buildHsnTaxSummary(data.lines).size else 0
+    val hsnTableH = if (hsnCount > 0) (26f + hsnCount * 13f) * scale + 10f * scale else 0f
+    val totalsRowCount = 4 +
+      (if (inv.cgstPaise > 0) 1 else 0) +
+      (if (inv.sgstPaise > 0) 1 else 0) +
+      (if (inv.igstPaise > 0) 1 else 0) +
+      (if (inv.cessPaise > 0) 1 else 0) +
+      (if (inv.discountPaise > 0) 1 else 0) +
+      (if (inv.additionalChargesPaise > 0) 1 else 0) +
+      (if (inv.tcsPaise > 0) 1 else 0) +
+      (if (inv.tdsPaise > 0) 1 else 0) +
+      (if (inv.roundOffPaise != 0L) 1 else 0) +
+      (if (inv.paidPaise > 0) 1 else 0)
+    val sigH = if (custom.showSignature) 82f * scale else 0f
+    val rightSummaryH = (totalsRowCount * 13.5f + 16f) * scale + sigH
+    val effectiveTermsText = custom.termsText
+    val termParagraphLines =
+      if (effectiveTermsText.isNotBlank()) {
+        effectiveTermsText.lines().map { it.trim() }.filter { it.isNotEmpty() }.size.coerceIn(1, 8)
+      } else 0
+    val leftSummaryH =
+      (if (options.showBank && business.upiId.isNotBlank() && inv.grandTotalPaise > inv.paidPaise) 68f * scale else 0f) +
+        (if (termParagraphLines > 0) (16f + termParagraphLines * 10f) * scale else 0f) +
+        48f * scale
+    val summaryBlockH = maxOf(rightSummaryH, leftSummaryH) + hsnTableH + 14f * scale
+
+    val usableH = (pageH - margin * 2f - footerReserve - 8f * scale).coerceAtLeast(120f)
+    val page1Budget = (usableH - page1HdrH).coerceAtLeast(48f)
+    val contBudget = (usableH - contHdrH).coerceAtLeast(60f)
+    return paginatePreparedLines(prepared, page1Budget, contBudget, summaryBlockH, isThermal = false)
+  }
+
+  private fun resolveMargin(theme: InvoiceTheme, pageW: Int): Float =
+    when {
+      theme.isThermal -> if (pageW < 200) 8f else 12f
+      theme == InvoiceTheme.A5_LANDSCAPE -> 18f
+      theme.isA5 -> 20f
+      else -> 28f
+    }
+
+  private fun resolveScale(theme: InvoiceTheme, pageW: Int): Float =
+    when {
+      theme.isThermal -> if (pageW < 200) 0.62f else 0.72f
+      theme == InvoiceTheme.A5_LANDSCAPE -> 0.74f
+      theme.isA5 -> 0.84f
+      else -> 1f
+    }
+
+  private fun computeFooterReserve(
+    theme: InvoiceTheme,
+    pageW: Int,
+    scale: Float,
+    margin: Float,
+    custom: ResolvedInvoiceCustomization,
+  ): Float {
+    if (theme.isThermal) return 22f
+    val hasFooterText = custom.footerEnabled && custom.footerText.isNotBlank()
+    val footerImgFile = if (custom.footerEnabled && custom.footerImagePath.isNotBlank()) File(custom.footerImagePath).takeIf { it.exists() } else null
+    val footerOuterH = footerImgFile?.let { f ->
+      val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(f.absolutePath, opts)
+      if (opts.outWidth > 0 && opts.outHeight > 0) {
+        computeBannerOuterMetrics(pageW.toFloat(), margin, scale, opts.outWidth, opts.outHeight, 84f, 26f).second
+      } else 0f
+    } ?: 0f
+    var r = 20f * scale
+    if (hasFooterText) r += 16f * scale
+    if (footerOuterH > 0f) r += footerOuterH + 10f * scale
+    return r
+  }
+
+  private fun wrapLinesSimple(text: String, paint: Paint, maxWidth: Float, maxLines: Int = 3): List<String> {
+    val clean = text.replace('\r', ' ').replace('\n', ' ').trim()
+    if (clean.isEmpty()) return emptyList()
+    val words = clean.split(Regex("\\s+"))
+    val out = mutableListOf<String>()
+    var current = ""
+    for (w in words) {
+      val candidate = if (current.isEmpty()) w else "$current $w"
+      if (paint.measureText(candidate) <= maxWidth) {
+        current = candidate
+      } else {
+        if (current.isNotEmpty()) out.add(current)
+        if (out.size >= maxLines) break
+        current = w
+      }
+    }
+    if (current.isNotEmpty() && out.size < maxLines) out.add(current)
+    return out
+  }
+
+  /**
+   * Returns the exact total number of pages for the current invoice + theme + options
+   * using the shared [computePagination] engine.
+   */
+  fun countPreviewPages(
+    business: BusinessEntity,
+    theme: InvoiceTheme,
+    colorHex: String = business.themeColorHex,
+    options: InvoiceRenderOptions = InvoiceRenderOptions(),
+    invoiceWithLines: InvoiceWithLines? = null,
+    party: PartyEntity? = null,
+    thermalWidthMm: Int = 80,
+  ): Int {
+    val (sampleP, sampleIwl) = rememberSampleIfNeeded(business, party, invoiceWithLines)
+    val effectiveBiz = business.copy(selectedThemeId = theme.id, themeColorHex = colorHex)
+    val (pageW, pageH) = resolvePageDimensions(theme, thermalWidthMm)
+    return computePagination(effectiveBiz, sampleP, sampleIwl, theme, pageW, pageH, options).size.coerceAtLeast(1)
+  }
+
+  /**
+   * Renders an offscreen preview bitmap using the exact same [computePagination] and [drawPage] PDF layout engine.
+   * Ensures 100% visual consistency between Theme Preview, Multi-Page Live Preview, and exported PDFs without disk I/O.
    */
   fun renderThemePreviewBitmap(
     business: BusinessEntity,
@@ -431,11 +810,12 @@ object InvoicePdfGenerator {
     party: PartyEntity? = null,
     thermalWidthMm: Int = 80,
     targetWidthPx: Int = 680,
+    pageIndex: Int = 0,
   ): Bitmap {
     val (sampleP, sampleIwl) = rememberSampleIfNeeded(business, party, invoiceWithLines)
     val effectiveBiz = business.copy(selectedThemeId = theme.id, themeColorHex = colorHex)
     val (pageW, pageH) = resolvePageDimensions(theme, thermalWidthMm)
-    val outW = targetWidthPx.coerceIn(320, 1200)
+    val outW = targetWidthPx.coerceIn(320, 1280)
     val scale = outW.toFloat() / pageW.toFloat()
     val outH = (pageH * scale).toInt().coerceAtLeast(240)
     val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.RGB_565)
@@ -443,7 +823,9 @@ object InvoicePdfGenerator {
     canvas.drawColor(Color.WHITE)
     canvas.save()
     canvas.scale(scale, scale)
-    val maxLinesPerPage = if (theme.isThermal) 40 else if (theme.isA5) 10 else 16
+    val slices = computePagination(effectiveBiz, sampleP, sampleIwl, theme, pageW, pageH, options)
+    val safeIdx = pageIndex.coerceIn(0, slices.lastIndex)
+    val slice = slices[safeIdx]
     drawPage(
       canvas = canvas,
       pageW = pageW,
@@ -451,12 +833,13 @@ object InvoicePdfGenerator {
       business = effectiveBiz,
       party = sampleP,
       data = sampleIwl,
-      chunkLines = sampleIwl.lines.take(maxLinesPerPage),
+      preparedLines = slice.lines,
       theme = theme,
-      isFirstPage = true,
-      isLastPage = true,
-      pageNumber = 1,
-      totalPages = 1,
+      isFirstPage = slice.isFirstPage,
+      isLastPage = slice.isLastPage,
+      showSummaryOnly = slice.showSummaryOnly,
+      pageNumber = safeIdx + 1,
+      totalPages = slices.size,
       options = options,
     )
     canvas.restore()
@@ -608,6 +991,48 @@ object InvoicePdfGenerator {
       else -> 595 to 842
     }
 
+  /**
+   * Builds a deterministic, human-readable PDF filename identifying business, optional GSTIN,
+   * document type (Invoice / Quotation / Proforma / etc.), and stable document number.
+   * Never uses random numbers and never mutates the underlying invoice/quotation number.
+   */
+  fun buildDocumentFileName(
+    business: BusinessEntity,
+    invoice: InvoiceEntity,
+  ): String {
+    fun cleanSegment(raw: String, maxLen: Int): String =
+      raw
+        .trim()
+        .replace(Regex("[\\\\/:*?\"<>|\\s\\r\\n]+"), "_")
+        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+        .replace(Regex("_+"), "_")
+        .trim('_', '.')
+        .take(maxLen)
+        .trim('_', '.')
+
+    val bizPart = cleanSegment(business.legalName, 36).ifBlank { "Business" }
+    val gstPart = cleanSegment(business.gstin.uppercase(Locale.ENGLISH), 15)
+    val docTypePart = when (VoucherType.fromCode(invoice.voucherType)) {
+      VoucherType.SALES_INVOICE -> "Invoice"
+      VoucherType.QUOTATION -> "Quotation"
+      VoucherType.PROFORMA -> "Proforma"
+      VoucherType.SALES_ORDER -> "SalesOrder"
+      VoucherType.DELIVERY_CHALLAN -> "Challan"
+      VoucherType.CREDIT_NOTE -> "CreditNote"
+      VoucherType.PURCHASE -> "Purchase"
+      VoucherType.PURCHASE_ORDER -> "PurchaseOrder"
+      VoucherType.DEBIT_NOTE -> "DebitNote"
+    }
+    val numPart = cleanSegment(invoice.invoiceNumber, 32).ifBlank { "DOC" }
+    val segments = buildList {
+      add(bizPart)
+      if (gstPart.isNotBlank()) add(gstPart)
+      add(docTypePart)
+      add(numPart)
+    }
+    return "${segments.joinToString("_")}.pdf"
+  }
+
   fun generatePdfFile(
     context: Context,
     business: BusinessEntity,
@@ -625,11 +1050,9 @@ object InvoicePdfGenerator {
     )
     val (pageW, pageH) = resolvePageDimensions(theme, thermalWidthMm)
     val doc = PdfDocument()
-    val lines = invoiceWithLines.lines
-    val maxLinesPerPage = if (theme.isThermal) 40 else if (theme.isA5) 10 else 16
-    val lineChunks = lines.chunked(maxLinesPerPage).ifEmpty { listOf(emptyList()) }
+    val slices = computePagination(effectiveBiz, party, invoiceWithLines, theme, pageW, pageH, options)
 
-    lineChunks.forEachIndexed { pageIndex, chunk ->
+    slices.forEachIndexed { pageIndex, slice ->
       val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, pageIndex + 1).create()
       val page = doc.startPage(pageInfo)
       drawPage(
@@ -639,20 +1062,21 @@ object InvoicePdfGenerator {
         business = effectiveBiz,
         party = party,
         data = invoiceWithLines,
-        chunkLines = chunk,
+        preparedLines = slice.lines,
         theme = theme,
-        isFirstPage = pageIndex == 0,
-        isLastPage = pageIndex == lineChunks.lastIndex,
+        isFirstPage = slice.isFirstPage,
+        isLastPage = slice.isLastPage,
+        showSummaryOnly = slice.showSummaryOnly,
         pageNumber = pageIndex + 1,
-        totalPages = lineChunks.size,
+        totalPages = slices.size,
         options = options,
       )
       doc.finishPage(page)
     }
 
     val outDir = File(context.filesDir, "invoices").apply { mkdirs() }
-    val safeName = inv.invoiceNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
-    val outFile = File(outDir, "voucher_${safeName}_${theme.id.lowercase()}_${thermalWidthMm}mm.pdf")
+    val fileName = buildDocumentFileName(business, inv)
+    val outFile = File(outDir, fileName)
     FileOutputStream(outFile).use { fos -> doc.writeTo(fos) }
     doc.close()
     return outFile
@@ -932,70 +1356,109 @@ object InvoicePdfGenerator {
     business: BusinessEntity,
     party: PartyEntity?,
     data: InvoiceWithLines,
-    chunkLines: List<com.example.data.local.InvoiceLineEntity>,
+    preparedLines: List<PreparedInvoiceLine>,
     theme: InvoiceTheme,
     isFirstPage: Boolean,
     isLastPage: Boolean,
+    showSummaryOnly: Boolean = false,
     pageNumber: Int,
     totalPages: Int,
     options: InvoiceRenderOptions = InvoiceRenderOptions(),
   ) {
     val inv = data.invoice
     val custom = resolveCustomization(business, inv, options)
+    val spec = themeStyleSpec(theme)
     val dateFmt = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
-    val margin = if (theme.isThermal) (if (pageW < 200) 8f else 12f) else if (theme.isA5) 22f else 32f
+    val margin = resolveMargin(theme, pageW)
     val rightX = pageW - margin
     val accent = parseAccentColor(custom.themeColorHex.ifBlank { business.themeColorHex }, theme)
-    val scale =
-      when {
-        theme.isThermal -> if (pageW < 200) 0.62f else 0.72f
-        theme == InvoiceTheme.A5_LANDSCAPE -> 0.74f
-        theme.isA5 -> 0.85f
-        else -> 1f
-      }
+    val scale = resolveScale(theme, pageW)
+    val baseFamily = if (spec.useSerif) Typeface.SERIF else Typeface.DEFAULT
 
-    val titlePaint =
-      Paint().apply {
-        color = accent
-        textSize = 17f * scale
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-      }
-    val headerPaint =
-      Paint().apply {
-        color = Color.parseColor("#171C24")
-        textSize = 11.5f * scale
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-      }
-    val bodyPaint = Paint().apply { color = Color.parseColor("#2B3440"); textSize = 9f * scale }
-    val mutedPaint = Paint().apply { color = Color.parseColor("#556070"); textSize = 8f * scale }
-    val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 0.9f }
-    val boxBorderPaint =
-      Paint().apply {
-        color = if (theme == InvoiceTheme.TALLY || theme == InvoiceTheme.BILLBOOK || theme == InvoiceTheme.BILLBOOK_A5) accent else Color.parseColor("#CBD5E1")
-        style = Paint.Style.STROKE
-        strokeWidth = if (theme == InvoiceTheme.LUXURY) 1.5f else 0.9f
-      }
-    val headerFillPaint =
-      Paint().apply {
-        color =
-          when (theme) {
-            InvoiceTheme.STYLISH, InvoiceTheme.MODERN, InvoiceTheme.LUXURY -> Color.argb(26, Color.red(accent), Color.green(accent), Color.blue(accent))
-            InvoiceTheme.SIMPLE, InvoiceTheme.THERMAL -> Color.parseColor("#F8FAFC")
-            else -> Color.parseColor("#EEF2F7")
-          }
-        style = Paint.Style.FILL
-      }
-
-    if (theme == InvoiceTheme.TALLY || theme == InvoiceTheme.LUXURY || theme == InvoiceTheme.BILLBOOK || theme == InvoiceTheme.BILLBOOK_A5) {
-      canvas.drawRect(margin - 6f, margin - 6f, rightX + 6f, pageH - margin + 6f, boxBorderPaint)
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = accent
+      textSize = 16.5f * scale
+      typeface = Typeface.create(baseFamily, Typeface.BOLD)
+    }
+    val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.parseColor("#0F172A")
+      textSize = 10.2f * scale
+      typeface = Typeface.create(baseFamily, Typeface.BOLD)
+    }
+    val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.parseColor("#1E293B")
+      textSize = 8.6f * scale
+      typeface = Typeface.create(baseFamily, Typeface.NORMAL)
+    }
+    val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.parseColor("#64748B")
+      textSize = 7.6f * scale
+      typeface = Typeface.create(baseFamily, Typeface.NORMAL)
+    }
+    val smallBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.parseColor("#334155")
+      textSize = 7.3f * scale
+      typeface = Typeface.create(baseFamily, Typeface.BOLD)
+    }
+    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 0.8f }
+    val lightDividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E2E8F0"); strokeWidth = 0.55f }
+    val boxFillSoft = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F8FAFC"); style = Paint.Style.FILL }
+    val zebraFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (spec.useSerif) Color.parseColor("#FDFBF7") else Color.parseColor("#F8FAFC"); style = Paint.Style.FILL }
+    val accentTintFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(16, Color.red(accent), Color.green(accent), Color.blue(accent)); style = Paint.Style.FILL }
+    val accentStrongFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(30, Color.red(accent), Color.green(accent), Color.blue(accent)); style = Paint.Style.FILL }
+    val headerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color =
+        when (theme) {
+          InvoiceTheme.STYLISH, InvoiceTheme.MODERN -> Color.argb(24, Color.red(accent), Color.green(accent), Color.blue(accent))
+          InvoiceTheme.LUXURY -> Color.parseColor("#FAF5EB")
+          InvoiceTheme.SIMPLE, InvoiceTheme.THERMAL -> Color.parseColor("#F1F5F9")
+          InvoiceTheme.TALLY -> Color.parseColor("#E2E8F0")
+          else -> Color.parseColor("#EEF2F7")
+        }
+      style = Paint.Style.FILL
     }
 
-    var y = margin + 12f
-    val vType = VoucherType.fromCode(inv.voucherType)
+    // Distinct Outer Page Frame per Theme
+    if (!theme.isThermal) {
+      val frameRect = RectF(margin - 8f, margin - 8f, rightX + 8f, pageH - margin + 8f)
+      when (spec.outerFrame) {
+        "DOUBLE_GOLD" -> {
+          canvas.drawRect(frameRect, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent; style = Paint.Style.STROKE; strokeWidth = 1.6f })
+          val inner = RectF(frameRect.left + 3.5f, frameRect.top + 3.5f, frameRect.right - 3.5f, frameRect.bottom - 3.5f)
+          canvas.drawRect(inner, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B48A3E"); style = Paint.Style.STROKE; strokeWidth = 0.7f })
+        }
+        "ACCENT_BOX" -> {
+          canvas.drawRect(frameRect, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent; style = Paint.Style.STROKE; strokeWidth = 1.15f })
+        }
+        "SINGLE" -> {
+          canvas.drawRoundRect(frameRect, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CBD5E1"); style = Paint.Style.STROKE; strokeWidth = 0.8f })
+        }
+        else -> { /* SIMPLE minimalist: crisp open page whitespace */ }
+      }
+    }
+
+    var y = margin + (if (spec.outerFrame == "DOUBLE_GOLD") 6f else 4f)
     val docTitle = resolveDocumentTitle(business, inv)
     val complianceFootnote = resolveComplianceFootnote(business, inv)
+    val hasFooterText = custom.footerEnabled && custom.footerText.isNotBlank()
+    val bannerPad = 4f * scale
+    val footerImgFile =
+      if (!theme.isThermal && custom.footerEnabled && custom.footerImagePath.isNotBlank()) {
+        File(custom.footerImagePath).takeIf { it.exists() }
+      } else null
+    val footerBmpBounds = footerImgFile?.let { f ->
+      val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(f.absolutePath, opts)
+      if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+    }
+    val footerOuterH =
+      if (footerBmpBounds != null) {
+        computeBannerOuterMetrics(pageW.toFloat(), margin, scale, footerBmpBounds.first, footerBmpBounds.second, 84f, 26f).second
+      } else 0f
+    val hasFooterImage = footerImgFile != null && footerOuterH > 0f
+    val footerReserve = computeFooterReserve(theme, pageW, scale, margin, custom)
 
-    // Optional Custom Header (Image Banner and/or Header Text)
+    // Optional Custom Header Banner / Text (broad printable width inside intentional margins + padding)
     if (isFirstPage && custom.headerEnabled) {
       var drewHeader = false
       if (!theme.isThermal && custom.headerImagePath.isNotBlank()) {
@@ -1003,12 +1466,15 @@ object InvoicePdfGenerator {
         if (hFile.exists()) {
           val hBmp = BitmapFactory.decodeFile(hFile.absolutePath)
           if (hBmp != null) {
-            val maxH = 38f * scale
-            val box = RectF(margin, y - 6f, rightX, y - 6f + maxH)
-            val dst = fitAspectRect(hBmp.width, hBmp.height, box, alignCenter = true)
+            val headerOuterH = computeBannerOuterMetrics(pageW.toFloat(), margin, scale, hBmp.width, hBmp.height, 100f, 30f).second
+            val outerBox = RectF(margin, y, rightX, y + headerOuterH)
+            canvas.drawRoundRect(outerBox, 4f, 4f, boxFillSoft)
+            canvas.drawRoundRect(outerBox, 4f, 4f, Paint(lightDividerPaint).apply { style = Paint.Style.STROKE })
+            val innerBox = RectF(outerBox.left + bannerPad, outerBox.top + bannerPad, outerBox.right - bannerPad, outerBox.bottom - bannerPad)
+            val dst = fitAspectRect(hBmp.width, hBmp.height, innerBox, alignCenter = true)
             canvas.drawBitmap(hBmp, null, dst, null)
             hBmp.recycle()
-            y = dst.bottom + 8f * scale
+            y = outerBox.bottom + 6f * scale
             drewHeader = true
           }
         }
@@ -1016,308 +1482,635 @@ object InvoicePdfGenerator {
       if (custom.headerText.isNotBlank()) {
         val linesH = custom.headerText.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(2)
         if (linesH.isNotEmpty()) {
-          val stripPaint = Paint().apply {
-            color = Color.argb(18, Color.red(accent), Color.green(accent), Color.blue(accent))
-            style = Paint.Style.FILL
-          }
-          val hBoxTop = y - 6f
-          val hBoxBot = hBoxTop + (linesH.size * 11f * scale) + 6f
-          canvas.drawRect(margin, hBoxTop, rightX, hBoxBot, stripPaint)
+          val hBoxBot = y + (linesH.size * 10.5f * scale) + 8f * scale
+          canvas.drawRoundRect(RectF(margin, y, rightX, hBoxBot), 3f, 3f, accentTintFill)
           val hTextPaint = Paint(mutedPaint).apply {
             color = accent
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.create(baseFamily, Typeface.BOLD)
           }
-          var ty = hBoxTop + 11f * scale
+          var ty = y + 11f * scale
           linesH.forEach { hl ->
-            canvas.drawText(hl.take(78), pageW / 2f, ty, hTextPaint)
-            ty += 11f * scale
+            canvas.drawText(hl.take(92), pageW / 2f, ty, hTextPaint)
+            ty += 10.5f * scale
           }
-          y = hBoxBot + 8f * scale
+          y = hBoxBot + 6f * scale
           drewHeader = true
         }
       }
       if (drewHeader) {
-        canvas.drawLine(margin, y - 4f, rightX, y - 4f, linePaint)
+        canvas.drawLine(margin, y, rightX, y, lightDividerPaint)
+        y += 6f * scale
       }
     }
 
-    if (theme == InvoiceTheme.STYLISH) {
-      val bannerPaint = Paint().apply { color = accent; style = Paint.Style.FILL }
-      val bTop = y - 6f
-      canvas.drawRect(margin, bTop, rightX, bTop + 28f * scale, bannerPaint)
-      val whiteTitle = Paint(titlePaint).apply { color = Color.WHITE }
-      canvas.drawText(docTitle, margin + 8f, bTop + 19f * scale, whiteTitle)
-      headerPaint.textAlign = Paint.Align.RIGHT
-      val whiteNum = Paint(headerPaint).apply { color = Color.WHITE }
-      canvas.drawText("# ${inv.invoiceNumber}", rightX - 8f, bTop + 19f * scale, whiteNum)
-      headerPaint.textAlign = Paint.Align.LEFT
-      y = bTop + 40f * scale
-    } else {
-      canvas.drawText(docTitle, margin, y, titlePaint)
-      if (!theme.isThermal) {
-        headerPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("# ${inv.invoiceNumber}", rightX, y, headerPaint)
-        if (custom.copyLabel.isNotBlank()) {
-          mutedPaint.textAlign = Paint.Align.RIGHT
-          canvas.drawText(custom.copyLabel, rightX, y + 10f * scale, mutedPaint)
-          mutedPaint.textAlign = Paint.Align.LEFT
-        }
-        headerPaint.textAlign = Paint.Align.LEFT
-      }
-      y += 14f * scale
-    }
+    val pdfLbl = pdfLabelsFor(options.languageCode)
 
-    if (isFirstPage) {
-      var bizTextStartX = margin
-      if (!theme.isThermal && business.logoPath.isNotBlank()) {
+    // Helper: draw Seller logo + wrapped info inside bounded width
+    fun drawSellerDetails(xStart: Float, yStart: Float, maxW: Float, textColor: Int, mutedColor: Int, allowLogo: Boolean = true): Float {
+      var textX = xStart
+      val topY = yStart
+      val logoBoxSize = 44f * scale
+      if (allowLogo && !theme.isThermal && business.logoPath.isNotBlank()) {
         val logoFile = File(business.logoPath)
         if (logoFile.exists()) {
           val bmp = BitmapFactory.decodeFile(logoFile.absolutePath)
           if (bmp != null) {
-            val size = 40f * scale
-            val dst = fitAspectRect(bmp.width, bmp.height, RectF(margin, y, margin + size, y + size))
-            canvas.drawBitmap(bmp, null, dst, null)
+            val logoBox = RectF(xStart, topY, xStart + logoBoxSize, topY + logoBoxSize)
+            canvas.drawRoundRect(logoBox, 4f, 4f, Paint().apply { color = Color.WHITE; style = Paint.Style.FILL })
+            canvas.drawRoundRect(logoBox, 4f, 4f, Paint(lightDividerPaint).apply { style = Paint.Style.STROKE })
+            val innerBox = RectF(logoBox.left + 3f, logoBox.top + 3f, logoBox.right - 3f, logoBox.bottom - 3f)
+            canvas.drawBitmap(bmp, null, fitAspectRect(bmp.width, bmp.height, innerBox, alignCenter = true), null)
             bmp.recycle()
-            bizTextStartX = margin + size + 8f
+            textX = logoBox.right + 9f * scale
           }
         }
       }
-
-      if (!theme.isThermal) {
-        mutedPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", rightX, y, mutedPaint)
-        if (inv.dueDateMs != null && vType == VoucherType.SALES_INVOICE) {
-          canvas.drawText("Due: ${dateFmt.format(Date(inv.dueDateMs))}", rightX, y + 11f * scale, mutedPaint)
-        }
-        mutedPaint.textAlign = Paint.Align.LEFT
-      } else {
-        canvas.drawText("# ${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))}", margin, y, mutedPaint)
-        y += 10f
+      val availW = (maxW - (textX - xStart)).coerceAtLeast(80f)
+      val nameP = Paint(headerPaint).apply { color = textColor; textSize = (if (theme.isThermal) 10f else 11.8f) * scale }
+      val infoP = Paint(mutedPaint).apply { color = mutedColor }
+      val gstP = Paint(smallBoldPaint).apply { color = textColor }
+      var sy = topY + 10f * scale
+      wrapLinesSimple(business.legalName, nameP, availW, 2).forEach { ln ->
+        canvas.drawText(ln, textX, sy, nameP); sy += 11.5f * scale
       }
-
-      canvas.drawText(business.legalName, bizTextStartX, y, headerPaint)
-      y += 12f * scale
+      if (business.tradeName.isNotBlank() && !business.tradeName.equals(business.legalName, ignoreCase = true)) {
+        wrapLinesSimple(business.tradeName, infoP, availW, 1).forEach { ln ->
+          canvas.drawText(ln, textX, sy, infoP); sy += 9.2f * scale
+        }
+      }
       if (business.gstin.isNotBlank()) {
-        canvas.drawText("GSTIN: ${business.gstin}", bizTextStartX, y, bodyPaint)
-        y += 10f * scale
+        canvas.drawText("GSTIN: ${business.gstin}", textX, sy, gstP); sy += 9.2f * scale
       }
       if (complianceFootnote.isNotBlank()) {
-        canvas.drawText(complianceFootnote, bizTextStartX, y, mutedPaint)
-        y += 10f * scale
-      }
-      canvas.drawText("State: ${business.stateName} (${business.stateCode})", bizTextStartX, y, mutedPaint)
-      y += 10f * scale
-      if (business.address.isNotBlank()) {
-        canvas.drawText(business.address.take(64), bizTextStartX, y, mutedPaint)
-        y += 10f * scale
-      }
-      if (business.phone.isNotBlank()) {
-        canvas.drawText("Ph: ${business.phone}", bizTextStartX, y, mutedPaint)
-        y += 10f * scale
-      }
-
-      y += 6f
-      canvas.drawLine(margin, y, rightX, y, linePaint)
-      y += 12f * scale
-
-      canvas.drawText("PARTY / BILL TO", margin, y, mutedPaint)
-      if (!theme.isThermal) {
-        canvas.drawText("PLACE OF SUPPLY", pageW * 0.56f, y, mutedPaint)
-      }
-      y += 11f * scale
-      canvas.drawText(inv.partyName, margin, y, headerPaint)
-      if (!theme.isThermal) {
-        val supplyLabel =
-          if (inv.supplyType == SupplyType.INTRA_STATE.name) "Intra-State (CGST+SGST)"
-          else "Inter-State (IGST)"
-        canvas.drawText(supplyLabel, pageW * 0.56f, y, bodyPaint)
-      }
-      y += 11f * scale
-      if (inv.partyGstin.isNotBlank()) {
-        canvas.drawText("GSTIN: ${inv.partyGstin}", margin, y, bodyPaint)
-      }
-      if (!theme.isThermal) {
-        val pState = party?.stateName ?: inv.partyStateCode
-        canvas.drawText("State: $pState (${inv.partyStateCode})", pageW * 0.56f, y, mutedPaint)
-      }
-      y += 11f * scale
-      if (!party?.billingAddress.isNullOrBlank()) {
-        canvas.drawText(party!!.billingAddress.take(58), margin, y, mutedPaint)
-        y += 11f * scale
-      }
-      if (inv.shippingAddress.isNotBlank() && !theme.isThermal) {
-        canvas.drawText("Ship To: ${inv.shippingAddress.take(52)}", margin, y, mutedPaint)
-        y += 10f * scale
-      }
-      if (inv.poNumber.isNotBlank() && !theme.isThermal) {
-        canvas.drawText("PO #: ${inv.poNumber}", margin, y, mutedPaint)
-        y += 10f * scale
-      }
-      y += 4f
-    }
-
-    val tblH = 18f * scale
-    canvas.drawRect(margin, y, rightX, y + tblH, headerFillPaint)
-    val hy = y + 12.5f * scale
-    val colItem = margin + 4f
-    val colQty = if (theme.isThermal) margin + (pageW * 0.45f) else pageW * 0.46f
-    val colRate = if (theme.isThermal) margin + (pageW * 0.62f) else pageW * 0.58f
-    val colTax = pageW * 0.72f
-    val colAmt = rightX - 4f
-
-    val pdfLbl = pdfLabelsFor(options.languageCode)
-    canvas.drawText(pdfLbl.item, colItem, hy, headerPaint)
-    canvas.drawText(pdfLbl.qty, colQty, hy, headerPaint)
-    if (!theme.isThermal) {
-      canvas.drawText(pdfLbl.rate, colRate, hy, headerPaint)
-      if (inv.gstInvoice) canvas.drawText(pdfLbl.tax, colTax, hy, headerPaint)
-    }
-    headerPaint.textAlign = Paint.Align.RIGHT
-    canvas.drawText(pdfLbl.total, colAmt, hy, headerPaint)
-    headerPaint.textAlign = Paint.Align.LEFT
-    y += tblH + 10f * scale
-
-    for (line in chunkLines) {
-      val nameLabel =
-        if (options.showHsn && line.hsnSac.isNotBlank() && !theme.isThermal) {
-          "${line.name.take(24)} (${line.hsnSac})"
-        } else {
-          line.name.take(if (theme.isThermal) (if (pageW < 200) 13 else 18) else 28)
-        }
-      canvas.drawText(nameLabel, colItem, y, bodyPaint)
-      val qtyTxt = GstCalculator.formatQty(line.qtyMilli) + if (options.showFreeQty && line.freeQtyMilli > 0L) "+${GstCalculator.formatQty(line.freeQtyMilli)}F" else ""
-      canvas.drawText("$qtyTxt ${line.unit.take(4)}", colQty, y, bodyPaint)
-      if (!theme.isThermal) {
-        canvas.drawText(GstCalculator.paiseToPlainRupees(line.ratePaise), colRate, y, bodyPaint)
-        if (inv.gstInvoice) {
-          canvas.drawText(GstCalculator.formatTaxRate(line.taxRateBps), colTax, y, bodyPaint)
+        wrapLinesSimple(complianceFootnote, infoP, availW, 1).forEach { ln ->
+          canvas.drawText(ln, textX, sy, infoP); sy += 9f * scale
         }
       }
-      bodyPaint.textAlign = Paint.Align.RIGHT
-      canvas.drawText(GstCalculator.formatInr(line.totalPaise), colAmt, y, bodyPaint)
-      bodyPaint.textAlign = Paint.Align.LEFT
+      val contact = listOfNotNull(
+        business.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" },
+        business.email.takeIf { it.isNotBlank() },
+      ).joinToString("  •  ")
+      if (contact.isNotBlank()) {
+        wrapLinesSimple(contact, infoP, availW, 1).forEach { ln ->
+          canvas.drawText(ln, textX, sy, infoP); sy += 9f * scale
+        }
+      }
+      val addrText = if (business.address.isNotBlank()) "${business.address}, ${business.stateName} (${business.stateCode})" else "State: ${business.stateName} (${business.stateCode})"
+      wrapLinesSimple(addrText, infoP, availW, 2).forEach { ln ->
+        canvas.drawText(ln, textX, sy, infoP); sy += 9f * scale
+      }
+      return maxOf(sy, if (textX > xStart) topY + logoBoxSize + 4f * scale else sy)
+    }
+
+    // Helper: draw bordered 2-column Bill To & Supply Metadata card
+    fun drawBillToGrid(topY: Float, boxed: Boolean, compact: Boolean = false): Float {
+      val midX = margin + (rightX - margin) * (if (compact) 0.50f else 0.56f)
+      val leftMaxW = (midX - margin - 14f).coerceAtLeast(80f)
+      val rightMaxW = (rightX - midX - 14f).coerceAtLeast(80f)
+      val partyNameLines = wrapLinesSimple(inv.partyName, headerPaint, leftMaxW, 2).ifEmpty { listOf(inv.partyName) }
+      val billAddrLines = party?.billingAddress?.takeIf { it.isNotBlank() }?.let { wrapLinesSimple(it, mutedPaint, leftMaxW, 2) }.orEmpty()
+      val shipLines = inv.shippingAddress.takeIf { it.isNotBlank() }?.let { wrapLinesSimple("Ship To: $it", mutedPaint, rightMaxW, 2) }.orEmpty()
+      val supplyLabel = if (inv.supplyType == SupplyType.INTRA_STATE.name) "Intra-State (CGST + SGST)" else "Inter-State (IGST)"
+      val pState = party?.stateName ?: inv.partyStateCode
+
+      val leftH = 14f * scale + partyNameLines.size * 10.5f * scale +
+        (if (inv.partyGstin.isNotBlank()) 9.5f * scale else 0f) +
+        (if (!party?.phone.isNullOrBlank()) 9.2f * scale else 0f) +
+        billAddrLines.size * 9f * scale
+      val rightH = 34f * scale +
+        (if (inv.poNumber.isNotBlank()) 9.2f * scale else 0f) +
+        shipLines.size * 9f * scale
+      val infoH = maxOf(leftH, rightH, if (compact) 42f * scale else 50f * scale) + 8f * scale
+      val rect = RectF(margin, topY, rightX, topY + infoH)
+      if (boxed) {
+        canvas.drawRect(rect, boxFillSoft)
+        canvas.drawRect(rect, Paint(linePaint).apply { color = if (spec.outerFrame == "ACCENT_BOX") accent else Color.parseColor("#CBD5E1"); style = Paint.Style.STROKE; strokeWidth = 0.8f })
+        canvas.drawLine(midX, topY, midX, topY + infoH, linePaint)
+      } else {
+        canvas.drawRoundRect(rect, 4f, 4f, boxFillSoft)
+        canvas.drawRoundRect(rect, 4f, 4f, Paint(lightDividerPaint).apply { style = Paint.Style.STROKE })
+        canvas.drawLine(midX, topY + 6f, midX, topY + infoH - 6f, lightDividerPaint)
+      }
+      var ly = topY + 11f * scale
+      canvas.drawText("BILL TO", margin + 8f, ly, Paint(smallBoldPaint).apply { color = accent }); ly += 10.5f * scale
+      partyNameLines.forEach { ln -> canvas.drawText(ln, margin + 8f, ly, headerPaint); ly += 10.5f * scale }
+      if (inv.partyGstin.isNotBlank()) { canvas.drawText("GSTIN: ${inv.partyGstin}", margin + 8f, ly, bodyPaint); ly += 9.5f * scale }
+      if (!party?.phone.isNullOrBlank()) { canvas.drawText("Ph: ${party.phone}", margin + 8f, ly, mutedPaint); ly += 9.2f * scale }
+      billAddrLines.forEach { ln -> canvas.drawText(ln, margin + 8f, ly, mutedPaint); ly += 9f * scale }
+
+      var ry = topY + 11f * scale
+      canvas.drawText("PLACE OF SUPPLY & META", midX + 8f, ry, Paint(smallBoldPaint).apply { color = accent }); ry += 10.5f * scale
+      canvas.drawText(supplyLabel, midX + 8f, ry, bodyPaint); ry += 9.8f * scale
+      canvas.drawText("State: $pState (${inv.partyStateCode})", midX + 8f, ry, mutedPaint); ry += 9.2f * scale
+      if (inv.poNumber.isNotBlank()) { canvas.drawText("PO / Ref #: ${inv.poNumber}", midX + 8f, ry, mutedPaint); ry += 9.2f * scale }
+      shipLines.forEach { ln -> canvas.drawText(ln, midX + 8f, ry, mutedPaint); ry += 9f * scale }
+      return topY + infoH + 8f * scale
+    }
+
+    // =========================================================================
+    // DISTINCT THEME HEADERS
+    // =========================================================================
+    if (theme.isThermal) {
+      titlePaint.textAlign = Paint.Align.CENTER
+      canvas.drawText(business.legalName.take(28), pageW / 2f, y + 10f, titlePaint)
+      titlePaint.textAlign = Paint.Align.LEFT
+      y += 14f
+      mutedPaint.textAlign = Paint.Align.CENTER
+      if (business.gstin.isNotBlank()) { canvas.drawText("GSTIN: ${business.gstin}", pageW / 2f, y, mutedPaint); y += 9f }
+      if (business.phone.isNotBlank()) { canvas.drawText("Ph: ${business.phone}", pageW / 2f, y, mutedPaint); y += 9f }
+      canvas.drawText("$docTitle  #${inv.invoiceNumber}", pageW / 2f, y, smallBoldPaint.apply { textAlign = Paint.Align.CENTER }); smallBoldPaint.textAlign = Paint.Align.LEFT; y += 9f
+      canvas.drawText(dateFmt.format(Date(inv.invoiceDateMs)), pageW / 2f, y, mutedPaint); y += 8f
+      mutedPaint.textAlign = Paint.Align.LEFT
+      val dashP = Paint(linePaint).apply { pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f, 3f), 0f) }
+      canvas.drawLine(margin, y, rightX, y, dashP); y += 9f
+      canvas.drawText("Bill To: ${inv.partyName.take(24)}", margin, y, bodyPaint); y += 9f
+      if (inv.partyGstin.isNotBlank()) { canvas.drawText("GSTIN: ${inv.partyGstin}", margin, y, mutedPaint); y += 8f }
+    } else if (!isFirstPage) {
+      // Sleek continuation page header
+      val contBarH = 20f * scale
+      canvas.drawRoundRect(RectF(margin, y, rightX, y + contBarH), 3f, 3f, headerFillPaint)
+      canvas.drawText("${business.legalName.take(36)}  •  $docTitle #${inv.invoiceNumber}", margin + 8f, y + 13f * scale, smallBoldPaint)
+      val rightLbl = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
+      canvas.drawText("Continued — Page $pageNumber of $totalPages", rightX - 8f, y + 13f * scale, rightLbl)
+      y += contBarH + 8f * scale
+    } else {
+      when (spec.headerVariant) {
+        "FULL_BANNER" -> {
+          // STYLISH: Bold full-width deep accent banner with white seller info + pill Invoice # badge
+          val bandH = 82f * scale
+          val bandRect = RectF(margin, y, rightX, y + bandH)
+          canvas.drawRoundRect(bandRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent; style = Paint.Style.FILL })
+          drawSellerDetails(margin + 12f, y + 10f * scale, (rightX - margin) * 0.60f, Color.WHITE, Color.argb(225, 255, 255, 255), allowLogo = true)
+          val pillW = 148f * scale
+          val pillRect = RectF(rightX - pillW - 10f, y + 10f * scale, rightX - 10f, y + 66f * scale)
+          canvas.drawRoundRect(pillRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(42, 255, 255, 255); style = Paint.Style.FILL })
+          val wt = Paint(titlePaint).apply { color = Color.WHITE; textSize = 12.5f * scale; textAlign = Paint.Align.RIGHT }
+          val wn = Paint(headerPaint).apply { color = Color.WHITE; textAlign = Paint.Align.RIGHT }
+          val ws = Paint(mutedPaint).apply { color = Color.argb(235, 255, 255, 255); textAlign = Paint.Align.RIGHT }
+          canvas.drawText(docTitle, pillRect.right - 8f, pillRect.top + 15f * scale, wt)
+          canvas.drawText("# ${inv.invoiceNumber}", pillRect.right - 8f, pillRect.top + 28f * scale, wn)
+          canvas.drawText("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", pillRect.right - 8f, pillRect.top + 39f * scale, ws)
+          if (inv.dueDateMs != null) {
+            val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due"
+            canvas.drawText("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", pillRect.right - 8f, pillRect.top + 49f * scale, ws)
+          }
+          y = bandRect.bottom + 10f * scale
+          y = drawBillToGrid(y, boxed = false)
+        }
+        "CENTER_CREST" -> {
+          // LUXURY: Centered classic serif stationery header with gold ornament line
+          val gold = Color.parseColor("#B48A3E")
+          val centerX = pageW / 2f
+          val crestTitle = Paint(titlePaint).apply { textAlign = Paint.Align.CENTER; textSize = 17.5f * scale; letterSpacing = 0.08f }
+          val subSerif = Paint(mutedPaint).apply { textAlign = Paint.Align.CENTER; color = Color.parseColor("#475569") }
+          if (business.logoPath.isNotBlank() && File(business.logoPath).exists()) {
+            val lb = BitmapFactory.decodeFile(business.logoPath)
+            if (lb != null) {
+              val sz = 36f * scale
+              canvas.drawBitmap(lb, null, fitAspectRect(lb.width, lb.height, RectF(centerX - sz / 2f, y, centerX + sz / 2f, y + sz), alignCenter = true), null)
+              lb.recycle()
+              y += sz + 4f * scale
+            }
+          }
+          wrapLinesSimple(business.legalName.uppercase(), crestTitle, rightX - margin - 24f, 2).forEach { ln ->
+            canvas.drawText(ln, centerX, y + 12f * scale, crestTitle); y += 16f * scale
+          }
+          if (business.gstin.isNotBlank()) { canvas.drawText("GSTIN: ${business.gstin}", centerX, y + 6f * scale, subSerif); y += 10f * scale }
+          val metaLine = listOfNotNull(business.address.takeIf { it.isNotBlank() }, business.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" }).joinToString("  •  ")
+          if (metaLine.isNotBlank()) {
+            wrapLinesSimple(metaLine, subSerif, rightX - margin - 32f, 1).forEach { ln -> canvas.drawText(ln, centerX, y + 6f * scale, subSerif); y += 10f * scale }
+          }
+          y += 4f * scale
+          canvas.drawLine(margin + 24f, y, rightX - 24f, y, Paint().apply { color = gold; strokeWidth = 1f })
+          y += 14f * scale
+          val docP = Paint(smallBoldPaint).apply { color = accent; textAlign = Paint.Align.CENTER; letterSpacing = 0.14f; textSize = 9.5f * scale }
+          canvas.drawText("$docTitle  —  #${inv.invoiceNumber}  •  ${dateFmt.format(Date(inv.invoiceDateMs))}", centerX, y, docP)
+          if (custom.copyLabel.isNotBlank()) {
+            y += 9.5f * scale
+            canvas.drawText(custom.copyLabel, centerX, y, Paint(mutedPaint).apply { textAlign = Paint.Align.CENTER })
+          }
+          y += 10f * scale
+          y = drawBillToGrid(y, boxed = false)
+        }
+        "MINIMAL" -> {
+          // SIMPLE: Open whitespace editorial layout, zero borders, crisp bottom rule
+          val leftEnd = drawSellerDetails(margin, y, (rightX - margin) * 0.58f, Color.parseColor("#0F172A"), Color.parseColor("#64748B"))
+          val mpTitle = Paint(titlePaint).apply { textAlign = Paint.Align.RIGHT; textSize = 18f * scale }
+          val mpSub = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
+          val mpNum = Paint(headerPaint).apply { textAlign = Paint.Align.RIGHT }
+          var ry = y + 14f * scale
+          canvas.drawText(docTitle, rightX, ry, mpTitle); ry += 14f * scale
+          canvas.drawText("# ${inv.invoiceNumber}", rightX, ry, mpNum); ry += 11f * scale
+          canvas.drawText("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", rightX, ry, mpSub); ry += 10f * scale
+          if (inv.dueDateMs != null) {
+            val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due Date"
+            canvas.drawText("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", rightX, ry, mpSub); ry += 10f * scale
+          }
+          y = maxOf(leftEnd, ry) + 6f * scale
+          canvas.drawLine(margin, y, rightX, y, Paint().apply { color = Color.parseColor("#0F172A"); strokeWidth = 1.2f })
+          y += 10f * scale
+          y = drawBillToGrid(y, boxed = false)
+        }
+        "GRID_BOX" -> {
+          // TALLY & BILLBOOK: Iconic structured boxed GST header grid
+          val boxTop = y
+          val hdrH = 26f * scale
+          canvas.drawRect(margin, boxTop, rightX, boxTop + hdrH, if (theme == InvoiceTheme.BILLBOOK || theme == InvoiceTheme.BILLBOOK_A5) Paint().apply { color = accent; style = Paint.Style.FILL } else headerFillPaint)
+          val titleCol = if (theme == InvoiceTheme.BILLBOOK || theme == InvoiceTheme.BILLBOOK_A5) Color.WHITE else Color.parseColor("#0F172A")
+          canvas.drawText(docTitle, margin + 8f, boxTop + 17f * scale, Paint(titlePaint).apply { color = titleCol; textSize = 13f * scale })
+          if (custom.copyLabel.isNotBlank()) {
+            canvas.drawText(custom.copyLabel, rightX - 8f, boxTop + 16f * scale, Paint(mutedPaint).apply { color = titleCol; textAlign = Paint.Align.RIGHT })
+          }
+          val gridTop = boxTop + hdrH
+          val midX = margin + (rightX - margin) * 0.58f
+          val sellerEnd = drawSellerDetails(margin + 8f, gridTop + 6f * scale, (midX - margin - 14f), Color.parseColor("#0F172A"), Color.parseColor("#475569"))
+          var my = gridTop + 16f * scale
+          val metaLbl = Paint(mutedPaint)
+          val metaVal = Paint(smallBoldPaint).apply { textAlign = Paint.Align.RIGHT }
+          fun drawMeta(k: String, v: String) {
+            canvas.drawText(k, midX + 8f, my, metaLbl)
+            canvas.drawText(v, rightX - 8f, my, metaVal)
+            my += 12.5f * scale
+            canvas.drawLine(midX, my - 8.5f * scale, rightX, my - 8.5f * scale, lightDividerPaint)
+          }
+          drawMeta("Invoice #", inv.invoiceNumber)
+          drawMeta("Invoice Date", dateFmt.format(Date(inv.invoiceDateMs)))
+          if (inv.dueDateMs != null) drawMeta(if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due Date", dateFmt.format(Date(inv.dueDateMs)))
+          if (inv.poNumber.isNotBlank()) drawMeta("PO / Ref #", inv.poNumber.take(18))
+          val gridBot = maxOf(sellerEnd + 6f * scale, my)
+          canvas.drawRect(margin, boxTop, rightX, gridBot, Paint().apply { color = accent; style = Paint.Style.STROKE; strokeWidth = 0.9f })
+          canvas.drawLine(midX, gridTop, midX, gridBot, Paint().apply { color = accent; strokeWidth = 0.7f })
+          y = gridBot + 6f * scale
+          y = drawBillToGrid(y, boxed = true)
+        }
+        "COMPACT_A5L" -> {
+          // A5 LANDSCAPE: Crisp horizontal compact header band maximizing vertical item room
+          val barH = 30f * scale
+          canvas.drawRoundRect(RectF(margin, y, rightX, y + barH), 3f, 3f, accentTintFill)
+          canvas.drawRect(margin, y, margin + 4f, y + barH, Paint().apply { color = accent; style = Paint.Style.FILL })
+          canvas.drawText("${business.legalName.take(34)}  •  $docTitle", margin + 10f, y + 13f * scale, Paint(headerPaint).apply { color = accent })
+          val bizMeta = listOfNotNull(business.gstin.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" }, business.phone.takeIf { it.isNotBlank() }?.let { "Ph: $it" }).joinToString("  •  ")
+          canvas.drawText(bizMeta, margin + 10f, y + 23f * scale, mutedPaint)
+          canvas.drawText("#${inv.invoiceNumber}  •  ${dateFmt.format(Date(inv.invoiceDateMs))}", rightX - 8f, y + 13f * scale, Paint(headerPaint).apply { textAlign = Paint.Align.RIGHT })
+          if (custom.copyLabel.isNotBlank()) canvas.drawText(custom.copyLabel, rightX - 8f, y + 23f * scale, Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT })
+          y += barH + 6f * scale
+          y = drawBillToGrid(y, boxed = false, compact = true)
+        }
+        else -> {
+          // MODERN (LEFT_STRIPE) & ADVANCED_GST (GST_HEADER)
+          val stripeTop = y
+          val bandH = 38f * scale
+          canvas.drawRoundRect(RectF(margin, y, rightX, y + bandH), 4f, 4f, accentTintFill)
+          canvas.drawRoundRect(RectF(margin, y, margin + 4.5f, y + bandH), 2f, 2f, Paint().apply { color = accent; style = Paint.Style.FILL })
+          canvas.drawText(docTitle, margin + 12f, y + 16.5f * scale, Paint(titlePaint).apply { textSize = 15f * scale })
+          if (custom.copyLabel.isNotBlank()) {
+            canvas.drawText(custom.copyLabel, margin + 12f, y + 29f * scale, mutedPaint)
+          }
+          canvas.drawText("# ${inv.invoiceNumber}", rightX - 10f, y + 14f * scale, Paint(headerPaint).apply { color = accent; textAlign = Paint.Align.RIGHT })
+          canvas.drawText("Date: ${dateFmt.format(Date(inv.invoiceDateMs))}", rightX - 10f, y + 24f * scale, Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT })
+          if (inv.dueDateMs != null) {
+            val dLbl = if (VoucherType.fromCode(inv.voucherType) == VoucherType.QUOTATION) "Valid Till" else "Due Date"
+            canvas.drawText("$dLbl: ${dateFmt.format(Date(inv.dueDateMs))}", rightX - 10f, y + 33f * scale, Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT })
+          }
+          y += bandH + 8f * scale
+          y = drawSellerDetails(margin, y, rightX - margin - 4f, Color.parseColor("#0F172A"), Color.parseColor("#64748B")) + 6f * scale
+          y = drawBillToGrid(y, boxed = spec.headerVariant == "GST_HEADER")
+          if (spec.headerVariant == "GST_HEADER" && stripeTop >= 0f) {
+            // Subtle accent underline reinforcing official Tax Invoice header
+            canvas.drawLine(margin, y - 4f * scale, rightX, y - 4f * scale, Paint().apply { color = accent; strokeWidth = 1f })
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // ITEMS TABLE (with continuous global numbering & optional vertical grid)
+    // =========================================================================
+    val showGrid = spec.tableGrid == "VERTICAL_BOXED" && !theme.isThermal
+    val colNo = margin + 4f
+    val colNoEnd = margin + 21f * scale
+    val colItem = if (theme.isThermal) margin + 2f else margin + 24f * scale
+    val colQtyRight = if (theme.isThermal) pageW * 0.62f else pageW * (if (theme == InvoiceTheme.A5_LANDSCAPE) 0.58f else 0.54f)
+    val colRateRight = if (theme.isThermal) pageW * 0.78f else pageW * 0.68f
+    val colTaxRight = pageW * 0.79f
+    val colAmtRight = rightX - 6f
+
+    if (!showSummaryOnly) {
+      val tblH = 21f * scale
+      val tableTopY = y
+      canvas.drawRect(margin, y, rightX, y + tblH, headerFillPaint)
+      canvas.drawLine(margin, y, rightX, y, Paint().apply { color = accent; strokeWidth = 1.2f })
+      canvas.drawLine(margin, y + tblH, rightX, y + tblH, Paint().apply { color = accent; strokeWidth = 0.8f })
+      val hy = y + 14f * scale
+      val tblHeadP = Paint(headerPaint).apply { color = accent; textSize = 8.4f * scale }
+      if (!theme.isThermal) canvas.drawText("#", colNo, hy, tblHeadP)
+      canvas.drawText(pdfLbl.item, colItem, hy, tblHeadP)
+      tblHeadP.textAlign = Paint.Align.RIGHT
+      canvas.drawText(pdfLbl.qty, colQtyRight, hy, tblHeadP)
+      if (!theme.isThermal) {
+        canvas.drawText(pdfLbl.rate, colRateRight, hy, tblHeadP)
+        if (inv.gstInvoice) canvas.drawText(pdfLbl.tax, colTaxRight, hy, tblHeadP)
+      }
+      canvas.drawText(pdfLbl.total, colAmtRight, hy, tblHeadP)
+      y += tblH
+
+      preparedLines.forEachIndexed { localIdx, prep ->
+        val line = prep.line
+        val rowH = prep.rowH
+        if (!theme.isThermal && localIdx % 2 == 1) {
+          canvas.drawRect(margin, y, rightX, y + rowH, zebraFill)
+        }
+        var ty = y + 12f * scale
+        if (!theme.isThermal) canvas.drawText("${prep.globalIndex + 1}", colNo, ty, mutedPaint)
+        prep.nameLines.forEach { nLn ->
+          canvas.drawText(nLn, colItem, ty, bodyPaint)
+          ty += 10.2f * scale
+        }
+        prep.metaLines.forEach { mLn ->
+          canvas.drawText(mLn, colItem, ty - 1f, mutedPaint)
+          ty += 8.2f * scale
+        }
+        val numY = y + 12f * scale
+        val qtyTxt = GstCalculator.formatQty(line.qtyMilli) + if (options.showFreeQty && line.freeQtyMilli > 0L) "+${GstCalculator.formatQty(line.freeQtyMilli)}F" else ""
+        bodyPaint.textAlign = Paint.Align.RIGHT
+        canvas.drawText("$qtyTxt ${line.unit.take(4)}", colQtyRight, numY, bodyPaint)
+        if (!theme.isThermal) {
+          canvas.drawText(GstCalculator.paiseToPlainRupees(line.ratePaise), colRateRight, numY, bodyPaint)
+          if (inv.gstInvoice) canvas.drawText(GstCalculator.formatTaxRate(line.taxRateBps), colTaxRight, numY, bodyPaint)
+        }
+        val rowAmtP = Paint(bodyPaint).apply { typeface = Typeface.create(baseFamily, Typeface.BOLD); textAlign = Paint.Align.RIGHT }
+        canvas.drawText(GstCalculator.formatInr(line.totalPaise), colAmtRight, numY, rowAmtP)
+        bodyPaint.textAlign = Paint.Align.LEFT
+        y += rowH
+        canvas.drawLine(margin, y, rightX, y, lightDividerPaint)
+      }
+
+      if (showGrid) {
+        val gridBorder = Paint().apply { color = Color.parseColor("#CBD5E1"); style = Paint.Style.STROKE; strokeWidth = 0.7f }
+        canvas.drawRect(margin, tableTopY, rightX, y, gridBorder)
+        listOf(colNoEnd, colQtyRight + 4f, colRateRight + 4f).forEach { vx ->
+          canvas.drawLine(vx, tableTopY, vx, y, gridBorder)
+        }
+        if (inv.gstInvoice) canvas.drawLine(colTaxRight + 4f, tableTopY, colTaxRight + 4f, y, gridBorder)
+      }
+
+      if (!isLastPage && !theme.isThermal) {
+        mutedPaint.textAlign = Paint.Align.RIGHT
+        canvas.drawText("Continued on page ${pageNumber + 1} of $totalPages…", rightX, y + 14f * scale, mutedPaint)
+        mutedPaint.textAlign = Paint.Align.LEFT
+      }
+    } else {
+      canvas.drawText("Summary & Tax Breakdown — #${inv.invoiceNumber}", margin, y + 8f * scale, smallBoldPaint)
       y += 14f * scale
-      if (line.batchNo.isNotBlank() && !theme.isThermal) {
-        canvas.drawText("  Batch: ${line.batchNo}", colItem, y - 3f, mutedPaint)
-        y += 9f * scale
-      }
-      if (line.serialNumbersJson.isNotBlank()) {
-        canvas.drawText("  SN/IMEI: ${line.serialNumbersJson.take(if (theme.isThermal) 20 else 56)}", colItem, y - 3f, mutedPaint)
-        y += 9f * scale
-      }
-      val customCols = com.example.domain.BusinessConfigCodec.parseLineColumnValues(line.customColumnsJson)
-      if (customCols.isNotEmpty() && !theme.isThermal) {
-        val colText = customCols.entries.joinToString(" • ") { "${it.key}: ${it.value}" }
-        canvas.drawText("  ${colText.take(64)}", colItem, y - 3f, mutedPaint)
-        y += 9f * scale
-      }
     }
 
+    // =========================================================================
+    // SUMMARY, HSN TAX BREAKDOWN, QR, TERMS & SIGNATORY (Last Page Only)
+    // =========================================================================
     if (isLastPage) {
-      y += 4f
-      canvas.drawLine(margin, y, rightX, y, linePaint)
-      y += 12f * scale
+      y += 10f * scale
+      val bottomLimit = pageH - margin - footerReserve
 
-      fun drawSummaryRow(label: String, value: String, bold: Boolean = false) {
-        val p = if (bold) headerPaint else bodyPaint
-        val sx = if (theme.isThermal) margin else pageW * 0.54f
-        canvas.drawText(label, sx, y, p)
-        p.textAlign = Paint.Align.RIGHT
-        canvas.drawText(value, rightX, y, p)
-        p.textAlign = Paint.Align.LEFT
-        y += 12f * scale
-      }
-
-      drawSummaryRow(pdfLbl.subtotal, GstCalculator.formatInr(inv.subtotalPaise))
-      if (inv.cgstPaise > 0) drawSummaryRow("CGST", GstCalculator.formatInr(inv.cgstPaise))
-      if (inv.sgstPaise > 0) drawSummaryRow("SGST", GstCalculator.formatInr(inv.sgstPaise))
-      if (inv.igstPaise > 0) drawSummaryRow("IGST", GstCalculator.formatInr(inv.igstPaise))
-      if (inv.cessPaise > 0) drawSummaryRow("Cess", GstCalculator.formatInr(inv.cessPaise))
-      if (inv.discountPaise > 0) drawSummaryRow(pdfLbl.discount, "-${GstCalculator.formatInr(inv.discountPaise)}")
-      val namedCharges = com.example.domain.BusinessConfigCodec.parseExtraCharges(inv.extraChargesJson)
-      if (namedCharges.isNotEmpty()) {
-        namedCharges.forEach { ch ->
-          drawSummaryRow(ch.name, GstCalculator.formatInr(ch.amountPaise))
-        }
-      } else if (inv.additionalChargesPaise > 0) {
-        drawSummaryRow("Additional Charges", GstCalculator.formatInr(inv.additionalChargesPaise))
-      }
-      if (inv.tcsPaise > 0) drawSummaryRow("TCS (${inv.taxSourceName})", "+${GstCalculator.formatInr(inv.tcsPaise)}")
-      if (inv.tdsPaise > 0) drawSummaryRow("TDS (${inv.taxSourceName})", "-${GstCalculator.formatInr(inv.tdsPaise)}")
-      if (inv.roundOffPaise != 0L) drawSummaryRow("Round Off", GstCalculator.paiseToPlainRupees(inv.roundOffPaise))
-      drawSummaryRow(pdfLbl.grandTotal, GstCalculator.formatInr(inv.grandTotalPaise), bold = true)
-      if (inv.currencyCode != "INR" && inv.exchangeRateMicros > 0L) {
-        val foreignOpt = SupportedCurrencies.find(inv.currencyCode)
-        val foreignMinor = GstCalculator.inrPaiseToForeignMinor(inv.grandTotalPaise, inv.exchangeRateMicros)
-        drawSummaryRow("Equivalent (${inv.currencyCode})", GstCalculator.formatCurrency(foreignMinor, foreignOpt.symbol))
-      }
-      if (inv.paidPaise > 0) drawSummaryRow(pdfLbl.paid, GstCalculator.formatInr(inv.paidPaise))
-      val due = (inv.grandTotalPaise - inv.paidPaise).coerceAtLeast(0L)
-      if (options.includeBalanceDue) {
-        drawSummaryRow(pdfLbl.balanceDue, GstCalculator.formatInr(due), bold = true)
-      }
-
-      if (inv.ewayBillNo.isNotBlank() && !theme.isThermal) {
-        y += 4f
-        canvas.drawText("E-Way Bill: ${inv.ewayBillNo} • Vehicle: ${inv.vehicleNo} • ${inv.transporterName}", margin, y, mutedPaint)
-        y += 11f * scale
-      }
-
-      if (!theme.isThermal) {
+      if (theme.isThermal) {
+        val dashP = Paint(linePaint).apply { pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f, 3f), 0f) }
+        canvas.drawLine(margin, y - 4f, rightX, y - 4f, dashP)
         y += 6f
-        canvas.drawText("Amount in Words: ${GstCalculator.amountInWords(inv.grandTotalPaise)}", margin, y, mutedPaint)
-        y += 14f * scale
+        fun drawThermalRow(label: String, value: String, bold: Boolean = false) {
+          val p = if (bold) headerPaint else bodyPaint
+          canvas.drawText(label, margin, y, p)
+          p.textAlign = Paint.Align.RIGHT
+          canvas.drawText(value, rightX, y, p)
+          p.textAlign = Paint.Align.LEFT
+          y += 11f
+        }
+        drawThermalRow(pdfLbl.subtotal, GstCalculator.formatInr(inv.subtotalPaise))
+        if (inv.cgstPaise > 0) drawThermalRow("CGST", GstCalculator.formatInr(inv.cgstPaise))
+        if (inv.sgstPaise > 0) drawThermalRow("SGST", GstCalculator.formatInr(inv.sgstPaise))
+        if (inv.igstPaise > 0) drawThermalRow("IGST", GstCalculator.formatInr(inv.igstPaise))
+        if (inv.discountPaise > 0) drawThermalRow(pdfLbl.discount, "-${GstCalculator.formatInr(inv.discountPaise)}")
+        drawThermalRow(pdfLbl.grandTotal, GstCalculator.formatInr(inv.grandTotalPaise), bold = true)
+        if (inv.paidPaise > 0) drawThermalRow(pdfLbl.paid, GstCalculator.formatInr(inv.paidPaise))
+        val due = (inv.grandTotalPaise - inv.paidPaise).coerceAtLeast(0L)
+        if (options.includeBalanceDue) drawThermalRow(pdfLbl.balanceDue, GstCalculator.formatInr(due), bold = true)
+      } else {
+        // Optional Dedicated HSN/SAC GST Tax Summary Table (ADVANCED_GST / ADVANCED_GST_A5)
+        if (spec.showHsnSummary && inv.gstInvoice && data.lines.isNotEmpty()) {
+          val hsnRows = buildHsnTaxSummary(data.lines)
+          if (hsnRows.isNotEmpty() && y + (26f + hsnRows.size * 13f) * scale < bottomLimit - 60f * scale) {
+            val hHdrH = 16f * scale
+            canvas.drawRect(margin, y, rightX, y + hHdrH, headerFillPaint)
+            val hp = Paint(smallBoldPaint).apply { color = accent }
+            val cHsn = margin + 5f
+            val cTaxable = margin + (rightX - margin) * 0.34f
+            val cCgst = margin + (rightX - margin) * 0.52f
+            val cSgst = margin + (rightX - margin) * 0.68f
+            val cIgst = margin + (rightX - margin) * 0.84f
+            val cTot = rightX - 5f
+            canvas.drawText("HSN/SAC", cHsn, y + 11f * scale, hp)
+            hp.textAlign = Paint.Align.RIGHT
+            canvas.drawText("Taxable", cTaxable, y + 11f * scale, hp)
+            canvas.drawText("CGST", cCgst, y + 11f * scale, hp)
+            canvas.drawText("SGST", cSgst, y + 11f * scale, hp)
+            canvas.drawText("IGST", cIgst, y + 11f * scale, hp)
+            canvas.drawText("Total Tax", cTot, y + 11f * scale, hp)
+            val hStart = y
+            y += hHdrH
+            val hVal = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT; color = Color.parseColor("#1E293B") }
+            hsnRows.forEach { hr ->
+              canvas.drawText(hr.hsnSac.take(10), cHsn, y + 9.5f * scale, mutedPaint)
+              canvas.drawText(GstCalculator.paiseToPlainRupees(hr.taxablePaise), cTaxable, y + 9.5f * scale, hVal)
+              canvas.drawText(GstCalculator.paiseToPlainRupees(hr.cgstPaise), cCgst, y + 9.5f * scale, hVal)
+              canvas.drawText(GstCalculator.paiseToPlainRupees(hr.sgstPaise), cSgst, y + 9.5f * scale, hVal)
+              canvas.drawText(GstCalculator.paiseToPlainRupees(hr.igstPaise), cIgst, y + 9.5f * scale, hVal)
+              canvas.drawText(GstCalculator.paiseToPlainRupees(hr.totalTaxPaise), cTot, y + 9.5f * scale, hVal)
+              y += 12.5f * scale
+              canvas.drawLine(margin, y, rightX, y, lightDividerPaint)
+            }
+            canvas.drawRect(margin, hStart, rightX, y, Paint().apply { color = Color.parseColor("#CBD5E1"); style = Paint.Style.STROKE; strokeWidth = 0.7f })
+            y += 10f * scale
+          }
+        }
 
-        val qrStartY = y
-        if (options.showBank && business.upiId.isNotBlank() && due > 0L) {
+        val colSplitX = margin + (rightX - margin) * 0.52f
+        val totalsLeft = colSplitX + 12f * scale
+        val summaryStartY = y
+        val due = (inv.grandTotalPaise - inv.paidPaise).coerceAtLeast(0L)
+
+        // Left: Amount in Words + E-Way + UPI QR + Terms
+        val wordsBoxW = colSplitX - margin
+        val wordsLines = wrapLinesSimple(GstCalculator.amountInWords(inv.grandTotalPaise), smallBoldPaint, wordsBoxW - 14f, 3)
+        val wordsH = (16f + wordsLines.size * 10f) * scale
+        canvas.drawRoundRect(RectF(margin, summaryStartY, colSplitX, summaryStartY + wordsH), 4f, 4f, boxFillSoft)
+        canvas.drawText("AMOUNT IN WORDS", margin + 7f, summaryStartY + 10f * scale, Paint(mutedPaint).apply { color = accent })
+        var wy = summaryStartY + 20f * scale
+        wordsLines.forEach { wLn -> canvas.drawText(wLn, margin + 7f, wy, smallBoldPaint); wy += 10f * scale }
+
+        var leftY = summaryStartY + wordsH + 8f * scale
+        if (inv.ewayBillNo.isNotBlank() && leftY + 16f * scale < bottomLimit) {
+          canvas.drawText("E-Way: ${inv.ewayBillNo} • Veh: ${inv.vehicleNo}", margin, leftY + 8f * scale, mutedPaint)
+          leftY += 16f * scale
+        }
+        if (options.showBank && business.upiId.isNotBlank() && due > 0L && leftY + 62f * scale < bottomLimit) {
           val upiUri = QrAndBarcodeHelper.buildUpiPaymentUri(business.upiId, business.legalName, due, inv.invoiceNumber)
           val qrBmp = QrAndBarcodeHelper.generateQrBitmap(upiUri, 140)
           if (qrBmp != null) {
-            val qrSize = 56f * scale
-            canvas.drawBitmap(qrBmp, null, RectF(margin, qrStartY, margin + qrSize, qrStartY + qrSize), null)
-            canvas.drawText("Scan to Pay via UPI", margin, qrStartY + qrSize + 9f, mutedPaint)
+            val qrSize = 52f * scale
+            canvas.drawRoundRect(RectF(margin, leftY, margin + qrSize + 8f, leftY + qrSize + 8f), 4f, 4f, Paint(linePaint).apply { style = Paint.Style.STROKE })
+            canvas.drawBitmap(qrBmp, null, RectF(margin + 4f, leftY + 4f, margin + qrSize + 4f, leftY + qrSize + 4f), null)
+            canvas.drawText("Scan to Pay via UPI", margin + qrSize + 14f, leftY + 18f * scale, smallBoldPaint)
+            wrapLinesSimple(business.upiId, mutedPaint, (colSplitX - (margin + qrSize + 14f)).coerceAtLeast(40f), 2).forEachIndexed { i, ln ->
+              canvas.drawText(ln, margin + qrSize + 14f, leftY + (29f + i * 9.5f) * scale, mutedPaint)
+            }
+            leftY += qrSize + 16f * scale
           }
         }
-
-        if (custom.showSignature) {
-          if (custom.signaturePath.isNotBlank()) {
-            val sigFile = File(custom.signaturePath)
-            if (sigFile.exists()) {
-              val sigBmp = BitmapFactory.decodeFile(sigFile.absolutePath)
-              if (sigBmp != null) {
-                val box = RectF(rightX - 96f * scale, qrStartY, rightX, qrStartY + 38f * scale)
-                val dst = fitAspectRect(sigBmp.width, sigBmp.height, box, alignRight = true)
-                canvas.drawBitmap(sigBmp, null, dst, null)
-                sigBmp.recycle()
-              }
+        if (custom.termsText.isNotBlank() && leftY + 18f * scale < bottomLimit) {
+          val termLines = buildList {
+            custom.termsText.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { para ->
+              addAll(wrapLinesSimple(para, mutedPaint, wordsBoxW - 6f, 4))
+            }
+          }.take(10)
+          canvas.drawText("TERMS & CONDITIONS", margin, leftY + 8f * scale, smallBoldPaint)
+          var tty = leftY + 18f * scale
+          termLines.forEach { tLn ->
+            if (tty < bottomLimit) {
+              canvas.drawText(tLn, margin, tty, mutedPaint)
+              tty += 9.5f * scale
             }
           }
-          mutedPaint.textAlign = Paint.Align.RIGHT
-          canvas.drawText("For ${business.legalName}", rightX, qrStartY + 48f * scale, mutedPaint)
-          canvas.drawText("Authorized Signatory", rightX, qrStartY + 58f * scale, mutedPaint)
-          mutedPaint.textAlign = Paint.Align.LEFT
         }
 
-        val hasCustomFooter = custom.footerEnabled && custom.footerText.isNotBlank()
-        val termsY = if (hasCustomFooter) pageH - margin - 26f * scale else pageH - margin - 14f * scale
-        if (business.termsAndConditions.isNotBlank()) {
-          canvas.drawText("Terms: ${business.termsAndConditions.take(88)}", margin, termsY, mutedPaint)
+        // Right: Totals Breakdown (distinct highlight per theme)
+        val summaryRows = buildList<Triple<String, String, Boolean>> {
+          add(Triple(pdfLbl.subtotal, GstCalculator.formatInr(inv.subtotalPaise), false))
+          if (inv.cgstPaise > 0) add(Triple("CGST", GstCalculator.formatInr(inv.cgstPaise), false))
+          if (inv.sgstPaise > 0) add(Triple("SGST", GstCalculator.formatInr(inv.sgstPaise), false))
+          if (inv.igstPaise > 0) add(Triple("IGST", GstCalculator.formatInr(inv.igstPaise), false))
+          if (inv.cessPaise > 0) add(Triple("Cess", GstCalculator.formatInr(inv.cessPaise), false))
+          if (inv.discountPaise > 0) add(Triple(pdfLbl.discount, "-${GstCalculator.formatInr(inv.discountPaise)}", false))
+          val namedCharges = com.example.domain.BusinessConfigCodec.parseExtraCharges(inv.extraChargesJson)
+          if (namedCharges.isNotEmpty()) {
+            namedCharges.forEach { ch -> add(Triple(ch.name, GstCalculator.formatInr(ch.amountPaise), false)) }
+          } else if (inv.additionalChargesPaise > 0) {
+            add(Triple("Additional Charges", GstCalculator.formatInr(inv.additionalChargesPaise), false))
+          }
+          if (inv.tcsPaise > 0) add(Triple("TCS (${inv.taxSourceName})", "+${GstCalculator.formatInr(inv.tcsPaise)}", false))
+          if (inv.tdsPaise > 0) add(Triple("TDS (${inv.taxSourceName})", "-${GstCalculator.formatInr(inv.tdsPaise)}", false))
+          if (inv.roundOffPaise != 0L) add(Triple("Round Off", GstCalculator.paiseToPlainRupees(inv.roundOffPaise), false))
+          add(Triple(pdfLbl.grandTotal, GstCalculator.formatInr(inv.grandTotalPaise), true))
+          if (inv.currencyCode != "INR" && inv.exchangeRateMicros > 0L) {
+            val foreignOpt = SupportedCurrencies.find(inv.currencyCode)
+            val foreignMinor = GstCalculator.inrPaiseToForeignMinor(inv.grandTotalPaise, inv.exchangeRateMicros)
+            add(Triple("Equivalent (${inv.currencyCode})", GstCalculator.formatCurrency(foreignMinor, foreignOpt.symbol), false))
+          }
+          if (inv.paidPaise > 0) add(Triple(pdfLbl.paid, GstCalculator.formatInr(inv.paidPaise), false))
+          if (options.includeBalanceDue) add(Triple(pdfLbl.balanceDue, GstCalculator.formatInr(due), true))
+        }
+        val rowStep = 13.5f * scale
+        val totalsH = summaryRows.size * rowStep + 8f * scale
+        val totalsBox = RectF(totalsLeft, summaryStartY, rightX, summaryStartY + totalsH)
+        canvas.drawRoundRect(totalsBox, 4f, 4f, Paint(linePaint).apply { style = Paint.Style.STROKE })
+        var ry = summaryStartY + 4f * scale
+        summaryRows.forEach { (label, value, isBold) ->
+          val isGrand = label == pdfLbl.grandTotal
+          val isDue = label == pdfLbl.balanceDue
+          val useSolidFill = isGrand && spec.filledGrandTotal
+          if (useSolidFill) {
+            canvas.drawRect(totalsLeft + 0.5f, ry, rightX - 0.5f, ry + rowStep, Paint().apply { color = accent; style = Paint.Style.FILL })
+          } else if (isBold) {
+            canvas.drawRect(totalsLeft + 0.5f, ry, rightX - 0.5f, ry + rowStep, if (isDue) accentStrongFill else accentTintFill)
+          }
+          val p = when {
+            useSolidFill -> Paint(headerPaint).apply { color = Color.WHITE; textSize = 9.2f * scale }
+            isBold -> Paint(headerPaint).apply { color = if (isGrand) accent else Color.parseColor("#0F172A"); textSize = 9.2f * scale }
+            else -> bodyPaint
+          }
+          val baseline = ry + rowStep * 0.7f
+          canvas.drawText(label, totalsLeft + 7f, baseline, p)
+          p.textAlign = Paint.Align.RIGHT
+          canvas.drawText(value, rightX - 7f, baseline, p)
+          p.textAlign = Paint.Align.LEFT
+          ry += rowStep
+        }
+
+        // Authorized Signatory Box — guaranteed spacing, aligned flush right, never clips/disappears
+        if (custom.showSignature) {
+          val minSigTop = totalsBox.bottom + 10f * scale
+          val availSigH = (bottomLimit - minSigTop - 4f).coerceAtLeast(0f)
+          if (availSigH >= 28f * scale) {
+            val sigBoxH = minOf(66f * scale, availSigH)
+            val sigBox = RectF(totalsLeft, minSigTop, rightX, minSigTop + sigBoxH)
+            canvas.drawRoundRect(sigBox, 4f, 4f, Paint(linePaint).apply { style = Paint.Style.STROKE })
+            val forLabel = wrapLinesSimple("For ${business.legalName}", smallBoldPaint, sigBox.width() - 12f, 1).firstOrNull() ?: "Authorized"
+            smallBoldPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText(forLabel, sigBox.centerX(), sigBox.top + 10.5f * scale, smallBoldPaint)
+            smallBoldPaint.textAlign = Paint.Align.LEFT
+            val sigArea = RectF(
+              sigBox.left + 10f * scale,
+              sigBox.top + 14f * scale,
+              sigBox.right - 10f * scale,
+              (sigBox.bottom - 13.5f * scale).coerceAtLeast(sigBox.top + 18f * scale),
+            )
+            val useTypedSig =
+              (custom.signatureMode.equals("TYPED", ignoreCase = true) && custom.typedSignatureText.isNotBlank()) ||
+                (custom.signaturePath.isBlank() && custom.typedSignatureText.isNotBlank())
+            if (useTypedSig) {
+              com.example.ui.components.TypedSignatureRenderer.drawOnCanvas(
+                canvas = canvas,
+                bounds = sigArea,
+                rawText = custom.typedSignatureText,
+                styleId = custom.typedSignatureStyle,
+                colorHex = custom.typedSignatureColorHex,
+              )
+            } else if (custom.signaturePath.isNotBlank()) {
+              val sigFile = File(custom.signaturePath)
+              if (sigFile.exists()) {
+                val sigBmp = BitmapFactory.decodeFile(sigFile.absolutePath)
+                if (sigBmp != null) {
+                  canvas.drawBitmap(sigBmp, null, fitAspectRect(sigBmp.width, sigBmp.height, sigArea, alignCenter = true), null)
+                  sigBmp.recycle()
+                }
+              }
+            }
+            mutedPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText("Authorized Signatory", sigBox.centerX(), sigBox.bottom - 4.5f * scale, mutedPaint)
+            mutedPaint.textAlign = Paint.Align.LEFT
+          }
         }
       }
     }
 
+    // Bottom Optional Custom Footer Image + Text + Page Number Bar
     if (!theme.isThermal) {
-      if (custom.footerEnabled && custom.footerText.isNotBlank()) {
-        val footerY = pageH - margin - 12f * scale
-        canvas.drawLine(margin, footerY - 9f * scale, rightX, footerY - 9f * scale, linePaint)
-        val fp = Paint(mutedPaint).apply { color = accent }
-        canvas.drawText(custom.footerText.replace('\n', ' ').take(96), margin, footerY, fp)
-      }
+      var fy = pageH - margin - 4f * scale
       mutedPaint.textAlign = Paint.Align.RIGHT
-      canvas.drawText("Page $pageNumber of $totalPages • ${theme.displayName}", rightX, pageH - margin, mutedPaint)
+      canvas.drawText("Page $pageNumber of $totalPages • ${theme.displayName}", rightX, fy, mutedPaint)
       mutedPaint.textAlign = Paint.Align.LEFT
-    } else if (custom.footerEnabled && custom.footerText.isNotBlank()) {
+      canvas.drawText("Generated by Karobar", margin, fy, mutedPaint)
+      fy -= 11f * scale
+      canvas.drawLine(margin, fy, rightX, fy, lightDividerPaint)
+
+      if (hasFooterText) {
+        fy -= 5f * scale
+        val fp = Paint(mutedPaint).apply { color = accent; textAlign = Paint.Align.CENTER; typeface = Typeface.create(baseFamily, Typeface.BOLD) }
+        canvas.drawText(custom.footerText.replace('\n', ' ').take(96), pageW / 2f, fy, fp)
+        fy -= 10f * scale
+      }
+      if (hasFooterImage && footerImgFile != null) {
+        val fBmp = BitmapFactory.decodeFile(footerImgFile.absolutePath)
+        if (fBmp != null) {
+          val outerBot = fy - 4f * scale
+          val outerTop = outerBot - footerOuterH
+          val outerBox = RectF(margin, outerTop, rightX, outerBot)
+          canvas.drawRoundRect(outerBox, 4f, 4f, boxFillSoft)
+          canvas.drawRoundRect(outerBox, 4f, 4f, Paint(lightDividerPaint).apply { style = Paint.Style.STROKE })
+          val innerBox = RectF(outerBox.left + bannerPad, outerBox.top + bannerPad, outerBox.right - bannerPad, outerBox.bottom - bannerPad)
+          canvas.drawBitmap(fBmp, null, fitAspectRect(fBmp.width, fBmp.height, innerBox, alignCenter = true), null)
+          fBmp.recycle()
+        }
+      }
+    } else if (hasFooterText) {
       mutedPaint.textAlign = Paint.Align.CENTER
       canvas.drawText(custom.footerText.replace('\n', ' ').take(34), pageW / 2f, (y + 12f).coerceAtMost(pageH - margin), mutedPaint)
       mutedPaint.textAlign = Paint.Align.LEFT

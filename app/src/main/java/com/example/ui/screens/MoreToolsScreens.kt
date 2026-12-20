@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.CalendarToday
@@ -211,7 +212,7 @@ fun RecurringBillsScreen(
                   val typeLabel = if (tpl.voucherType == "EXPENSE") strings.recurringExpenseLabel else VoucherType.fromCode(tpl.voucherType).shortLabel
                   Text(tpl.title, style = MaterialTheme.typography.titleMedium)
                   Text(
-                    "${tpl.partyName} • $typeLabel • $lineCount item(s)",
+                    "${tpl.partyName} • $typeLabel • $lineCount ${if (lineCount == 1) "item" else "items"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -822,16 +823,19 @@ fun BulkRemindersScreen(
             modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
           ) {
             Row(
-              modifier = Modifier.padding(14.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(pwb.party.name, style = MaterialTheme.typography.titleSmall)
+                Text(pwb.party.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                   "${pwb.party.phone.ifBlank { "No phone" }} • Due ${GstCalculator.formatInr(pwb.balancePaise)}",
                   style = TabularMoneyMedium,
                   color = ledgerColors.collect,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                   if (lastTs != null && lastTs > 0L) "${strings.lastRemindedPrefix}: ${dateFmt.format(Date(lastTs))}"
@@ -1144,7 +1148,7 @@ fun StaffAndAuditScreen(
                   context = context,
                   fileName = "karobar_audit_trail.pdf",
                   title = "${strings.auditTrailLabel} • ${business.legalName}",
-                  subtitle = "${filteredLogs.size} audit event(s)",
+                  subtitle = "${filteredLogs.size} audit ${if (filteredLogs.size == 1) "event" else "events"}",
                   headers = listOf("Timestamp", "Event", "Staff", "Summary"),
                   rows = rows,
                 )

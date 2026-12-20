@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
@@ -12,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +60,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -208,9 +212,13 @@ fun LekhaRoot(
 ) {
   val context = LocalContext.current
   val prefs = remember(context) { UserPreferences(context.applicationContext) }
-  val themeMode by prefs.themeMode.collectAsStateWithLifecycle(initialValue = "SYSTEM")
-  val appLanguage by prefs.appLanguage.collectAsStateWithLifecycle(initialValue = "en")
-  val biometricEnabled by prefs.biometricLockEnabled.collectAsStateWithLifecycle(initialValue = false)
+  val themeModeOrNull by prefs.themeMode.collectAsStateWithLifecycle(initialValue = null)
+  val appLanguageOrNull by prefs.appLanguage.collectAsStateWithLifecycle(initialValue = null)
+  val biometricEnabledOrNull by prefs.biometricLockEnabled.collectAsStateWithLifecycle(initialValue = null)
+  val prefsReady = themeModeOrNull != null && appLanguageOrNull != null && biometricEnabledOrNull != null
+  val themeMode = themeModeOrNull ?: "LIGHT"
+  val appLanguage = appLanguageOrNull ?: "en"
+  val biometricEnabled = biometricEnabledOrNull ?: false
   val strings = remember(appLanguage) { AppLocalization.forLang(appLanguage) }
   var biometricUnlocked by rememberSaveable { mutableStateOf(false) }
 
@@ -221,6 +229,18 @@ fun LekhaRoot(
       else -> isSystemInDarkTheme()
     }
 
+  val hostActivity = context as? FragmentActivity
+  LaunchedEffect(darkTheme, hostActivity) {
+    hostActivity?.enableEdgeToEdge(
+      statusBarStyle =
+        if (darkTheme) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+      navigationBarStyle =
+        if (darkTheme) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+    )
+  }
+
   val firebaseReady = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
   val authFlow = remember(firebaseReady) {
     if (firebaseReady) Firebase.auth.authStateFlow() else kotlinx.coroutines.flow.flowOf<FirebaseUser?>(null)
@@ -230,6 +250,10 @@ fun LekhaRoot(
   )
 
   LekhaBillTheme(darkTheme = darkTheme) {
+    if (!prefsReady) {
+      KarobarSplashLoadingScreen()
+      return@LekhaBillTheme
+    }
     val activity = context as? FragmentActivity
     val needsBioGate =
       biometricEnabled && !biometricUnlocked && BiometricLockHelper.isBiometricAvailable(context) && activity != null
@@ -327,6 +351,8 @@ private fun LekhaAuthenticatedShell(
   val scope = rememberCoroutineScope()
   val credentialManager = remember(context) { CredentialManager.create(context) }
 
+  val businessesLoaded by viewModel.businessesLoaded.collectAsStateWithLifecycle()
+  val initialCloudSyncDone by viewModel.initialCloudSyncDone.collectAsStateWithLifecycle()
   val businesses by viewModel.businesses.collectAsStateWithLifecycle()
   val activeBusiness by viewModel.activeBusiness.collectAsStateWithLifecycle()
   val partiesWithBalance by viewModel.partiesWithBalance.collectAsStateWithLifecycle()
@@ -389,9 +415,18 @@ private fun LekhaAuthenticatedShell(
     }
   }
 
+  // Prevent flashing BusinessSetupScreen before Room emits OR before reinstall cloud restore finishes
+  if (!businessesLoaded || (businesses.isEmpty() && !initialCloudSyncDone)) {
+    KarobarSplashLoadingScreen(
+      subtitle = if (businessesLoaded && businesses.isEmpty()) "Restoring your workspace…" else null,
+    )
+    return
+  }
+
   val activeBiz = activeBusiness
   if (activeBiz == null) {
     var pendingTemplates by remember { mutableStateOf<List<com.example.domain.StarterProductTemplate>>(emptyList()) }
+    var pendingTypedSig by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     BusinessSetupScreen(
       existingBusiness = null,
       canNavigateBack = false,
@@ -400,7 +435,11 @@ private fun LekhaAuthenticatedShell(
       snackbarHost = { SnackbarHost(snackbarHostState) },
       onLookupGstin = { gstin, cb -> viewModel.lookupGstin(gstin, cb) },
       onImportStarterCatalog = { templates -> pendingTemplates = templates },
+      onSaveTypedSignatureSetup = { text, styleId, colorHex ->
+        pendingTypedSig = if (text.isBlank()) null else Triple(text, styleId, colorHex)
+      },
       onSaveFullSetup = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy, bizType, logoPath, sigPath ->
+        val typedTriple = pendingTypedSig
         viewModel.saveBusiness(
           existingId = null,
           legalName = legalName,
@@ -420,8 +459,13 @@ private fun LekhaAuthenticatedShell(
           businessType = bizType,
           logoPath = logoPath,
           signaturePath = sigPath,
+          typedSignatureText = typedTriple?.first,
+          typedSignatureStyle = typedTriple?.second,
+          typedSignatureColorHex = typedTriple?.third,
+          signatureMode = if (typedTriple != null) "TYPED" else if (sigPath.isNotBlank()) "IMAGE" else null,
         )
         pendingTemplates = emptyList()
+        pendingTypedSig = null
       },
       onJoinByCode = { code, onDone -> viewModel.joinBusinessWithCode(code, onDone) },
     )
@@ -1284,6 +1328,7 @@ private fun LekhaAuthenticatedShell(
                   navController.popBackStack()
                 }
               },
+              onSaveTermsTemplate = { tpl -> viewModel.saveTermsTemplate(tpl) },
             )
           }
 
@@ -1648,6 +1693,9 @@ private fun LekhaAuthenticatedShell(
                 viewModel.updateBusinessBranding(signaturePath = path)
               },
               onShowMessage = { msg -> viewModel.postMessage(msg) },
+              onSaveTermsTemplate = { tpl -> viewModel.saveTermsTemplate(tpl) },
+              onDeleteTermsTemplate = { id -> viewModel.deleteTermsTemplate(id) },
+              onSetDefaultTermsTemplate = { id, docType -> viewModel.setDefaultTermsTemplate(id, docType) },
             )
           }
 
@@ -1846,6 +1894,9 @@ private fun LekhaAuthenticatedShell(
                 viewModel.updateBusinessBranding(referredByCode = code)
               },
               onResetBusinessData = { viewModel.resetActiveBusinessData() },
+              onDeleteBusiness = { bizId -> viewModel.deleteBusiness(bizId) },
+              onSaveTypedSignature = { text, styleId, colorHex -> viewModel.saveBusinessTypedSignature(text, styleId, colorHex) },
+              onClearTypedSignature = { viewModel.clearBusinessTypedSignature() },
               onOpenInvoiceSettings = { navController.navigate(ROUTE_INVOICE_SETTINGS) },
               onOpenStaffAttendance = { navController.navigate(ROUTE_STAFF_ATTENDANCE) },
               onOpenLoyalty = { navController.navigate(ROUTE_LOYALTY) },
@@ -1872,6 +1923,7 @@ private fun LekhaAuthenticatedShell(
           composable(ROUTE_BUSINESS_SETUP) {
             val targetBiz = businesses.firstOrNull { it.id == editingBusinessId }
             var pendingTemplates by remember { mutableStateOf<List<com.example.domain.StarterProductTemplate>>(emptyList()) }
+            var pendingTypedSig by remember { mutableStateOf<Triple<String, String, String>?>(null) }
             BusinessSetupScreen(
               existingBusiness = targetBiz,
               canNavigateBack = true,
@@ -1879,7 +1931,11 @@ private fun LekhaAuthenticatedShell(
               strings = strings,
               onLookupGstin = { gstin, cb -> viewModel.lookupGstin(gstin, cb) },
               onImportStarterCatalog = { templates -> pendingTemplates = templates },
+              onSaveTypedSignatureSetup = { text, styleId, colorHex ->
+                pendingTypedSig = if (text.isBlank()) null else Triple(text, styleId, colorHex)
+              },
               onSaveFullSetup = { legalName, tradeName, phone, email, gstin, gstReg, stateCode, address, prefix, nextNum, upi, terms, refBy, bizType, logoPath, sigPath ->
+                val typedTriple = pendingTypedSig
                 viewModel.saveBusiness(
                   existingId = targetBiz?.id,
                   legalName = legalName,
@@ -1899,9 +1955,14 @@ private fun LekhaAuthenticatedShell(
                   businessType = bizType,
                   logoPath = logoPath,
                   signaturePath = sigPath,
+                  typedSignatureText = typedTriple?.first,
+                  typedSignatureStyle = typedTriple?.second,
+                  typedSignatureColorHex = typedTriple?.third,
+                  signatureMode = if (typedTriple != null) "TYPED" else if (sigPath.isNotBlank()) "IMAGE" else null,
                   onDone = { navController.popBackStack() },
                 )
                 pendingTemplates = emptyList()
+                pendingTypedSig = null
               },
               onJoinByCode = { code, onDone ->
                 viewModel.joinBusinessWithCode(code) {
@@ -1984,5 +2045,49 @@ private fun LekhaAuthenticatedShell(
       },
       strings = strings,
     )
+  }
+}
+
+@Composable
+private fun KarobarSplashLoadingScreen(subtitle: String? = null) {
+  Box(
+    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+        modifier = Modifier.size(68.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Text(
+            text = "₹",
+            style = MaterialTheme.typography.headlineLarge,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+          )
+        }
+      }
+      Text(
+        text = "Karobar",
+        style = MaterialTheme.typography.headlineSmall,
+        color = MaterialTheme.colorScheme.onBackground,
+      )
+      androidx.compose.material3.CircularProgressIndicator(
+        modifier = Modifier.size(24.dp),
+        strokeWidth = 2.5.dp,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      if (!subtitle.isNullOrBlank()) {
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
   }
 }

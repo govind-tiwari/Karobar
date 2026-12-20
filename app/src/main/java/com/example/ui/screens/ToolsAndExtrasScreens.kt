@@ -3,19 +3,23 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -23,6 +27,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CardGiftcard
@@ -42,7 +50,9 @@ import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warehouse
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,12 +62,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +99,7 @@ import com.example.domain.InvoiceTheme
 import com.example.pdf.InvoiceRenderOptions
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
+import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.InvoiceThemeLivePreviewCard
 import java.io.File
@@ -126,43 +141,59 @@ fun ToolsHubScreen(
   staffRole: StaffRole = StaffRole.ADMIN,
   onOpenHelp: () -> Unit = onOpenSettings,
 ) {
-  val cards =
-    buildList {
-      add(ToolEntry(strings.posCounterLabel, "Fast retail counter checkout with quick items & UPI", Icons.Filled.PointOfSale, onOpenPosCounter))
-      add(ToolEntry(strings.reports, "P&L, Balance Sheet, GSTR-1/2/3B, HSN, Ageing, Excel & Tally", Icons.Filled.Assessment, onOpenReports))
-      if (staffRole.canViewFinancialReports) {
-        add(ToolEntry(strings.caExportPackTitle, strings.caExportPackSubtitle, Icons.Filled.Assessment, onOpenCaExport))
-        add(ToolEntry(strings.cashAndBank, "Accounts, Loans, IFSC lookup, CSV Recon & Cheques", Icons.Filled.AccountBalance, onOpenCashBank))
-      }
-      if (staffRole.canRecordPaymentsAndExpenses) {
-        add(ToolEntry(strings.expenses, "Categorized expenses with GST ITC & account link", Icons.Filled.Receipt, onOpenExpenses))
-      }
-      add(ToolEntry(strings.godowns, "Multi-warehouse stock & movement timeline", Icons.Filled.Warehouse, onOpenGodowns))
-      if (staffRole.canCreateOrEditVouchers) {
-        add(ToolEntry(strings.recurringBillsLabel, "Automated Daily, Weekly & Monthly bill schedules", Icons.Filled.EventRepeat, onOpenRecurring))
-        add(ToolEntry(strings.scanBill, "Extract GSTIN, bill # & items from photo", Icons.Filled.DocumentScanner, onOpenOcrScan))
-      }
-      add(ToolEntry(strings.bulkPaymentRemindersTitle, strings.bulkPaymentRemindersSubtitle, Icons.Filled.Campaign, onOpenBulkReminders))
-      add(ToolEntry(strings.businessCardLabel, "Digital visiting card & festival greetings with UPI QR", Icons.Filled.Badge, onOpenBusinessCard))
-      add(ToolEntry(strings.productCatalogueLabel, "Generate & share item price catalogue PDF", Icons.AutoMirrored.Filled.MenuBook, onShareCataloguePdf))
-      if (staffRole.canManageStaff) {
-        add(ToolEntry("${strings.staffAndRolesLabel} ($staffRoleLabel)", "Multi-user PIN roles & tamper-evident audit log", Icons.Filled.Groups, onOpenStaffAndAudit))
-        add(ToolEntry(strings.staffAttendanceTitle, strings.staffAttendanceSubtitle, Icons.Filled.Badge, onOpenStaffAttendance))
-      }
-      add(ToolEntry(strings.loyaltyTitle, strings.loyaltySubtitle, Icons.Filled.CardGiftcard, onOpenLoyalty))
-      add(ToolEntry(strings.gstFinderTitle, strings.gstFinderSubtitle, Icons.Filled.Percent, onOpenGstFinder))
-      if (staffRole.canManageBusinessSettings) {
-        add(ToolEntry(strings.invoiceSettingsTitle, strings.invoiceSettingsSubtitle, Icons.Filled.Tune, onOpenInvoiceSettings))
-      }
-      if (staffRole.canDeleteOrReset) {
-        add(ToolEntry("${strings.recycleBin} ($deletedCount)", strings.recycleBinSubtitle, Icons.Filled.RestoreFromTrash, onOpenRecycleBin))
-      }
-      add(ToolEntry(strings.helpAndFaqLabel, strings.helpChecklistSubtitle, Icons.AutoMirrored.Filled.HelpOutline, onOpenHelp))
-      add(ToolEntry(strings.settingsTitle, "Themes, Signature, PIN Lock, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings))
-    }
+  val sections =
+    buildList<Pair<String, List<ToolEntry>>> {
+      add(
+        "Daily Operations" to buildList {
+          add(ToolEntry(strings.posCounterLabel, "Fast retail counter checkout with quick items & UPI", Icons.Filled.PointOfSale, onOpenPosCounter))
+          add(ToolEntry(strings.godowns, "Multi-warehouse stock & movement timeline", Icons.Filled.Warehouse, onOpenGodowns))
+          if (staffRole.canCreateOrEditVouchers) {
+            add(ToolEntry(strings.recurringBillsLabel, "Automated Daily, Weekly & Monthly bill schedules", Icons.Filled.EventRepeat, onOpenRecurring))
+            add(ToolEntry(strings.scanBill, "Extract GSTIN, bill # & items from photo", Icons.Filled.DocumentScanner, onOpenOcrScan))
+          }
+          if (staffRole.canRecordPaymentsAndExpenses) {
+            add(ToolEntry(strings.expenses, "Categorized expenses with GST ITC & account link", Icons.Filled.Receipt, onOpenExpenses))
+          }
+        }
+      )
+      add(
+        "Accounting & GST" to buildList {
+          add(ToolEntry(strings.reports, "P&L, Balance Sheet, GSTR-1/2/3B, HSN, Ageing, Excel & Tally", Icons.Filled.Assessment, onOpenReports))
+          if (staffRole.canViewFinancialReports) {
+            add(ToolEntry(strings.caExportPackTitle, strings.caExportPackSubtitle, Icons.Filled.Assessment, onOpenCaExport))
+            add(ToolEntry(strings.cashAndBank, "Accounts, Loans, IFSC lookup, CSV Recon & Cheques", Icons.Filled.AccountBalance, onOpenCashBank))
+          }
+          add(ToolEntry(strings.gstFinderTitle, strings.gstFinderSubtitle, Icons.Filled.Percent, onOpenGstFinder))
+        }
+      )
+      add(
+        "Customers & Growth" to listOf(
+          ToolEntry(strings.bulkPaymentRemindersTitle, strings.bulkPaymentRemindersSubtitle, Icons.Filled.Campaign, onOpenBulkReminders),
+          ToolEntry(strings.businessCardLabel, "Digital visiting card & festival greetings with UPI QR", Icons.Filled.Badge, onOpenBusinessCard),
+          ToolEntry(strings.productCatalogueLabel, "Generate & share item price catalogue PDF", Icons.AutoMirrored.Filled.MenuBook, onShareCataloguePdf),
+          ToolEntry(strings.loyaltyTitle, strings.loyaltySubtitle, Icons.Filled.CardGiftcard, onOpenLoyalty),
+        )
+      )
+      add(
+        "Settings, Team & Safety" to buildList {
+          if (staffRole.canManageStaff) {
+            add(ToolEntry("${strings.staffAndRolesLabel} ($staffRoleLabel)", "Multi-user PIN roles & tamper-evident audit log", Icons.Filled.Groups, onOpenStaffAndAudit))
+            add(ToolEntry(strings.staffAttendanceTitle, strings.staffAttendanceSubtitle, Icons.Filled.Badge, onOpenStaffAttendance))
+          }
+          if (staffRole.canManageBusinessSettings) {
+            add(ToolEntry(strings.invoiceSettingsTitle, strings.invoiceSettingsSubtitle, Icons.Filled.Tune, onOpenInvoiceSettings))
+          }
+          if (staffRole.canDeleteOrReset) {
+            add(ToolEntry("${strings.recycleBin} ($deletedCount)", strings.recycleBinSubtitle, Icons.Filled.RestoreFromTrash, onOpenRecycleBin))
+          }
+          add(ToolEntry(strings.helpAndFaqLabel, strings.helpChecklistSubtitle, Icons.AutoMirrored.Filled.HelpOutline, onOpenHelp))
+          add(ToolEntry(strings.settingsTitle, "Themes, Signature, PIN Lock, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings))
+        }
+      )
+    }.filter { it.second.isNotEmpty() }
 
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier.fillMaxSize().testTag("tools_hub_list"),
     contentPadding = PaddingValues(
       top = contentPadding.calculateTopPadding() + 12.dp,
       bottom = contentPadding.calculateBottomPadding() + 92.dp,
@@ -187,23 +218,50 @@ fun ToolsHubScreen(
           Text(
             strings.forYouSubtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
           )
         }
       }
     }
-    items(cards) { entry ->
-      Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { entry.onClick() },
-      ) {
-        Row(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-          Icon(entry.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-          Column(modifier = Modifier.weight(1f)) {
-            Text(entry.title, style = MaterialTheme.typography.titleMedium)
-            Text(entry.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    sections.forEach { (sectionTitle, entries) ->
+      item(key = "section_$sectionTitle") {
+        Text(
+          text = sectionTitle,
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(top = 6.dp, start = 4.dp),
+        )
+      }
+      items(entries, key = { "${sectionTitle}_${it.title}" }) { entry ->
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { entry.onClick() },
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Surface(
+              color = MaterialTheme.colorScheme.primaryContainer,
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.size(40.dp),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(entry.icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(22.dp))
+              }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(entry.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(entry.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(
+              Icons.AutoMirrored.Filled.KeyboardArrowRight,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
       }
@@ -227,6 +285,7 @@ fun RecycleBinScreen(
   onPurge: (String) -> Unit,
   strings: AppStrings = AppLocalization.forLang("en"),
 ) {
+  var pendingPurge by remember { mutableStateOf<InvoiceWithLines?>(null) }
   Scaffold(
     topBar = {
       TopAppBar(
@@ -249,7 +308,11 @@ fun RecycleBinScreen(
     ) {
       if (deletedInvoices.isEmpty()) {
         item {
-          Text("Recycle Bin is empty.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          EmptyLedgerCard(
+            title = "Recycle Bin is empty",
+            subtitle = "Deleted bills and quotations appear here first so you can restore them anytime before permanent removal.",
+            modifier = Modifier.widthIn(max = 720.dp),
+          )
         }
       } else {
         items(deletedInvoices, key = { it.invoice.id }) { item ->
@@ -260,22 +323,47 @@ fun RecycleBinScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
           ) {
-            Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
               Column(modifier = Modifier.weight(1f)) {
-                Text("${inv.invoiceNumber} • ${inv.partyName}", style = MaterialTheme.typography.titleSmall)
-                Text("${inv.voucherType} • ${GstCalculator.formatInr(inv.grandTotalPaise)}", style = MaterialTheme.typography.bodySmall)
+                Text("${inv.invoiceNumber} • ${inv.partyName}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${inv.voucherType} • ${GstCalculator.formatInr(inv.grandTotalPaise)}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
               IconButton(onClick = { onRecover(inv.id) }) {
-                Icon(Icons.Filled.RestoreFromTrash, contentDescription = "Recover")
+                Icon(Icons.Filled.RestoreFromTrash, contentDescription = "Restore ${inv.invoiceNumber}", tint = MaterialTheme.colorScheme.primary)
               }
-              IconButton(onClick = { onPurge(inv.id) }) {
-                Icon(Icons.Filled.DeleteForever, contentDescription = "Delete Forever")
+              IconButton(onClick = { pendingPurge = item }) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = "Delete ${inv.invoiceNumber} permanently", tint = MaterialTheme.colorScheme.error)
               }
             }
           }
         }
       }
     }
+  }
+  pendingPurge?.let { target ->
+    val inv = target.invoice
+    AlertDialog(
+      onDismissRequest = { pendingPurge = null },
+      title = { Text("Delete Permanently?") },
+      text = {
+        Text(
+          "This will permanently remove ${inv.invoiceNumber} (${inv.partyName}, ${GstCalculator.formatInr(inv.grandTotalPaise)}). This action cannot be undone.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onPurge(inv.id)
+            pendingPurge = null
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) { Text("Delete Forever") }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingPurge = null }) { Text("Cancel") }
+      },
+    )
   }
 }
 
@@ -385,74 +473,86 @@ fun InvoiceThemePickerSheet(
     onDismissRequest = onDismiss,
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
   ) {
-    Column(
+    BoxWithConstraints(
       modifier = Modifier
         .fillMaxWidth()
         .navigationBarsPadding()
         .imePadding()
-        .padding(horizontal = 16.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+        .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .weight(1f, fill = false)
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text("Select Invoice Theme & Preview", style = MaterialTheme.typography.titleLarge)
+      val isWide = maxWidth >= 600.dp
+      val isCompactHeight = maxHeight < 600.dp
+      val mobilePreviewMaxH = if (isCompactHeight) 160.dp else 290.dp
+      val mobileThumbH = if (isCompactHeight) 62.dp else 94.dp
 
-        InvoiceThemeLivePreviewCard(
-          business = previewBiz,
-          theme = InvoiceTheme.fromId(selectedTheme),
-          colorHex = selectedColor,
-          options = renderOptions,
-          invoiceWithLines = invoiceWithLines,
-          party = party,
-          thermalWidthMm = thermalWidthMm,
-          maxPreviewHeight = 145.dp,
-        )
-
-        Text("All Invoice Themes (${InvoiceTheme.entries.size})", style = MaterialTheme.typography.labelLarge)
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+      @Composable
+      fun ThemeThumbnailCard(theme: InvoiceTheme, cardWidth: androidx.compose.ui.unit.Dp?) {
+        val isSelected = selectedTheme == theme.id
+        val sizeTag =
+          when {
+            theme.isThermal -> "${thermalWidthMm}mm"
+            theme == InvoiceTheme.A5_LANDSCAPE -> "A5L"
+            theme.isA5 -> "A5"
+            else -> "A4"
+          }
+        val thumbBmp = remember(previewBiz.legalName, previewBiz.gstin, theme.id, selectedColor, thermalWidthMm) {
+          com.example.pdf.InvoicePdfGenerator.renderThemePreviewBitmap(
+            business = previewBiz,
+            theme = theme,
+            colorHex = selectedColor,
+            options = renderOptions,
+            invoiceWithLines = invoiceWithLines,
+            party = party,
+            thermalWidthMm = thermalWidthMm,
+            targetWidthPx = 220,
+          )
+        }
+        Card(
+          onClick = { selectedTheme = theme.id },
+          colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+          ),
+          border = BorderStroke(
+            if (isSelected) 2.dp else 1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+          ),
+          shape = RoundedCornerShape(12.dp),
+          modifier = (if (cardWidth != null) Modifier.width(cardWidth) else Modifier.fillMaxWidth())
+            .testTag("theme_card_${theme.id}"),
         ) {
-          InvoiceTheme.entries.forEach { theme ->
-            val isSelected = selectedTheme == theme.id
-            val sizeTag =
-              when {
-                theme.isThermal -> "${thermalWidthMm}mm"
-                theme.isA5 -> "A5"
-                else -> "A4"
-              }
-            Card(
-              onClick = { selectedTheme = theme.id },
-              colors = CardDefaults.cardColors(
-                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-              ),
-              border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.testTag("theme_card_${theme.id}"),
+          Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Surface(
+              color = Color.White,
+              shape = RoundedCornerShape(6.dp),
+              border = BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
+              modifier = Modifier.fillMaxWidth().height(if (isWide) 118.dp else mobileThumbH),
             ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                if (isSelected) {
-                  Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                }
-                Column {
-                  Text(theme.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  Text(sizeTag, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+              Image(
+                bitmap = thumbBmp.asImageBitmap(),
+                contentDescription = "${theme.displayName} theme thumbnail",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(2.dp),
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              if (isSelected) {
+                Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text(theme.displayName, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sizeTag, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
               }
             }
           }
         }
+      }
 
-        Text("Accent Color", style = MaterialTheme.typography.labelLarge)
+      @Composable
+      fun AccentSwatchRow() {
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -478,13 +578,94 @@ fun InvoiceThemePickerSheet(
         }
       }
 
-      Button(
-        onClick = { onSelect(selectedTheme, selectedColor) },
-        modifier = Modifier.fillMaxWidth().testTag("apply_theme_btn"),
-      ) {
-        Text("Apply ${InvoiceTheme.fromId(selectedTheme).displayName} Theme", maxLines = 1, overflow = TextOverflow.Ellipsis)
+      if (isWide) {
+        // Tablet / Desktop side-by-side workspace: large invoice focus + visual theme grid
+        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 680.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Select Invoice Theme & Live Preview", style = MaterialTheme.typography.titleLarge)
+          Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            InvoiceThemeLivePreviewCard(
+              business = previewBiz,
+              theme = InvoiceTheme.fromId(selectedTheme),
+              colorHex = selectedColor,
+              options = renderOptions,
+              invoiceWithLines = invoiceWithLines,
+              party = party,
+              thermalWidthMm = thermalWidthMm,
+              maxPreviewHeight = 520.dp,
+              modifier = Modifier.weight(1.3f).fillMaxHeight(),
+            )
+            Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text("All Invoice Themes (${InvoiceTheme.entries.size})", style = MaterialTheme.typography.labelLarge)
+              LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                items(InvoiceTheme.entries) { t ->
+                  ThemeThumbnailCard(t, cardWidth = null)
+                }
+              }
+              Text("Accent Color", style = MaterialTheme.typography.labelLarge)
+              AccentSwatchRow()
+              Button(
+                onClick = { onSelect(selectedTheme, selectedColor) },
+                modifier = Modifier.fillMaxWidth().testTag("apply_theme_btn"),
+              ) {
+                Text("Apply ${InvoiceTheme.fromId(selectedTheme).displayName} Theme", maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+            }
+          }
+        }
+      } else {
+        // Mobile layout: clear readable preview + real visual theme thumbnails + accessible controls
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .weight(1f, fill = false)
+              .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text("Select Invoice Theme & Preview", style = MaterialTheme.typography.titleLarge)
+
+            InvoiceThemeLivePreviewCard(
+              business = previewBiz,
+              theme = InvoiceTheme.fromId(selectedTheme),
+              colorHex = selectedColor,
+              options = renderOptions,
+              invoiceWithLines = invoiceWithLines,
+              party = party,
+              thermalWidthMm = thermalWidthMm,
+              maxPreviewHeight = mobilePreviewMaxH,
+            )
+
+            Text("All Invoice Themes (${InvoiceTheme.entries.size})", style = MaterialTheme.typography.labelLarge)
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              InvoiceTheme.entries.forEach { theme ->
+                ThemeThumbnailCard(theme, cardWidth = 112.dp)
+              }
+            }
+
+            Text("Accent Color", style = MaterialTheme.typography.labelLarge)
+            AccentSwatchRow()
+          }
+
+          Button(
+            onClick = { onSelect(selectedTheme, selectedColor) },
+            modifier = Modifier.fillMaxWidth().testTag("apply_theme_btn"),
+          ) {
+            Text("Apply ${InvoiceTheme.fromId(selectedTheme).displayName} Theme", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          Spacer(modifier = Modifier.height(6.dp))
+        }
       }
-      Spacer(modifier = Modifier.height(6.dp))
     }
   }
 }

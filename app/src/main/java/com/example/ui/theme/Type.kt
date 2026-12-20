@@ -55,11 +55,11 @@ val LekhaTypography =
     titleMedium = FlobizH4,
     titleSmall = FlobizH5,
     bodyLarge = FlobizBody2,
-    bodyMedium = FlobizBody3,
-    bodySmall = FlobizBody4,
+    bodyMedium = FlobizBody3.copy(fontSize = 13.sp, lineHeight = 18.sp),
+    bodySmall = FlobizBody4.copy(fontSize = 12.sp, lineHeight = 17.sp),
     labelLarge = FlobizH5.copy(fontSize = 13.sp),
-    labelMedium = FlobizH6,
-    labelSmall = FlobizH7.copy(fontSize = 10.sp),
+    labelMedium = FlobizH6.copy(fontSize = 11.5.sp, lineHeight = 16.sp),
+    labelSmall = FlobizH7.copy(fontSize = 11.sp, lineHeight = 15.sp),
   )
 
 val TabularMoneyLarge =

@@ -380,16 +380,33 @@ fun InvoicesScreen(
                   border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                   modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { clickAction() },
                 ) {
-                  Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
                     Column(modifier = Modifier.weight(1f)) {
-                      Text("Expense • ${e.categoryName}", style = MaterialTheme.typography.titleSmall)
+                      Text(
+                        "Expense • ${e.categoryName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
                       Text(
                         "${e.partyName.ifBlank { e.paymentMode }} • ${dateFmt.format(Date(e.expenseDateMs))}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                       )
                     }
-                    Text("- ${GstCalculator.formatInr(e.amountPaise)}", style = TabularMoneyMedium, color = ledgerColors.pay)
+                    Text(
+                      "- ${GstCalculator.formatInr(e.amountPaise)}",
+                      style = TabularMoneyMedium,
+                      color = ledgerColors.pay,
+                      maxLines = 1,
+                      softWrap = false,
+                    )
                   }
                 }
               }
@@ -474,9 +491,11 @@ fun InvoicesScreen(
               }
               Spacer(modifier = Modifier.height(2.dp))
               Text(
-                "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))} • ${item.lines.size} item(s)${if (inv.poNumber.isNotBlank()) " • PO: ${inv.poNumber}" else ""}",
+                "${inv.invoiceNumber} • ${dateFmt.format(Date(inv.invoiceDateMs))} • ${item.lines.size} ${if (item.lines.size == 1) "item" else "items"}${if (inv.poNumber.isNotBlank()) " • PO: ${inv.poNumber}" else ""}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
               if (duePaise > 0L && inv.status != "CANCELLED") {
                 Spacer(modifier = Modifier.height(2.dp))
@@ -584,7 +603,7 @@ fun InvoicesScreen(
               )
               Column(modifier = Modifier.weight(1f)) {
                 Text("${ch.invoice.invoiceNumber} • ${ch.invoice.partyName}", style = MaterialTheme.typography.titleSmall)
-                Text("${ch.lines.size} item(s) • ${GstCalculator.formatInr(ch.invoice.grandTotalPaise)}", style = MaterialTheme.typography.bodySmall)
+                Text("${ch.lines.size} ${if (ch.lines.size == 1) "item" else "items"} • ${GstCalculator.formatInr(ch.invoice.grandTotalPaise)}", style = MaterialTheme.typography.bodySmall)
               }
             }
           }

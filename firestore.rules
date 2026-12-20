@@ -382,6 +382,23 @@ service cloud.firestore {
              data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0;
     }
 
+    function isValidItemBatch(data, userId, businessId) {
+      return isValidScopedDoc(data, userId, businessId) &&
+             data.keys().hasOnly([
+               'userId', 'businessId', 'itemId', 'batchNo', 'expiryMs',
+               'qtyMilli', 'mrpPaise', 'purchasePricePaise', 'salePricePaise',
+               'deleted', 'clientUpdatedAtMs', 'updatedAt'
+             ]) &&
+             data.itemId is string && isValidId(data.itemId) &&
+             data.batchNo is string && data.batchNo.size() >= 1 && data.batchNo.size() <= 64 &&
+             isOptIntMin(data, 'expiryMs', 0) &&
+             data.qtyMilli is int &&
+             data.mrpPaise is int && data.mrpPaise >= 0 &&
+             data.purchasePricePaise is int && data.purchasePricePaise >= 0 &&
+             data.salePricePaise is int && data.salePricePaise >= 0 &&
+             isValidTs(data.updatedAt);
+    }
+
     function isValidBusinessInvite(data) {
       return data.ownerUid is string && isValidId(data.ownerUid) &&
              data.businessId is string && isValidId(data.businessId) &&
@@ -1018,6 +1035,21 @@ service cloud.firestore {
                            incoming().userId == existing().userId && incoming().businessId == existing().businessId &&
                            isValidTs(incoming().updatedAt);
           allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(variantId);
+        }
+
+        match /itemBatches/{batchId} {
+          allow read: if hasBizAccess(userId, businessId) && isValidId(businessId);
+          allow create: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(batchId) &&
+                           isValidItemBatch(incoming(), userId, businessId) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/businesses/$(businessId));
+          allow update: if canBizWrite(userId, businessId, ['ADMIN', 'MANAGER', 'CASHIER']) &&
+                           isValidId(businessId) && isValidId(batchId) &&
+                           isValidItemBatch(incoming(), userId, businessId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().businessId == existing().businessId &&
+                           incoming().itemId == existing().itemId;
+          allow delete: if isOwner(userId) && isValidId(businessId) && isValidId(batchId);
         }
 
         match /expenseLines/{lineId} {

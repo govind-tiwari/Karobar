@@ -173,12 +173,12 @@ fun LoyaltyDashboardScreen(
         }
         items(redemptionInvoices.take(15), key = { it.invoice.id }) { iw ->
           FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-            Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-              Column {
-                Text("${iw.invoice.invoiceNumber} • ${iw.invoice.partyName}", style = MaterialTheme.typography.titleSmall)
-                Text(iw.invoice.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("${iw.invoice.invoiceNumber} • ${iw.invoice.partyName}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(iw.invoice.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
               }
-              Text("${iw.invoice.grandTotalPaise / 100} ₹", style = TabularMoneyMedium)
+              Text(com.example.domain.GstCalculator.formatInr(iw.invoice.grandTotalPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false)
             }
           }
         }

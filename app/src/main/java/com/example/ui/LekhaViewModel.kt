@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -118,8 +119,22 @@ class LekhaViewModel(
     MutableStateFlow(SupportedCurrencies.all.associate { it.code to it.defaultInrRate })
   val fxRates: StateFlow<Map<String, Double>> = _fxRates.asStateFlow()
 
+  private val _businessesLoaded = MutableStateFlow(false)
+  val businessesLoaded: StateFlow<Boolean> = _businessesLoaded.asStateFlow()
+
+  private val _initialCloudSyncDone = MutableStateFlow(false)
+  val initialCloudSyncDone: StateFlow<Boolean> = _initialCloudSyncDone.asStateFlow()
+
+  private val _initialCloudSyncError = MutableStateFlow<String?>(null)
+  val initialCloudSyncError: StateFlow<String?> = _initialCloudSyncError.asStateFlow()
+
+  fun skipInitialCloudRestore() {
+    _initialCloudSyncDone.value = true
+  }
+
   val businesses: StateFlow<List<BusinessEntity>> =
     dao.observeAccessibleBusinesses(currentUserId)
+      .onEach { _businessesLoaded.value = true }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val joinedBusinesses: StateFlow<List<JoinedBusinessEntity>> =
@@ -324,7 +339,7 @@ class LekhaViewModel(
 
   fun lookupGstin(gstin: String, onResult: (Result<GstinLookupResult>) -> Unit) {
     viewModelScope.launch {
-      val res = FreePublicApis.lookupGstin(gstin)
+      val res = FreePublicApis.lookupGstin(gstin, forceRefresh = false)
       res.onFailure { err ->
         _snackbarMessage.value = err.message ?: tr("GSTIN lookup failed", "GSTIN सत्यापन विफल", "GSTIN ચકાસણી નિષ્ફળ", "GSTIN verify fail hua")
       }
@@ -526,6 +541,8 @@ class LekhaViewModel(
         onSuccess = { summary ->
           prefs.setLastSyncMs(currentUserId, summary.syncedAtMs)
           _syncState.value = SyncUiState.Synced(summary)
+          _initialCloudSyncError.value = null
+          _initialCloudSyncDone.value = true
           if (!silent) {
             val conflictNote = if (summary.conflictCount > 0) ", ${summary.conflictCount} resolved" else ""
             _snackbarMessage.value =
@@ -534,13 +551,60 @@ class LekhaViewModel(
         },
         onFailure = { error ->
           Log.w("LekhaVM", "Sync deferred (offline or unavailable): ${error.message}")
-          _syncState.value =
-            SyncUiState.OfflineOrError(error.localizedMessage ?: "Saved offline; sync pending")
+          val msg = error.localizedMessage ?: "Saved offline; sync pending"
+          _syncState.value = SyncUiState.OfflineOrError(msg)
+          if (!_initialCloudSyncDone.value) {
+            _initialCloudSyncError.value = msg
+            _initialCloudSyncDone.value = true
+          }
           if (!silent) {
             _snackbarMessage.value = "Saved offline. Will sync when connected."
           }
         },
       )
+    }
+  }
+
+  /**
+   * Owner-only permanent business deletion. Deletes all Firestore subcollections + business doc
+   * (enforced server-side by `firestore.rules`) and atomically clears all 25 child tables in Room.
+   */
+  fun deleteBusiness(businessId: String, onComplete: (Result<Unit>) -> Unit = {}) {
+    viewModelScope.launch {
+      val biz = dao.getBusinessById(businessId)
+      if (biz == null) {
+        val err = IllegalArgumentException("Business not found.")
+        _snackbarMessage.value = err.message
+        onComplete(Result.failure(err))
+        return@launch
+      }
+      if (biz.userId != currentUserId) {
+        val err = SecurityException("Only the business owner can permanently delete this business.")
+        _snackbarMessage.value = err.message
+        onComplete(Result.failure(err))
+        return@launch
+      }
+      val cloudRes = syncRepo.deleteBusinessPermanently(currentUserId, businessId)
+      if (cloudRes.isFailure) {
+        val err = cloudRes.exceptionOrNull() ?: IllegalStateException("Cloud delete failed")
+        _snackbarMessage.value = "Unable to delete from cloud: ${err.message}. Check internet and retry."
+        onComplete(Result.failure(err))
+        return@launch
+      }
+      try {
+        dao.deleteBusinessPermanentlyAtomically(businessId)
+        val remaining = dao.observeAccessibleBusinesses(currentUserId).first()
+        val nextId = remaining.firstOrNull()?.id.orEmpty()
+        if (nextId.isNotBlank()) {
+          prefs.setActiveBusinessId(currentUserId, nextId)
+          syncRepo.ensureUserProfile(currentUserId, nextId)
+        }
+        _snackbarMessage.value = "${biz.legalName} permanently deleted."
+        onComplete(Result.success(Unit))
+      } catch (e: Exception) {
+        _snackbarMessage.value = "Local delete failed: ${e.message}"
+        onComplete(Result.failure(e))
+      }
     }
   }
 
@@ -579,6 +643,10 @@ class LekhaViewModel(
     businessType: String = "",
     logoPath: String = "",
     signaturePath: String = "",
+    typedSignatureText: String? = null,
+    typedSignatureStyle: String? = null,
+    typedSignatureColorHex: String? = null,
+    signatureMode: String? = null,
     onDone: () -> Unit = {},
   ) {
     val cleanName = legalName.trim()
@@ -607,6 +675,21 @@ class LekhaViewModel(
         } else {
           existing?.customFieldsConfigJson.orEmpty()
         }
+      val updatedInvoiceSettingsJson =
+        if (signatureMode != null || typedSignatureText != null) {
+          val curInv = BusinessConfigCodec.parseInvoiceConfig(existing?.invoiceSettingsJson.orEmpty())
+          val modeVal = signatureMode ?: if (signaturePath.isNotBlank()) "IMAGE" else if (!typedSignatureText.isNullOrBlank()) "TYPED" else curInv.signatureMode
+          BusinessConfigCodec.encodeInvoiceConfig(
+            curInv.copy(
+              signatureMode = modeVal,
+              typedSignatureText = typedSignatureText ?: curInv.typedSignatureText,
+              typedSignatureStyle = typedSignatureStyle ?: curInv.typedSignatureStyle,
+              typedSignatureColorHex = typedSignatureColorHex ?: curInv.typedSignatureColorHex,
+            )
+          )
+        } else {
+          existing?.invoiceSettingsJson.orEmpty()
+        }
       val entity =
         (existing ?: BusinessEntity(id = id, userId = ownerUid, legalName = cleanName)).copy(
           id = id,
@@ -630,6 +713,7 @@ class LekhaViewModel(
           logoPath = logoPath.ifBlank { existing?.logoPath.orEmpty() },
           signaturePath = signaturePath.ifBlank { existing?.signaturePath.orEmpty() },
           customFieldsConfigJson = updatedCfgJson,
+          invoiceSettingsJson = updatedInvoiceSettingsJson,
           deleted = false,
           syncStatus = SyncStatus.PENDING_UPSERT,
           clientUpdatedAtMs = now,
@@ -699,10 +783,18 @@ class LekhaViewModel(
   ) {
     val biz = activeBusiness.value ?: return
     viewModelScope.launch {
+      val updatedInvoiceJson =
+        if (!signaturePath.isNullOrBlank()) {
+          val curInv = BusinessConfigCodec.parseInvoiceConfig(biz.invoiceSettingsJson)
+          BusinessConfigCodec.encodeInvoiceConfig(curInv.copy(signatureMode = "IMAGE"))
+        } else {
+          biz.invoiceSettingsJson
+        }
       dao.upsertBusiness(
         biz.copy(
           logoPath = logoPath ?: biz.logoPath,
           signaturePath = signaturePath ?: biz.signaturePath,
+          invoiceSettingsJson = updatedInvoiceJson,
           selectedThemeId = selectedThemeId ?: biz.selectedThemeId,
           themeColorHex = themeColorHex ?: biz.themeColorHex,
           isGodownEnabled = isGodownEnabled ?: biz.isGodownEnabled,
@@ -2849,6 +2941,130 @@ class LekhaViewModel(
 
   fun setStaffReminderEnabled(enabled: Boolean) {
     viewModelScope.launch { prefs.setStaffReminderEnabled(enabled) }
+  }
+
+  fun saveBusinessTypedSignature(
+    text: String,
+    styleId: String,
+    colorHex: String,
+  ) {
+    val biz = activeBusiness.value ?: return
+    val current = BusinessConfigCodec.parseInvoiceConfig(biz.invoiceSettingsJson)
+    val updated = current.copy(
+      signatureMode = "TYPED",
+      typedSignatureText = text.trim().take(64),
+      typedSignatureStyle = styleId,
+      typedSignatureColorHex = colorHex.ifBlank { "#0F172A" },
+    )
+    viewModelScope.launch {
+      prefs.setShowSignatureOnInvoice(true)
+      dao.upsertBusiness(
+        biz.copy(
+          invoiceSettingsJson = BusinessConfigCodec.encodeInvoiceConfig(updated),
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Typed signature saved"
+    }
+  }
+
+  fun clearBusinessTypedSignature() {
+    val biz = activeBusiness.value ?: return
+    val current = BusinessConfigCodec.parseInvoiceConfig(biz.invoiceSettingsJson)
+    val updated = current.copy(
+      signatureMode = if (biz.signaturePath.isNotBlank()) "IMAGE" else "",
+      typedSignatureText = "",
+      typedSignatureStyle = "",
+      typedSignatureColorHex = "",
+    )
+    viewModelScope.launch {
+      dao.upsertBusiness(
+        biz.copy(
+          invoiceSettingsJson = BusinessConfigCodec.encodeInvoiceConfig(updated),
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+    }
+  }
+
+  fun saveTermsTemplate(template: com.example.domain.TermsTemplateItem) {
+    val biz = activeBusiness.value ?: return
+    if (!activeStaffRole.value.canManageBusinessSettings) {
+      _snackbarMessage.value = "Only Admin/Owner can manage terms templates"
+      return
+    }
+    val cur = BusinessConfigCodec.parseInvoiceConfig(biz.invoiceSettingsJson)
+    val others = cur.termsTemplates.filterNot { it.id == template.id }.map { existing ->
+      if (template.isDefault && existing.docType.equals(template.docType, ignoreCase = true)) {
+        existing.copy(isDefault = false)
+      } else existing
+    }
+    val nextList = (others + template).take(10)
+    val encoded = BusinessConfigCodec.encodeInvoiceConfig(cur.copy(termsTemplates = nextList))
+    if (encoded.length > 3850) {
+      _snackbarMessage.value = "Templates are too long for cloud sync (limit ~3.8 KB). Shorten older clauses."
+      return
+    }
+    viewModelScope.launch {
+      dao.upsertBusiness(
+        biz.copy(
+          invoiceSettingsJson = encoded,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Terms template saved"
+    }
+  }
+
+  fun deleteTermsTemplate(templateId: String) {
+    val biz = activeBusiness.value ?: return
+    if (!activeStaffRole.value.canManageBusinessSettings) {
+      _snackbarMessage.value = "Only Admin/Owner can manage terms templates"
+      return
+    }
+    val cur = BusinessConfigCodec.parseInvoiceConfig(biz.invoiceSettingsJson)
+    val nextList = cur.termsTemplates.filterNot { it.id == templateId }
+    val encoded = BusinessConfigCodec.encodeInvoiceConfig(cur.copy(termsTemplates = nextList))
+    viewModelScope.launch {
+      dao.upsertBusiness(
+        biz.copy(
+          invoiceSettingsJson = encoded,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Template deleted (past invoices unchanged)"
+    }
+  }
+
+  fun setDefaultTermsTemplate(templateId: String, docType: String) {
+    val biz = activeBusiness.value ?: return
+    if (!activeStaffRole.value.canManageBusinessSettings) return
+    val cur = BusinessConfigCodec.parseInvoiceConfig(biz.invoiceSettingsJson)
+    val nextList = cur.termsTemplates.map { tpl ->
+      if (tpl.docType.equals(docType, ignoreCase = true)) {
+        tpl.copy(isDefault = tpl.id == templateId)
+      } else tpl
+    }
+    val encoded = BusinessConfigCodec.encodeInvoiceConfig(cur.copy(termsTemplates = nextList))
+    viewModelScope.launch {
+      dao.upsertBusiness(
+        biz.copy(
+          invoiceSettingsJson = encoded,
+          syncStatus = SyncStatus.PENDING_UPSERT,
+          clientUpdatedAtMs = System.currentTimeMillis(),
+        )
+      )
+      syncNow(silent = true)
+      _snackbarMessage.value = "Default ${if (docType == "QUOTATION") "quotation" else "invoice"} terms updated"
+    }
   }
 
   fun updateInvoiceSettings(

@@ -101,11 +101,13 @@ import com.example.domain.StarterProductTemplate
 import com.example.pdf.BarcodeLabelGenerator
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
+import com.example.ui.components.CropPreset
 import com.example.ui.components.DualFloatingActionBar
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSearchBar
 import com.example.ui.components.FlobizSectionCard
+import com.example.ui.components.ImageCropperDialog
 import com.example.ui.components.PartyAvatarBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
@@ -628,7 +630,7 @@ fun ItemsScreen(
           },
           enabled = picked.isNotEmpty(),
           modifier = Modifier.fillMaxWidth().testTag("confirm_import_starter_library_btn"),
-        ) { Text("Add ${picked.size} Selected Item(s)") }
+        ) { Text("Add ${picked.size} Selected ${if (picked.size == 1) "Item" else "Items"}") }
         Spacer(modifier = Modifier.height(14.dp))
       }
     }
@@ -1012,12 +1014,12 @@ fun ItemsScreen(
               val q = labelQtyMap[itm.id] ?: 0
               Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text(itm.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                  Text("MRP ${GstCalculator.formatInr(if (itm.mrpPaise > 0L) itm.mrpPaise else itm.salePricePaise)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Text(itm.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text("MRP ${GstCalculator.formatInr(if (itm.mrpPaise > 0L) itm.mrpPaise else itm.salePricePaise)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                   IconButton(onClick = { labelQtyMap[itm.id] = (q - 1).coerceAtLeast(0) }) {
@@ -1237,19 +1239,40 @@ fun ItemEditorBottomSheet(
       imageUri != (existing?.imageUri ?: "") ||
       expiryMs != existing?.expiryMs
 
+  var pendingItemCropUri by remember { mutableStateOf<Uri?>(null) }
+  var imageError by remember { mutableStateOf<String?>(null) }
+
   val imagePicker =
     rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
       if (uri != null) {
-        runCatching {
-          val dir = File(context.filesDir, "item_images").apply { mkdirs() }
-          val out = File(dir, "item_${System.currentTimeMillis()}.jpg")
-          context.contentResolver.openInputStream(uri)?.use { inp ->
-            FileOutputStream(out).use { outStream -> inp.copyTo(outStream) }
-          }
-          imageUri = out.absolutePath
-        }
+        imageError = null
+        pendingItemCropUri = uri
       }
     }
+
+  pendingItemCropUri?.let { uri ->
+    ImageCropperDialog(
+      title = "Crop Item Photo",
+      sourceUri = uri,
+      filePrefix = "item_${existing?.id ?: "new"}",
+      defaultPreset = CropPreset.LOGO,
+      outputMaxWidthPx = 800,
+      onReplaceImage = {
+        pendingItemCropUri = null
+        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+      },
+      onDismiss = { pendingItemCropUri = null },
+      onCroppedSaved = { path ->
+        imageUri = path
+        imageError = null
+        pendingItemCropUri = null
+      },
+      onError = { msg ->
+        imageError = msg
+        pendingItemCropUri = null
+      },
+    )
+  }
 
   BackHandler(enabled = true) {
     if (isDirty) showDiscardConfirm = true else onDismiss()
@@ -1308,8 +1331,11 @@ fun ItemEditorBottomSheet(
           Text(if (imageUri.isBlank()) "Add Item Photo" else "Change Photo")
         }
         if (imageUri.isNotBlank()) {
-          TextButton(onClick = { imageUri = "" }) { Text("Remove") }
+          TextButton(onClick = { imageUri = ""; imageError = null }) { Text("Remove") }
         }
+      }
+      imageError?.let { err ->
+        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
       }
 
       OutlinedTextField(

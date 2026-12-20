@@ -136,7 +136,7 @@ private val DarkColorScheme =
 
 @Composable
 fun LedgerTheme(
-  themeMode: String = "SYSTEM",
+  themeMode: String = "LIGHT",
   content: @Composable () -> Unit,
 ) {
   val isDark =

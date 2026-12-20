@@ -2341,4 +2341,41 @@ class FirestoreSyncRepository(
       syncStatus = SyncStatus.SYNCED, clientUpdatedAtMs = doc.getLong("clientUpdatedAtMs") ?: 0L,
     )
   }
+
+  /**
+   * Permanently deletes a business owned by [ownerUid] and all its subcollections in Firestore.
+   * Enforces owner check client-side; `firestore.rules` enforces `isOwner(userId)` server-side.
+   */
+  suspend fun deleteBusinessPermanently(ownerUid: String, businessId: String): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+      check(uid == ownerUid) { "Only the business owner can permanently delete this business." }
+      val bizRef = db.collection("users").document(ownerUid).collection("businesses").document(businessId)
+      val subCollections = listOf(
+        "parties", "items", "invoices", "payments", "categories", "godowns",
+        "bankAccounts", "cashBankTxns", "expenses", "expenseLines",
+        "stockMovements", "itemGodownStock", "itemSerials", "itemVariants", "itemBatches",
+        "partyItemPrices", "partyAddresses", "partyReminders",
+        "voucherSequences", "recurringTemplates",
+        "staffMembers", "staffAttendance", "staffSalaryPayments", "staffGrants", "auditLogs",
+      )
+      for (col in subCollections) {
+        while (true) {
+          val snap = bizRef.collection(col).limit(400).get().await()
+          if (snap.isEmpty) break
+          val batch = db.batch()
+          for (doc in snap.documents) batch.delete(doc.reference)
+          batch.commit().await()
+          if (snap.size() < 400) break
+        }
+      }
+      bizRef.delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, "users/$ownerUid/businesses/$businessId")
+      Result.failure(e)
+    }
+  }
 }

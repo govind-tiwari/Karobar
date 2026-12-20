@@ -113,10 +113,17 @@ fun GstRateFinderScreen(
         }
       }
 
+      Text(
+        text = "Offline HSN/SAC reference • Verify latest CBIC GST notifications before filing.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
       LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding() + 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         if (filtered.isEmpty()) {
           item {

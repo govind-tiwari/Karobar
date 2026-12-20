@@ -8,10 +8,14 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,7 +23,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -84,6 +93,11 @@ import com.example.data.local.BusinessEntity
 import com.example.data.local.CategoryEntity
 import com.example.domain.InvoiceTheme
 import com.example.pdf.EscPosThermalPrinter
+import com.example.ui.components.CropPreset
+import com.example.ui.components.ImageCropperDialog
+import com.example.ui.components.TypedSignatureGeneratorSheet
+import com.example.ui.components.TypedSignaturePreviewBox
+import com.example.ui.components.TypedSignatureStyle
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.SyncUiState
@@ -110,7 +124,7 @@ import com.example.domain.BusinessCustomConfig
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
   activeBusiness: BusinessEntity,
@@ -176,15 +190,21 @@ fun SettingsScreen(
   onDeleteCategory: ((CategoryEntity) -> Unit)? = null,
   isJoinedStaffDevice: Boolean = false,
   onJoinByCode: ((String) -> Unit)? = null,
+  onDeleteBusiness: ((businessId: String) -> Unit)? = null,
+  onSaveTypedSignature: ((text: String, styleId: String, colorHex: String) -> Unit)? = null,
+  onClearTypedSignature: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
   var showSignaturePad by remember { mutableStateOf(false) }
+  var showTypedSigSheet by remember { mutableStateOf(false) }
   var showThemePicker by remember { mutableStateOf(false) }
   var showCloseFyDialog by remember { mutableStateOf(false) }
   var showPrinterPicker by remember { mutableStateOf(false) }
   var showPinDialog by remember { mutableStateOf(false) }
   var showResetDialog by remember { mutableStateOf(false) }
+  var showDeleteBusinessDialog by remember { mutableStateOf(false) }
+  var deleteBusinessConfirmText by remember { mutableStateOf("") }
   var showTemplateSettings by remember { mutableStateOf(false) }
   var showCategoryManager by remember { mutableStateOf(false) }
   var showHelpDialog by remember(openHelpTrigger) { mutableStateOf(openHelpTrigger > 0) }
@@ -209,17 +229,55 @@ fun SettingsScreen(
       }
     }
 
+  var pendingLogoCropUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingSigCropUri by remember { mutableStateOf<Uri?>(null) }
+  var brandingError by remember { mutableStateOf<String?>(null) }
+
   val logoPicker =
     rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-      if (uri != null) {
-        val dir = File(context.filesDir, "branding").apply { mkdirs() }
-        val out = File(dir, "logo_${activeBusiness.id}.png")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-          FileOutputStream(out).use { output -> input.copyTo(output) }
-        }
-        onUpdateBranding(out.absolutePath, null, null, null, null, null, null, null)
-      }
+      if (uri != null) pendingLogoCropUri = uri
     }
+
+  val sigImagePicker =
+    rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+      if (uri != null) pendingSigCropUri = uri
+    }
+
+  pendingLogoCropUri?.let { uri ->
+    ImageCropperDialog(
+      title = "Crop Business Logo",
+      sourceUri = uri,
+      filePrefix = "logo_${activeBusiness.id}",
+      defaultPreset = CropPreset.LOGO,
+      outputMaxWidthPx = 600,
+      onReplaceImage = { pendingLogoCropUri = null; logoPicker.launch("image/*") },
+      onDismiss = { pendingLogoCropUri = null },
+      onCroppedSaved = { path ->
+        brandingError = null
+        onUpdateBranding(path, null, null, null, null, null, null, null)
+        pendingLogoCropUri = null
+      },
+      onError = { err -> brandingError = err },
+    )
+  }
+
+  pendingSigCropUri?.let { uri ->
+    ImageCropperDialog(
+      title = "Crop Signature",
+      sourceUri = uri,
+      filePrefix = "sig_${activeBusiness.id}",
+      defaultPreset = CropPreset.SIGNATURE,
+      outputMaxWidthPx = 800,
+      onReplaceImage = { pendingSigCropUri = null; sigImagePicker.launch("image/*") },
+      onDismiss = { pendingSigCropUri = null },
+      onCroppedSaved = { path ->
+        brandingError = null
+        onUpdateBranding(null, path, null, null, null, null, null, null)
+        pendingSigCropUri = null
+      },
+      onError = { err -> brandingError = err },
+    )
+  }
 
   val restorePicker =
     rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -423,16 +481,23 @@ fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          val compactBtnPad = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
               onClick = onSyncNow,
               enabled = syncState !is SyncUiState.Syncing,
               shape = RoundedCornerShape(12.dp),
+              contentPadding = compactBtnPad,
               modifier = Modifier.weight(1f).testTag("manual_sync_btn"),
             ) {
-              Icon(Icons.Filled.CloudSync, contentDescription = null)
-              Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-              Text(if (syncState is SyncUiState.Syncing) strings.syncingLabel else strings.syncNowLabel)
+              Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+              Text(
+                if (syncState is SyncUiState.Syncing) strings.syncingLabel else strings.syncNowLabel,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
             OutlinedButton(
               onClick = {
@@ -446,22 +511,24 @@ fun SettingsScreen(
                 context.startActivity(Intent.createChooser(intent, "Export Backup JSON"))
               },
               shape = RoundedCornerShape(12.dp),
+              contentPadding = compactBtnPad,
               modifier = Modifier.weight(1f).testTag("export_backup_btn"),
             ) {
-              Icon(Icons.Filled.Download, contentDescription = null)
-              Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-              Text(strings.backupLabel)
+              Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+              Text(strings.backupLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
               onClick = { restorePicker.launch("*/*") },
               shape = RoundedCornerShape(12.dp),
+              contentPadding = compactBtnPad,
               modifier = Modifier.weight(1f),
             ) {
-              Icon(Icons.Filled.Restore, contentDescription = null)
-              Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-              Text(strings.restoreJsonLabel)
+              Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+              Text(strings.restoreJsonLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
               onClick = {
@@ -475,26 +542,28 @@ fun SettingsScreen(
                 context.startActivity(Intent.createChooser(intent, "Export Items CSV"))
               },
               shape = RoundedCornerShape(12.dp),
+              contentPadding = compactBtnPad,
               modifier = Modifier.weight(1f),
             ) {
-              Text("Items CSV")
+              Text("Items CSV", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
-            OutlinedButton(
-              onClick = {
-                val csv = onBuildPartiesCsv()
-                val intent =
-                  Intent(Intent.ACTION_SEND).apply {
-                    type = "text/csv"
-                    putExtra(Intent.EXTRA_SUBJECT, "${activeBusiness.legalName} Parties CSV")
-                    putExtra(Intent.EXTRA_TEXT, csv)
-                  }
-                context.startActivity(Intent.createChooser(intent, "Export Parties CSV"))
-              },
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.weight(1f),
-            ) {
-              Text("Parties CSV")
-            }
+          }
+          OutlinedButton(
+            onClick = {
+              val csv = onBuildPartiesCsv()
+              val intent =
+                Intent(Intent.ACTION_SEND).apply {
+                  type = "text/csv"
+                  putExtra(Intent.EXTRA_SUBJECT, "${activeBusiness.legalName} Parties CSV")
+                  putExtra(Intent.EXTRA_TEXT, csv)
+                }
+              context.startActivity(Intent.createChooser(intent, "Export Parties CSV"))
+            },
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = compactBtnPad,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Export Parties CSV", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
           }
         }
       }
@@ -513,27 +582,101 @@ fun SettingsScreen(
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Text(strings.invoiceBrandingTitle, style = MaterialTheme.typography.titleMedium)
+          val invExtCfg = remember(activeBusiness.invoiceSettingsJson) {
+            BusinessConfigCodec.parseInvoiceConfig(activeBusiness.invoiceSettingsJson)
+          }
+          val useTypedSig =
+            (invExtCfg.signatureMode.equals("TYPED", ignoreCase = true) && invExtCfg.typedSignatureText.isNotBlank()) ||
+              (activeBusiness.signaturePath.isBlank() && invExtCfg.typedSignatureText.isNotBlank())
+          val sigStatusText =
+            when {
+              useTypedSig -> "Typed (${TypedSignatureStyle.fromId(invExtCfg.typedSignatureStyle).label})"
+              activeBusiness.signaturePath.isNotBlank() -> "Saved"
+              else -> "None"
+            }
           Text(
-            "Theme: ${InvoiceTheme.fromId(activeBusiness.selectedThemeId).displayName} • Logo: ${if (activeBusiness.logoPath.isNotBlank()) "Added" else "None"} • Sign: ${if (activeBusiness.signaturePath.isNotBlank()) "Saved" else "None"}",
+            "Theme: ${InvoiceTheme.fromId(activeBusiness.selectedThemeId).displayName} • Logo: ${if (activeBusiness.logoPath.isNotBlank()) "Added" else "None"} • Sign: $sigStatusText",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { logoPicker.launch("image/*") }, modifier = Modifier.weight(1f)) {
-              Icon(Icons.Filled.Image, contentDescription = null)
-              Spacer(modifier = Modifier.padding(horizontal = 2.dp))
-              Text("Logo")
+          brandingError?.let { err ->
+            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+          }
+          val curLogoBmp = remember(activeBusiness.logoPath) {
+            if (activeBusiness.logoPath.isNotBlank() && File(activeBusiness.logoPath).exists()) BitmapFactory.decodeFile(activeBusiness.logoPath) else null
+          }
+          val curSigBmp = remember(activeBusiness.signaturePath) {
+            if (activeBusiness.signaturePath.isNotBlank() && File(activeBusiness.signaturePath).exists()) BitmapFactory.decodeFile(activeBusiness.signaturePath) else null
+          }
+          if (curLogoBmp != null || useTypedSig || curSigBmp != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+              if (curLogoBmp != null) {
+                Surface(color = Color.White, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.weight(1f).height(58.dp)) {
+                  Image(bitmap = curLogoBmp.asImageBitmap(), contentDescription = "Business logo", contentScale = ContentScale.Fit, modifier = Modifier.padding(4.dp))
+                }
+              }
+              if (useTypedSig) {
+                TypedSignaturePreviewBox(
+                  text = invExtCfg.typedSignatureText,
+                  styleId = invExtCfg.typedSignatureStyle,
+                  colorHex = invExtCfg.typedSignatureColorHex,
+                  modifier = Modifier.weight(1f).height(58.dp).testTag("settings_typed_sig_preview"),
+                )
+              } else if (curSigBmp != null) {
+                Surface(color = Color.White, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.weight(1f).height(58.dp)) {
+                  Image(bitmap = curSigBmp.asImageBitmap(), contentDescription = "Saved signature", contentScale = ContentScale.Fit, modifier = Modifier.padding(4.dp))
+                }
+              }
             }
-            OutlinedButton(onClick = { showSignaturePad = true }, modifier = Modifier.weight(1f)) {
-              Icon(Icons.Filled.Draw, contentDescription = null)
-              Spacer(modifier = Modifier.padding(horizontal = 2.dp))
-              Text("Sign")
+          }
+          val bPad = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { logoPicker.launch("image/*") }, contentPadding = bPad, modifier = Modifier.weight(1f)) {
+              Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+              Text(if (curLogoBmp != null) "Replace Logo" else "Upload Logo", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
-            OutlinedButton(onClick = { showThemePicker = true }, modifier = Modifier.weight(1f)) {
-              Icon(Icons.Filled.Palette, contentDescription = null)
-              Spacer(modifier = Modifier.padding(horizontal = 2.dp))
-              Text("Theme")
+            OutlinedButton(
+              onClick = { sigImagePicker.launch("image/*") },
+              contentPadding = bPad,
+              modifier = Modifier.weight(1f).testTag("settings_upload_signature_btn"),
+            ) {
+              Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+              Text(if (curSigBmp != null) "Replace Sign" else "Upload Sign", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { showSignaturePad = true }, contentPadding = bPad, modifier = Modifier.weight(1f)) {
+              Icon(Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+              Text("Draw Sign", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+            if (onSaveTypedSignature != null) {
+              OutlinedButton(
+                onClick = { showTypedSigSheet = true },
+                contentPadding = bPad,
+                modifier = Modifier.weight(1f).testTag("settings_type_signature_btn"),
+              ) {
+                Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text(if (useTypedSig) "Edit Typed" else "Type Sign", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              }
+            }
+          }
+          OutlinedButton(onClick = { showThemePicker = true }, contentPadding = bPad, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+            Text("Theme Preview", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+          }
+          OutlinedButton(
+            onClick = onOpenInvoiceSettings,
+            contentPadding = bPad,
+            modifier = Modifier.fillMaxWidth().testTag("settings_header_footer_btn"),
+          ) {
+            Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+            Text("Header, Footer & Print Settings", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
           }
         }
       }
@@ -552,13 +695,17 @@ fun SettingsScreen(
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Text(strings.businessModulesTitle, style = MaterialTheme.typography.titleMedium)
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
             listOf("REGULAR" to "Regular GST", "COMPOSITION" to "Composition", "UNREGISTERED" to "Unregistered")
               .forEach { (code, label) ->
                 FilterChip(
                   selected = activeBusiness.gstRegType == code,
                   onClick = { onUpdateBranding(null, null, null, null, null, null, null, code) },
-                  label = { Text(label) },
+                  label = { Text(label, maxLines = 1, softWrap = false) },
                 )
               }
           }
@@ -884,7 +1031,25 @@ fun SettingsScreen(
             ) {
               Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
               Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-              Text("Reset All Transactions", color = MaterialTheme.colorScheme.error)
+              Text("Reset All Transactions", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+            if (!isJoinedStaffDevice && onDeleteBusiness != null) {
+              Spacer(modifier = Modifier.height(6.dp))
+              Button(
+                onClick = {
+                  deleteBusinessConfirmText = ""
+                  showDeleteBusinessDialog = true
+                },
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = MaterialTheme.colorScheme.error,
+                  contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                modifier = Modifier.fillMaxWidth().testTag("delete_business_btn"),
+              ) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = null)
+                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                Text("Delete Business Permanently", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              }
             }
           }
         }
@@ -914,7 +1079,7 @@ fun SettingsScreen(
           text = {
             Text(
               if (pendingSyncCount > 0) {
-                "You still have $pendingSyncCount local change(s) pending cloud sync. Sync Now before signing out, or sign out anyway?"
+                "You still have $pendingSyncCount local ${if (pendingSyncCount == 1) "change" else "changes"} pending cloud sync. Sync Now before signing out, or sign out anyway?"
               } else {
                 "Your local database stays saved on this device, and you can sign back in anytime."
               }
@@ -946,6 +1111,23 @@ fun SettingsScreen(
         onUpdateBranding(null, path, null, null, null, null, null, null)
         showSignaturePad = false
       },
+    )
+  }
+
+  if (showTypedSigSheet && onSaveTypedSignature != null) {
+    val curExt = remember(activeBusiness.invoiceSettingsJson) {
+      BusinessConfigCodec.parseInvoiceConfig(activeBusiness.invoiceSettingsJson)
+    }
+    TypedSignatureGeneratorSheet(
+      initialText = curExt.typedSignatureText,
+      initialStyleId = curExt.typedSignatureStyle.ifBlank { TypedSignatureStyle.CLASSIC_SCRIPT.id },
+      initialColorHex = curExt.typedSignatureColorHex.ifBlank { "#0F172A" },
+      onDismiss = { showTypedSigSheet = false },
+      onSave = { text, styleId, colorHex ->
+        onSaveTypedSignature(text, styleId, colorHex)
+        showTypedSigSheet = false
+      },
+      onClear = onClearTypedSignature,
     )
   }
 
@@ -1103,6 +1285,43 @@ fun SettingsScreen(
         ) { Text("Reset Data") }
       },
       dismissButton = { TextButton(onClick = { showResetDialog = false }) { Text(strings.cancelLabel) } },
+    )
+  }
+
+  if (showDeleteBusinessDialog && onDeleteBusiness != null) {
+    val targetName = activeBusiness.legalName.trim()
+    val confirmed = deleteBusinessConfirmText.trim().equals(targetName, ignoreCase = true) ||
+      deleteBusinessConfirmText.trim().equals("DELETE", ignoreCase = true)
+    AlertDialog(
+      onDismissRequest = { showDeleteBusinessDialog = false },
+      title = { Text("Delete \"${activeBusiness.legalName}\"?") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            "This PERMANENTLY deletes this business and ALL linked invoices, quotations, parties, items, stock history, payments, expenses, bank accounts, and staff records from this device and Firestore cloud. This cannot be undone.",
+            style = MaterialTheme.typography.bodySmall,
+          )
+          OutlinedTextField(
+            value = deleteBusinessConfirmText,
+            onValueChange = { deleteBusinessConfirmText = it },
+            label = { Text("Type \"$targetName\" or DELETE") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("delete_business_confirm_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onDeleteBusiness(activeBusiness.id)
+            showDeleteBusinessDialog = false
+          },
+          enabled = confirmed,
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+          modifier = Modifier.testTag("confirm_delete_business_btn"),
+        ) { Text("Delete Forever") }
+      },
+      dismissButton = { TextButton(onClick = { showDeleteBusinessDialog = false }) { Text(strings.cancelLabel) } },
     )
   }
 

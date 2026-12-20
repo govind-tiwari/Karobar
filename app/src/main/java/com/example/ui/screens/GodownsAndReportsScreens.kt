@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -67,7 +68,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.LedgerAmountText
+import com.example.ui.components.LedgerMetricCardRow
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
 import com.example.data.local.ExpenseEntity
@@ -314,13 +318,13 @@ fun GodownsScreen(
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
           modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
         ) {
-          Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("$itemName • ${m.movementType}", style = MaterialTheme.typography.titleSmall)
-              Text("${dateFmt.format(Date(m.occurredAtMs))} • ${m.remarks}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text("$itemName • ${m.movementType}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text("${dateFmt.format(Date(m.occurredAtMs))} • ${m.remarks}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             val prefix = if (m.qtyDeltaMilli >= 0) "+" else ""
-            Text("$prefix${GstCalculator.formatQty(m.qtyDeltaMilli)}", style = TabularMoneyMedium)
+            Text("$prefix${GstCalculator.formatQty(m.qtyDeltaMilli)}", style = TabularMoneyMedium, maxLines = 1, softWrap = false)
           }
         }
       }
@@ -803,7 +807,7 @@ fun ReportsScreen(
     }
   ) { innerPadding ->
     LazyColumn(
-      modifier = Modifier.fillMaxSize(),
+      modifier = Modifier.fillMaxSize().testTag("reports_list"),
       contentPadding = PaddingValues(
         top = innerPadding.calculateTopPadding() + 8.dp,
         bottom = innerPadding.calculateBottomPadding() + 24.dp,
@@ -814,15 +818,106 @@ fun ReportsScreen(
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       item {
-        Row(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          tabs.forEachIndexed { i, title ->
-            if (staffRole.canViewFinancialReports || i !in restrictedFinanceTabs) {
-              FilterChip(
-                selected = selectedTab == i,
-                onClick = { selectedTab = i },
-                label = { Text(title) },
-                modifier = Modifier.testTag("report_tab_$i"),
-              )
+        // Reconciled KPI Overview Strip (excludes cancelled & non-posting quotations/orders)
+        val salesBills = remember(filteredInvoices) {
+          filteredInvoices.map { it.invoice }.filter { it.voucherType == "SALES_INVOICE" && it.status != "CANCELLED" }
+        }
+        val nowMs = remember { System.currentTimeMillis() }
+        val totalSalesPaise = remember(salesBills) { salesBills.sumOf { it.grandTotalPaise } }
+        val totalCollectedPaise = remember(salesBills) { salesBills.sumOf { it.paidPaise.coerceAtMost(it.grandTotalPaise) } }
+        val totalOutstandingPaise = remember(salesBills) { salesBills.sumOf { (it.grandTotalPaise - it.paidPaise).coerceAtLeast(0L) } }
+        val overduePaise = remember(salesBills, nowMs) {
+          salesBills.filter { it.paidPaise < it.grandTotalPaise && it.dueDateMs != null && it.dueDateMs < nowMs }
+            .sumOf { (it.grandTotalPaise - it.paidPaise).coerceAtLeast(0L) }
+        }
+        Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.weight(1f).clickable { if (staffRole.canViewFinancialReports) selectedTab = 0 },
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Total Sales", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                LedgerAmountText(GstCalculator.formatInr(totalSalesPaise), color = MaterialTheme.colorScheme.onSurface)
+              }
+            }
+            Card(
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.weight(1f).clickable { if (staffRole.canViewFinancialReports) selectedTab = 19 },
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Collected", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                LedgerAmountText(GstCalculator.formatInr(totalCollectedPaise), color = ledgerColors.collect)
+              }
+            }
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.weight(1f).clickable { selectedTab = 4 },
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Outstanding", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                LedgerAmountText(GstCalculator.formatInr(totalOutstandingPaise), color = ledgerColors.gstBadge)
+              }
+            }
+            Card(
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.weight(1f).clickable { selectedTab = 4 },
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Overdue", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                LedgerAmountText(GstCalculator.formatInr(overduePaise), color = if (overduePaise > 0L) ledgerColors.pay else MaterialTheme.colorScheme.onSurface)
+              }
+            }
+          }
+        }
+      }
+
+      item {
+        // Grouped 6-category navigation replacing endless flat 21-chip scrolling
+        val reportGroups = listOf(
+          "Overview" to listOf(0, 1, 8, 9),
+          "Sales" to listOf(16, 15, 11, 12),
+          "Payments" to listOf(19, 6),
+          "Customers" to listOf(4),
+          "Inventory" to listOf(10, 5, 13, 14, 17, 18),
+          "GST & Tax" to listOf(2, 3, 7, 20),
+        )
+        val activeGroupIdx = reportGroups.indexOfFirst { selectedTab in it.second }.coerceAtLeast(0)
+        Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            reportGroups.forEachIndexed { gIdx, (groupName, tabIds) ->
+              val allowed = tabIds.filter { staffRole.canViewFinancialReports || it !in restrictedFinanceTabs }
+              if (allowed.isNotEmpty()) {
+                FilterChip(
+                  selected = gIdx == activeGroupIdx,
+                  onClick = { if (selectedTab !in allowed) selectedTab = allowed.first() },
+                  label = { Text(groupName, maxLines = 1, softWrap = false) },
+                  modifier = Modifier.testTag("report_group_$gIdx"),
+                )
+              }
+            }
+          }
+          Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val activeTabs = reportGroups[activeGroupIdx].second
+            activeTabs.forEach { i ->
+              if (staffRole.canViewFinancialReports || i !in restrictedFinanceTabs) {
+                FilterChip(
+                  selected = selectedTab == i,
+                  onClick = { selectedTab = i },
+                  label = { Text(tabs[i], maxLines = 1, softWrap = false) },
+                  modifier = Modifier.testTag("report_tab_$i"),
+                )
+              }
             }
           }
         }
@@ -889,24 +984,23 @@ fun ReportsScreen(
                   GstCalculator.formatInr(pnl.netProfitPaise, includeSign = true),
                   bold = true,
                 )
+                Text(
+                  "Taxable sales less credit notes, COGS & expenses • Excludes cancelled bills & quotations",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
             }
           }
           item { Text("Bill-Wise Profit (${billProfit.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(billProfit.take(30), key = { it.invoiceId }) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                  Text("${row.invoiceNumber} • ${row.partyName}", style = MaterialTheme.typography.titleSmall)
-                  Text("Sale: ${GstCalculator.formatInr(row.saleTaxablePaise)} • Cost: ${GstCalculator.formatInr(row.costPaise)}", style = MaterialTheme.typography.bodySmall)
-                }
-                Text(
-                  GstCalculator.formatInr(row.profitPaise, includeSign = true),
-                  style = TabularMoneyMedium,
-                  color = if (row.profitPaise >= 0L) ledgerColors.collect else ledgerColors.pay,
-                )
-              }
-            }
+            LedgerMetricCardRow(
+              title = "${row.invoiceNumber} • ${row.partyName}",
+              subtitle = "Sale: ${GstCalculator.formatInr(row.saleTaxablePaise)} • Cost: ${GstCalculator.formatInr(row.costPaise)}",
+              amountText = GstCalculator.formatInr(row.profitPaise, includeSign = true),
+              amountColor = if (row.profitPaise >= 0L) ledgerColors.collect else ledgerColors.pay,
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         1 -> {
@@ -1028,30 +1122,34 @@ fun ReportsScreen(
           }
           item { Text("HSN-Wise Outward Summary (${hsnRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(hsnRows) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                  Text("HSN ${row.hsnSac} • GST ${GstCalculator.formatTaxRate(row.taxRateBps)}", style = MaterialTheme.typography.titleSmall)
-                  Text("Qty: ${GstCalculator.formatQty(row.totalQtyMilli)} ${row.uqc} • Taxable: ${GstCalculator.formatInr(row.taxablePaise)}", style = MaterialTheme.typography.bodySmall)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                  Text(GstCalculator.formatInr(row.totalValuePaise), style = TabularMoneyMedium)
-                  Text("Tax ${GstCalculator.formatInr(row.taxPaise)}", style = MaterialTheme.typography.labelSmall)
-                }
-              }
-            }
+            LedgerMetricCardRow(
+              title = "HSN ${row.hsnSac} • GST ${GstCalculator.formatTaxRate(row.taxRateBps)}",
+              subtitle = "Qty: ${GstCalculator.formatQty(row.totalQtyMilli)} ${row.uqc} • Taxable: ${GstCalculator.formatInr(row.taxablePaise)}",
+              amountText = GstCalculator.formatInr(row.totalValuePaise),
+              amountSubtitle = "Tax ${GstCalculator.formatInr(row.taxPaise)}",
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         4 -> {
           item { Text("Receivable / Payable Ageing (${ageingRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(ageingRows, key = { it.partyId }) { row ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                  Text("${row.partyName} (${row.partyType})", style = MaterialTheme.typography.titleSmall)
+              Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
                   Text(
-                    GstCalculator.formatInr(row.totalOutstandingPaise),
-                    style = TabularMoneyMedium,
+                    "${row.partyName} (${row.partyType})",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                  LedgerAmountText(
+                    text = GstCalculator.formatInr(row.totalOutstandingPaise),
                     color = if (row.totalOutstandingPaise >= 0L) ledgerColors.collect else ledgerColors.pay,
                   )
                 }
@@ -1067,26 +1165,14 @@ fun ReportsScreen(
         5 -> {
           item { Text("Item Profitability (${itemProfitRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(itemProfitRows, key = { it.itemId }) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(row.name, style = MaterialTheme.typography.titleSmall)
-                  Text(
-                    "Sold: ${GstCalculator.formatQty(row.qtySoldMilli)} • Rev: ${GstCalculator.formatInr(row.revenuePaise)} • Cost: ${GstCalculator.formatInr(row.costPaise)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                  Text(
-                    GstCalculator.formatInr(row.marginPaise, includeSign = true),
-                    style = TabularMoneyMedium,
-                    color = if (row.marginPaise >= 0L) ledgerColors.collect else ledgerColors.pay,
-                  )
-                  Text("${row.marginPct}% margin", style = MaterialTheme.typography.labelSmall)
-                }
-              }
-            }
+            LedgerMetricCardRow(
+              title = row.name,
+              subtitle = "Sold: ${GstCalculator.formatQty(row.qtySoldMilli)} • Rev: ${GstCalculator.formatInr(row.revenuePaise)} • Cost: ${GstCalculator.formatInr(row.costPaise)}",
+              amountText = GstCalculator.formatInr(row.marginPaise, includeSign = true),
+              amountColor = if (row.marginPaise >= 0L) ledgerColors.collect else ledgerColors.pay,
+              amountSubtitle = "${row.marginPct}% margin",
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         6 -> {
@@ -1101,15 +1187,14 @@ fun ReportsScreen(
             }
           }
           items(byCategory.entries.toList()) { (cat, list) ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                  Text(cat, style = MaterialTheme.typography.titleSmall)
-                  Text("${list.size} entries • ITC ${GstCalculator.formatInr(list.sumOf { it.gstPaise })}", style = MaterialTheme.typography.bodySmall)
-                }
-                Text(GstCalculator.formatInr(list.sumOf { it.amountPaise }), style = TabularMoneyMedium, color = ledgerColors.pay)
-              }
-            }
+            val entryWord = if (list.size == 1) "entry" else "entries"
+            LedgerMetricCardRow(
+              title = cat,
+              subtitle = "${list.size} $entryWord • ITC ${GstCalculator.formatInr(list.sumOf { it.gstPaise })}",
+              amountText = GstCalculator.formatInr(list.sumOf { it.amountPaise }),
+              amountColor = ledgerColors.pay,
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         7 -> {
@@ -1133,14 +1218,14 @@ fun ReportsScreen(
           item { Text("Trial Balance (${trialBalanceRows.size} ledgers)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(trialBalanceRows) { row ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text(row.ledgerName, style = MaterialTheme.typography.titleSmall)
-                  Text(row.groupName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Text(row.ledgerName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(row.groupName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                  if (row.debitPaise > 0L) Text("Dr ${GstCalculator.formatInr(row.debitPaise)}", style = TabularMoneyMedium)
-                  if (row.creditPaise > 0L) Text("Cr ${GstCalculator.formatInr(row.creditPaise)}", style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary)
+                  if (row.debitPaise > 0L) Text("Dr ${GstCalculator.formatInr(row.debitPaise)}", style = TabularMoneyMedium, maxLines = 1, softWrap = false)
+                  if (row.creditPaise > 0L) Text("Cr ${GstCalculator.formatInr(row.creditPaise)}", style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
                 }
               }
             }
@@ -1160,15 +1245,12 @@ fun ReportsScreen(
           item { Text("Daybook (${filteredInvoices.size} bills, ${filteredPayments.size} payments, ${filteredExpenses.size} expenses)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(filteredInvoices.take(35), key = { it.invoice.id }) { iw ->
             val i = iw.invoice
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                  Text("${i.invoiceNumber} • ${i.voucherType}", style = MaterialTheme.typography.titleSmall)
-                  Text("${i.partyName} • ${dateFmt.format(Date(i.invoiceDateMs))}", style = MaterialTheme.typography.bodySmall)
-                }
-                Text(GstCalculator.formatInr(i.grandTotalPaise), style = TabularMoneyMedium)
-              }
-            }
+            LedgerMetricCardRow(
+              title = "${i.invoiceNumber} • ${i.voucherType.replace('_', ' ')}",
+              subtitle = "${i.partyName} • ${dateFmt.format(Date(i.invoiceDateMs))}",
+              amountText = GstCalculator.formatInr(i.grandTotalPaise),
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         10 -> {
@@ -1183,123 +1265,95 @@ fun ReportsScreen(
           items(items.filter { it.itemType == "PRODUCT" }, key = { it.id }) { item ->
             val unitVal = if (item.purchasePricePaise > 0L) item.purchasePricePaise else item.salePricePaise
             val totalVal = (item.stockQtyMilli * unitVal) / 1000L
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                  Text(item.name, style = MaterialTheme.typography.titleSmall)
-                  Text("Qty: ${GstCalculator.formatQty(item.stockQtyMilli)} ${item.unit} • Rate: ${GstCalculator.formatInr(unitVal)}", style = MaterialTheme.typography.bodySmall)
-                }
-                Text(GstCalculator.formatInr(totalVal), style = TabularMoneyMedium)
-              }
-            }
+            LedgerMetricCardRow(
+              title = item.name,
+              subtitle = "Qty: ${GstCalculator.formatQty(item.stockQtyMilli)} ${item.unit} • Rate: ${GstCalculator.formatInr(unitVal)}",
+              amountText = GstCalculator.formatInr(totalVal),
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         11 -> {
           item { Text("Party Report by Item (${partyByItemRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(partyByItemRows) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(row.partyName, style = MaterialTheme.typography.titleSmall)
-                  Text("${row.itemName} • Qty: ${GstCalculator.formatQty(row.qtyMilli)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(GstCalculator.formatInr(row.amountPaise), style = TabularMoneyMedium)
-              }
-            }
+            LedgerMetricCardRow(
+              title = row.partyName,
+              subtitle = "${row.itemName} • Qty: ${GstCalculator.formatQty(row.qtyMilli)}",
+              amountText = GstCalculator.formatInr(row.amountPaise),
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         12 -> {
           item { Text("Item Report by Party (${itemByPartyRows.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(itemByPartyRows) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(row.itemName, style = MaterialTheme.typography.titleSmall)
-                  Text("${row.partyName} • ${row.voucherCount} bills • Qty: ${GstCalculator.formatQty(row.qtyMilli)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(GstCalculator.formatInr(row.totalPaise), style = TabularMoneyMedium)
-              }
-            }
+            val billWord = if (row.voucherCount == 1) "bill" else "bills"
+            LedgerMetricCardRow(
+              title = row.itemName,
+              subtitle = "${row.partyName} • ${row.voucherCount} $billWord • Qty: ${GstCalculator.formatQty(row.qtyMilli)}",
+              amountText = GstCalculator.formatInr(row.totalPaise),
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         13 -> {
           item { Text("Item Rate List (${rateListRows.size} items)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(rateListRows, key = { it.itemId }) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(row.itemName, style = MaterialTheme.typography.titleSmall)
-                  Text("HSN: ${row.hsnSac.ifBlank { "-" }} • GST ${GstCalculator.formatTaxRate(row.taxRateBps)} • Buy ${GstCalculator.formatInr(row.purchasePricePaise)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                  Text(GstCalculator.formatInr(row.salePricePaise), style = TabularMoneyMedium)
-                  Text("per ${row.unit}", style = MaterialTheme.typography.labelSmall)
-                }
-              }
-            }
+            LedgerMetricCardRow(
+              title = row.itemName,
+              subtitle = "HSN: ${row.hsnSac.ifBlank { "-" }} • GST ${GstCalculator.formatTaxRate(row.taxRateBps)} • Buy ${GstCalculator.formatInr(row.purchasePricePaise)}",
+              amountText = GstCalculator.formatInr(row.salePricePaise),
+              amountSubtitle = "per ${row.unit}",
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         14 -> {
           item { Text("Batch & Expiry Report (${batchExpiryRows.size} tracked)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(batchExpiryRows, key = { it.itemId }) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text("${row.itemName} (Batch ${row.batchNo})", style = MaterialTheme.typography.titleSmall)
-                  Text("Exp: ${dateFmt.format(Date(row.expiryMs))} • Stock: ${GstCalculator.formatQty(row.stockQtyMilli)} ${row.unit}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(
-                  if (row.daysRemaining < 0L) "Expired" else "${row.daysRemaining}d left",
-                  style = TabularMoneyMedium,
-                  color = if (row.daysRemaining <= 30L) ledgerColors.pay else ledgerColors.collect,
-                )
-              }
-            }
+            LedgerMetricCardRow(
+              title = "${row.itemName} (Batch ${row.batchNo})",
+              subtitle = "Exp: ${dateFmt.format(Date(row.expiryMs))} • Stock: ${GstCalculator.formatQty(row.stockQtyMilli)} ${row.unit}",
+              amountText = if (row.daysRemaining < 0L) "Expired" else "${row.daysRemaining}d left",
+              amountColor = if (row.daysRemaining <= 30L) ledgerColors.pay else ledgerColors.collect,
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         15 -> {
           item { Text("Purchase Register (${purchaseRegRows.size} bills)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(purchaseRegRows, key = { it.invoiceId }) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text("${row.invoiceNumber} • ${row.supplierName}", style = MaterialTheme.typography.titleSmall)
-                  Text("${dateFmt.format(Date(row.dateMs))} • GST ${GstCalculator.formatInr(row.gstPaise)} • ${row.status}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(GstCalculator.formatInr(row.grandTotalPaise), style = TabularMoneyMedium)
-              }
-            }
+            LedgerMetricCardRow(
+              title = "${row.invoiceNumber} • ${row.supplierName}",
+              subtitle = "${dateFmt.format(Date(row.dateMs))} • GST ${GstCalculator.formatInr(row.gstPaise)} • ${row.status}",
+              amountText = GstCalculator.formatInr(row.grandTotalPaise),
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         16 -> {
           item { Text("Bill Profit Margin % (${billMarginRows.size} bills)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(billMarginRows, key = { it.invoiceId }) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text("${row.invoiceNumber} • ${row.partyName}", style = MaterialTheme.typography.titleSmall)
-                  Text("Taxable Sale: ${GstCalculator.formatInr(row.salePaise)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                  Text(GstCalculator.formatInr(row.profitPaise, includeSign = true), style = TabularMoneyMedium, color = if (row.profitPaise >= 0L) ledgerColors.collect else ledgerColors.pay)
-                  Text("${String.format(Locale.ENGLISH, "%.1f", row.marginPct)}% margin", style = MaterialTheme.typography.labelSmall)
-                }
-              }
-            }
+            LedgerMetricCardRow(
+              title = "${row.invoiceNumber} • ${row.partyName}",
+              subtitle = "Taxable Sale: ${GstCalculator.formatInr(row.salePaise)}",
+              amountText = GstCalculator.formatInr(row.profitPaise, includeSign = true),
+              amountColor = if (row.profitPaise >= 0L) ledgerColors.collect else ledgerColors.pay,
+              amountSubtitle = "${String.format(Locale.ENGLISH, "%.1f", row.marginPct)}% margin",
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         17 -> {
           item { Text("Low Stock Summary (${lowStockItems.size} items)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(lowStockItems, key = { it.id }) { it ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(it.name, style = MaterialTheme.typography.titleSmall)
-                  Text("Min Alert: ${GstCalculator.formatQty(it.lowStockAlertMilli)} ${it.unit}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text("${GstCalculator.formatQty(it.stockQtyMilli)} ${it.unit}", style = TabularMoneyMedium, color = ledgerColors.pay)
-              }
-            }
+            LedgerMetricCardRow(
+              title = it.name,
+              subtitle = "Min Alert: ${GstCalculator.formatQty(it.lowStockAlertMilli)} ${it.unit}",
+              amountText = "${GstCalculator.formatQty(it.stockQtyMilli)} ${it.unit}",
+              amountColor = ledgerColors.pay,
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         18 -> {
@@ -1313,29 +1367,24 @@ fun ReportsScreen(
             }
           }
           items(stockValRows, key = { it.itemId }) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(row.itemName, style = MaterialTheme.typography.titleSmall)
-                  Text("In: ${GstCalculator.formatQty(row.inQtyMilli)} • Out: ${GstCalculator.formatQty(row.outQtyMilli)} • Close: ${GstCalculator.formatQty(row.closingQtyMilli)} ${row.unit}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(GstCalculator.formatInr(row.costValuationPaise), style = TabularMoneyMedium)
-              }
-            }
+            LedgerMetricCardRow(
+              title = row.itemName,
+              subtitle = "In: ${GstCalculator.formatQty(row.inQtyMilli)} • Out: ${GstCalculator.formatQty(row.outQtyMilli)} • Close: ${GstCalculator.formatQty(row.closingQtyMilli)} ${row.unit}",
+              amountText = GstCalculator.formatInr(row.costValuationPaise),
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         19 -> {
           item { Text("Cash Flow & Bank Book (${cashFlowRows.size} modes)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
           items(cashFlowRows) { row ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(row.label, style = MaterialTheme.typography.titleSmall)
-                  Text("In: ${GstCalculator.formatInr(row.totalInflowPaise)} • Out: ${GstCalculator.formatInr(row.totalOutflowPaise)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(GstCalculator.formatInr(row.netFlowPaise, includeSign = true), style = TabularMoneyMedium, color = if (row.netFlowPaise >= 0L) ledgerColors.collect else ledgerColors.pay)
-              }
-            }
+            LedgerMetricCardRow(
+              title = row.label,
+              subtitle = "In: ${GstCalculator.formatInr(row.totalInflowPaise)} • Out: ${GstCalculator.formatInr(row.totalOutflowPaise)}",
+              amountText = GstCalculator.formatInr(row.netFlowPaise, includeSign = true),
+              amountColor = if (row.netFlowPaise >= 0L) ledgerColors.collect else ledgerColors.pay,
+              modifier = Modifier.widthIn(max = 720.dp),
+            )
           }
         }
         20 -> {
@@ -1394,15 +1443,17 @@ fun ReportsScreen(
           }
           items(gstr2bRows) { row ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-              Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text("${row.invoiceNumber} • ${row.supplierName}", style = MaterialTheme.typography.titleSmall)
-                  Text("Books: ${GstCalculator.formatInr(row.booksTotalPaise)} • 2B: ${GstCalculator.formatInr(row.portalTotalPaise)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Text("${row.invoiceNumber} • ${row.supplierName}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text("Books: ${GstCalculator.formatInr(row.booksTotalPaise)} • 2B: ${GstCalculator.formatInr(row.portalTotalPaise)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(
                   row.status.replace('_', ' '),
                   style = MaterialTheme.typography.labelMedium,
                   color = if (row.status == "MATCHED") ledgerColors.collect else ledgerColors.pay,
+                  maxLines = 1,
+                  softWrap = false,
                 )
               }
             }
@@ -1445,8 +1496,21 @@ fun ReportsScreen(
 
 @Composable
 private fun ReportRow(label: String, value: String, bold: Boolean = false) {
-  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-    Text(label, style = if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
-    Text(value, style = if (bold) TabularMoneyMedium else MaterialTheme.typography.bodyMedium)
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = label,
+      style = if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    LedgerAmountText(
+      text = value,
+      style = if (bold) TabularMoneyMedium else MaterialTheme.typography.bodyMedium,
+    )
   }
 }

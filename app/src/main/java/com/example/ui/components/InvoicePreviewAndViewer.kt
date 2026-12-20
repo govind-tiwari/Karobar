@@ -10,12 +10,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,21 +30,28 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -58,16 +70,22 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -75,6 +93,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceWithLines
@@ -88,7 +108,8 @@ import java.io.File
 
 /**
  * Single-source-of-truth live preview rendering through [InvoicePdfGenerator.renderThemePreviewBitmap].
- * Matches the generated PDF layout, header, footer, signature, logo, and theme accent directly.
+ * Matches the generated PDF layout, pagination, header, footer, signature, logo, and theme accent directly.
+ * Includes multi-page navigation and tap-to-inspect fullscreen pinch-zoom preview.
  */
 @Composable
 fun InvoiceThemeLivePreviewCard(
@@ -100,7 +121,8 @@ fun InvoiceThemeLivePreviewCard(
   party: PartyEntity? = null,
   thermalWidthMm: Int = 80,
   modifier: Modifier = Modifier,
-  maxPreviewHeight: Dp = 360.dp,
+  maxPreviewHeight: Dp = 420.dp,
+  showZoomButton: Boolean = true,
 ) {
   val accentColor = remember(colorHex, theme) {
     val effectiveHex =
@@ -111,6 +133,40 @@ fun InvoiceThemeLivePreviewCard(
       }
     runCatching { Color(android.graphics.Color.parseColor(effectiveHex)) }.getOrElse { Color(0xFF1E3A5F) }
   }
+  val totalPages = remember(
+    business.legalName,
+    business.gstin,
+    business.stateCode,
+    business.address,
+    business.phone,
+    business.upiId,
+    business.termsAndConditions,
+    business.logoPath,
+    business.signaturePath,
+    business.invoiceSettingsJson,
+    theme.id,
+    colorHex,
+    options,
+    invoiceWithLines,
+    party,
+    thermalWidthMm,
+  ) {
+    InvoicePdfGenerator.countPreviewPages(
+      business = business,
+      theme = theme,
+      colorHex = colorHex,
+      options = options,
+      invoiceWithLines = invoiceWithLines,
+      party = party,
+      thermalWidthMm = thermalWidthMm,
+    )
+  }
+  var currentPageIndex by remember { mutableIntStateOf(0) }
+  LaunchedEffect(totalPages) {
+    if (currentPageIndex >= totalPages) currentPageIndex = (totalPages - 1).coerceAtLeast(0)
+  }
+  var showFullZoom by remember { mutableStateOf(false) }
+
   val previewBitmap =
     remember(
       business.legalName,
@@ -129,6 +185,7 @@ fun InvoiceThemeLivePreviewCard(
       invoiceWithLines,
       party,
       thermalWidthMm,
+      currentPageIndex,
     ) {
       InvoicePdfGenerator.renderThemePreviewBitmap(
         business = business,
@@ -138,7 +195,8 @@ fun InvoiceThemeLivePreviewCard(
         invoiceWithLines = invoiceWithLines,
         party = party,
         thermalWidthMm = thermalWidthMm,
-        targetWidthPx = 680,
+        targetWidthPx = 880,
+        pageIndex = currentPageIndex,
       )
     }
 
@@ -150,10 +208,26 @@ fun InvoiceThemeLivePreviewCard(
       else -> "A4 Standard"
     }
 
+  if (showFullZoom) {
+    ZoomableInvoicePreviewDialog(
+      title = "${theme.displayName} • $paperBadge",
+      business = business,
+      theme = theme,
+      colorHex = colorHex,
+      options = options,
+      invoiceWithLines = invoiceWithLines,
+      party = party,
+      thermalWidthMm = thermalWidthMm,
+      totalPages = totalPages,
+      initialPage = currentPageIndex,
+      onDismiss = { showFullZoom = false },
+    )
+  }
+
   Surface(
     color = Color.White,
-    shape = RoundedCornerShape(12.dp),
-    border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.65f)),
+    shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.6f)),
     shadowElevation = 3.dp,
     modifier = modifier.fillMaxWidth().testTag("invoice_live_preview_card"),
   ) {
@@ -174,23 +248,194 @@ fun InvoiceThemeLivePreviewCard(
         )
         Spacer(modifier = Modifier.width(6.dp))
         StatusPill(
-          text = paperBadge,
+          text = if (totalPages > 1) "$paperBadge • ${currentPageIndex + 1}/$totalPages" else paperBadge,
           containerColor = accentColor.copy(alpha = 0.12f),
           contentColor = accentColor,
         )
+        if (showZoomButton) {
+          IconButton(
+            onClick = { showFullZoom = true },
+            modifier = Modifier.size(30.dp).testTag("invoice_preview_fullscreen_btn"),
+          ) {
+            Icon(Icons.Filled.Fullscreen, contentDescription = "Inspect invoice fullscreen", tint = accentColor, modifier = Modifier.size(18.dp))
+          }
+        }
       }
       Surface(
-        color = Color.White,
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(0.8.dp, Color(0xFFE2E8F0)),
-        modifier = Modifier.fillMaxWidth(),
+        color = Color(0xFFE2E8F0),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.8.dp, Color(0xFFCBD5E1)),
+        modifier = Modifier.fillMaxWidth().clickable { showFullZoom = true },
       ) {
-        Image(
-          bitmap = previewBitmap.asImageBitmap(),
-          contentDescription = "Live preview of ${theme.displayName} invoice theme for ${business.legalName}",
-          contentScale = ContentScale.FillWidth,
-          modifier = Modifier.fillMaxWidth().heightIn(max = maxPreviewHeight),
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 160.dp, max = maxPreviewHeight)
+            .padding(8.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          val bmpAspect = (previewBitmap.width.toFloat() / previewBitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.35f, 2.2f)
+          Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(4.dp),
+            shadowElevation = 4.dp,
+            modifier = Modifier
+              .heightIn(max = (maxPreviewHeight - 16.dp).coerceAtLeast(120.dp))
+              .aspectRatio(bmpAspect, matchHeightConstraintsFirst = true),
+          ) {
+            Image(
+              bitmap = previewBitmap.asImageBitmap(),
+              contentDescription = "Live preview of ${theme.displayName} invoice theme for ${business.legalName}",
+              contentScale = ContentScale.Fit,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+        }
+      }
+      if (totalPages > 1) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedButton(
+            onClick = { if (currentPageIndex > 0) currentPageIndex-- },
+            enabled = currentPageIndex > 0,
+            modifier = Modifier.testTag("preview_prev_page_btn"),
+          ) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text("Prev", maxLines = 1, softWrap = false)
+          }
+          Text(
+            text = "Page ${currentPageIndex + 1} of $totalPages",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedButton(
+            onClick = { if (currentPageIndex < totalPages - 1) currentPageIndex++ },
+            enabled = currentPageIndex < totalPages - 1,
+            modifier = Modifier.testTag("preview_next_page_btn"),
+          ) {
+            Text("Next", maxLines = 1, softWrap = false)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(16.dp))
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Full-screen pinch-to-zoom, pan & multi-page inspector for live invoice previews.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ZoomableInvoicePreviewDialog(
+  title: String,
+  business: BusinessEntity,
+  theme: InvoiceTheme,
+  colorHex: String,
+  options: InvoiceRenderOptions,
+  invoiceWithLines: InvoiceWithLines?,
+  party: PartyEntity?,
+  thermalWidthMm: Int,
+  totalPages: Int,
+  initialPage: Int = 0,
+  onDismiss: () -> Unit,
+) {
+  var pageIdx by remember { mutableIntStateOf(initialPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))) }
+  var zoom by remember(pageIdx) { mutableFloatStateOf(1f) }
+  var pan by remember(pageIdx) { mutableStateOf(Offset.Zero) }
+  val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+    val nextZoom = (zoom * zoomChange).coerceIn(1f, 4f)
+    zoom = nextZoom
+    pan = if (nextZoom <= 1.01f) Offset.Zero else pan + panChange
+  }
+  val pageBmp = remember(business, theme, colorHex, options, invoiceWithLines, party, thermalWidthMm, pageIdx) {
+    InvoicePdfGenerator.renderThemePreviewBitmap(
+      business = business,
+      theme = theme,
+      colorHex = colorHex,
+      options = options,
+      invoiceWithLines = invoiceWithLines,
+      party = party,
+      thermalWidthMm = thermalWidthMm,
+      targetWidthPx = 1120,
+      pageIndex = pageIdx,
+    )
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0F172A)) {
+      Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+        TopAppBar(
+          title = { Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          navigationIcon = {
+            IconButton(onClick = onDismiss) {
+              Icon(Icons.Filled.Close, contentDescription = "Close zoom preview", tint = Color.White)
+            }
+          },
+          actions = {
+            IconButton(onClick = { zoom = (zoom - 0.5f).coerceAtLeast(1f); if (zoom <= 1.01f) pan = Offset.Zero }) {
+              Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out", tint = Color.White)
+            }
+            IconButton(onClick = { zoom = (zoom + 0.5f).coerceAtMost(4f) }) {
+              Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in", tint = Color.White)
+            }
+          },
+          colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF0F172A)),
         )
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .background(Color(0xFF1E293B))
+            .pointerInput(pageIdx) {
+              detectTapGestures(onDoubleTap = {
+                zoom = if (zoom > 1.5f) 1f else 2.2f
+                pan = Offset.Zero
+              })
+            }
+            .transformable(state = transformState)
+            .padding(12.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(4.dp),
+            shadowElevation = 6.dp,
+            modifier = Modifier.graphicsLayer {
+              scaleX = zoom
+              scaleY = zoom
+              translationX = pan.x
+              translationY = pan.y
+            },
+          ) {
+            Image(
+              bitmap = pageBmp.asImageBitmap(),
+              contentDescription = "Fullscreen invoice page ${pageIdx + 1}",
+              contentScale = ContentScale.Fit,
+            )
+          }
+        }
+        if (totalPages > 1) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            OutlinedButton(onClick = { if (pageIdx > 0) pageIdx-- }, enabled = pageIdx > 0) {
+              Text("Previous Page", color = Color.White)
+            }
+            Text("Page ${pageIdx + 1} of $totalPages", color = Color.White, style = MaterialTheme.typography.labelLarge)
+            OutlinedButton(onClick = { if (pageIdx < totalPages - 1) pageIdx++ }, enabled = pageIdx < totalPages - 1) {
+              Text("Next Page", color = Color.White)
+            }
+          }
+        }
       }
     }
   }
@@ -255,7 +500,8 @@ fun InvoicePdfViewerDialog(
     resolveOrCreatePdf()
       .fold(
         onSuccess = { f ->
-          InvoicePdfGenerator.savePdfToDownloads(context, f, "${inv.invoiceNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")}.pdf")
+          val readableName = InvoicePdfGenerator.buildDocumentFileName(business, inv)
+          InvoicePdfGenerator.savePdfToDownloads(context, f, readableName)
             .fold(
               onSuccess = { path -> onShowMessage("Saved to $path") },
               onFailure = { err -> onShowMessage("Save failed: ${err.message}") },
@@ -316,18 +562,46 @@ fun InvoicePdfViewerDialog(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
       )
 
+      var viewerZoom by remember { mutableFloatStateOf(1f) }
+      var viewerPan by remember { mutableStateOf(Offset.Zero) }
+      val viewerTransform = rememberTransformableState { zc, pc, _ ->
+        val next = (viewerZoom * zc).coerceIn(1f, 3.5f)
+        viewerZoom = next
+        viewerPan = if (next <= 1.01f) Offset.Zero else viewerPan + pc
+      }
       LazyColumn(
-        modifier = Modifier.weight(1f).fillMaxWidth().background(Color(0xFFE2E8F0)),
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .background(Color(0xFFE2E8F0))
+          .pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = {
+              viewerZoom = if (viewerZoom > 1.5f) 1f else 2f
+              viewerPan = Offset.Zero
+            })
+          }
+          .transformable(state = viewerTransform),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         itemsIndexed(pages) { idx, pageBmp ->
-          Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+          Column(
+            modifier = Modifier
+              .widthIn(max = 760.dp)
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
             Surface(
               color = Color.White,
-              shape = RoundedCornerShape(8.dp),
+              shape = RoundedCornerShape(6.dp),
               shadowElevation = 4.dp,
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.fillMaxWidth().graphicsLayer {
+                scaleX = viewerZoom
+                scaleY = viewerZoom
+                translationX = viewerPan.x
+                translationY = viewerPan.y
+              },
             ) {
               Image(
                 bitmap = pageBmp.asImageBitmap(),
@@ -341,7 +615,7 @@ fun InvoicePdfViewerDialog(
                 text = "Page ${idx + 1} of ${pages.size}",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color(0xFF475569),
-                modifier = Modifier.padding(top = 4.dp).align(Alignment.CenterHorizontally),
+                modifier = Modifier.padding(top = 4.dp),
               )
             }
           }
@@ -400,8 +674,8 @@ fun InvoicePdfViewerDialog(
 }
 
 /**
- * Shared optional Header, Footer & Signature (Upload + Draw + Remove) editor used in both
- * [InvoiceSettingsScreen] and [CreateInvoiceScreen].
+ * Shared optional Header, Footer (Text + Image Banner) & Signature (Upload + Crop + Type + Draw + Remove)
+ * editor used across [InvoiceSettingsScreen] and [CreateInvoiceScreen].
  */
 @Composable
 fun InvoiceBrandingCustomizationSection(
@@ -419,42 +693,114 @@ fun InvoiceBrandingCustomizationSection(
   onSignaturePathChange: (String) -> Unit,
   onOpenSignaturePad: () -> Unit,
   onShowMessage: (String) -> Unit,
+  footerImagePath: String = "",
+  onFooterImageChange: (String) -> Unit = {},
+  signatureMode: String = "",
+  typedSignatureText: String = "",
+  typedSignatureStyle: String = TypedSignatureStyle.CLASSIC_SCRIPT.id,
+  typedSignatureColorHex: String = "#0F172A",
+  onSaveTypedSignature: ((text: String, styleId: String, colorHex: String) -> Unit)? = null,
+  onClearTypedSignature: (() -> Unit)? = null,
   collapsible: Boolean = false,
   initiallyExpanded: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
-  val context = LocalContext.current
   var expanded by remember(collapsible, initiallyExpanded) { mutableStateOf(!collapsible || initiallyExpanded) }
+  var pendingHeaderCropUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingFooterCropUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingSigCropUri by remember { mutableStateOf<Uri?>(null) }
+  var showTypedSigSheet by remember { mutableStateOf(false) }
 
   val headerImagePicker =
     rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-      if (uri != null) {
-        InvoicePdfGenerator.validateAndImportImage(
-          context = context,
-          uri = uri,
-          filePrefix = "inv_header",
-          maxWidthPx = 1200,
-        ).fold(
-          onSuccess = { path -> onHeaderImageChange(path) },
-          onFailure = { err -> onShowMessage(err.message ?: "Unable to load header image") },
-        )
-      }
+      if (uri != null) pendingHeaderCropUri = uri
+    }
+
+  val footerImagePicker =
+    rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+      if (uri != null) pendingFooterCropUri = uri
     }
 
   val sigImagePicker =
     rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-      if (uri != null) {
-        InvoicePdfGenerator.validateAndImportImage(
-          context = context,
-          uri = uri,
-          filePrefix = "inv_sig",
-          maxWidthPx = 800,
-        ).fold(
-          onSuccess = { path -> onSignaturePathChange(path) },
-          onFailure = { err -> onShowMessage(err.message ?: "Unable to upload signature") },
-        )
-      }
+      if (uri != null) pendingSigCropUri = uri
     }
+
+  pendingHeaderCropUri?.let { uri ->
+    ImageCropperDialog(
+      title = "Crop Header Banner",
+      sourceUri = uri,
+      filePrefix = "inv_header",
+      defaultPreset = CropPreset.BANNER,
+      outputMaxWidthPx = 1200,
+      onReplaceImage = {
+        pendingHeaderCropUri = null
+        headerImagePicker.launch("image/*")
+      },
+      onDismiss = { pendingHeaderCropUri = null },
+      onCroppedSaved = { path ->
+        onHeaderImageChange(path)
+        onHeaderEnabledChange(true)
+        pendingHeaderCropUri = null
+      },
+      onError = { msg -> onShowMessage(msg) },
+    )
+  }
+
+  pendingFooterCropUri?.let { uri ->
+    ImageCropperDialog(
+      title = "Crop Footer Banner",
+      sourceUri = uri,
+      filePrefix = "inv_footer",
+      defaultPreset = CropPreset.BANNER,
+      outputMaxWidthPx = 1200,
+      onReplaceImage = {
+        pendingFooterCropUri = null
+        footerImagePicker.launch("image/*")
+      },
+      onDismiss = { pendingFooterCropUri = null },
+      onCroppedSaved = { path ->
+        onFooterImageChange(path)
+        onFooterEnabledChange(true)
+        pendingFooterCropUri = null
+      },
+      onError = { msg -> onShowMessage(msg) },
+    )
+  }
+
+  pendingSigCropUri?.let { uri ->
+    ImageCropperDialog(
+      title = "Crop Signature",
+      sourceUri = uri,
+      filePrefix = "inv_sig",
+      defaultPreset = CropPreset.SIGNATURE,
+      outputMaxWidthPx = 800,
+      onReplaceImage = {
+        pendingSigCropUri = null
+        sigImagePicker.launch("image/*")
+      },
+      onDismiss = { pendingSigCropUri = null },
+      onCroppedSaved = { path ->
+        onSignaturePathChange(path)
+        pendingSigCropUri = null
+      },
+      onError = { msg -> onShowMessage(msg) },
+    )
+  }
+
+  if (showTypedSigSheet && onSaveTypedSignature != null) {
+    TypedSignatureGeneratorSheet(
+      initialText = typedSignatureText,
+      initialStyleId = typedSignatureStyle.ifBlank { TypedSignatureStyle.CLASSIC_SCRIPT.id },
+      initialColorHex = typedSignatureColorHex.ifBlank { "#0F172A" },
+      onDismiss = { showTypedSigSheet = false },
+      onSave = { text, styleId, colorHex ->
+        onSaveTypedSignature(text, styleId, colorHex)
+        showTypedSigSheet = false
+      },
+      onClear = onClearTypedSignature,
+    )
+  }
 
   FlobizSectionCard(modifier = modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -580,10 +926,37 @@ fun InvoiceBrandingCustomizationSection(
             maxLines = 2,
             modifier = Modifier.fillMaxWidth().testTag("custom_footer_text_input"),
           )
-          if (footerText.isNotBlank()) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+          val footerBmp = remember(footerImagePath) {
+            if (footerImagePath.isNotBlank() && File(footerImagePath).exists()) BitmapFactory.decodeFile(footerImagePath) else null
+          }
+          if (footerBmp != null) {
+            Surface(
+              color = Color.White,
+              shape = RoundedCornerShape(8.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth().testTag("footer_image_preview_box"),
+            ) {
+              Image(
+                bitmap = footerBmp.asImageBitmap(),
+                contentDescription = "Custom footer banner preview",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().height(70.dp).padding(6.dp),
+              )
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+              onClick = { footerImagePicker.launch("image/*") },
+              modifier = Modifier.weight(1f).testTag("upload_footer_image_btn"),
+            ) {
+              Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(if (footerImagePath.isNotBlank()) "Replace Footer" else "Footer Image", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+            if (footerImagePath.isNotBlank() || footerText.isNotBlank()) {
               TextButton(
                 onClick = {
+                  onFooterImageChange("")
                   onFooterTextChange("")
                   onFooterEnabledChange(false)
                 },
@@ -591,7 +964,7 @@ fun InvoiceBrandingCustomizationSection(
               ) {
                 Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Remove Footer", color = MaterialTheme.colorScheme.error)
+                Text("Remove", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
               }
             }
           }
@@ -599,12 +972,27 @@ fun InvoiceBrandingCustomizationSection(
 
         HorizontalDivider()
 
-        // C. Optional Signature Upload / Draw / Preview / Remove
-        Text("Signature (Upload Image or Draw)", style = MaterialTheme.typography.titleSmall)
+        // C. Optional Signature Upload / Type / Draw / Preview / Remove
+        Text("Signature (Upload, Type, or Draw)", style = MaterialTheme.typography.titleSmall)
+        val useTypedPreview =
+          (signatureMode.equals("TYPED", ignoreCase = true) && typedSignatureText.isNotBlank()) ||
+            (signaturePath.isBlank() && typedSignatureText.isNotBlank())
         val sigBmp = remember(signaturePath) {
           if (signaturePath.isNotBlank() && File(signaturePath).exists()) BitmapFactory.decodeFile(signaturePath) else null
         }
-        if (sigBmp != null) {
+        if (useTypedPreview) {
+          TypedSignaturePreviewBox(
+            text = typedSignatureText,
+            styleId = typedSignatureStyle,
+            colorHex = typedSignatureColorHex,
+            modifier = Modifier.fillMaxWidth().height(84.dp).testTag("typed_signature_active_preview"),
+          )
+          Text(
+            "Typed style: ${TypedSignatureStyle.fromId(typedSignatureStyle).label} • Decorative display signature",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else if (sigBmp != null) {
           Surface(
             color = Color.White,
             shape = RoundedCornerShape(8.dp),
@@ -622,34 +1010,55 @@ fun InvoiceBrandingCustomizationSection(
           }
         } else {
           Text(
-            "No signature image selected. Upload a PNG/JPG/WebP (max 5 MB) or draw one.",
+            "No signature selected. Upload a PNG/JPG/WebP (max 5 MB), type your name, or draw one.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
+        val sigBtnPad = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
           OutlinedButton(
             onClick = { sigImagePicker.launch("image/*") },
+            contentPadding = sigBtnPad,
             modifier = Modifier.weight(1f).testTag("upload_signature_btn"),
           ) {
             Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(if (sigBmp != null) "Replace" else "Upload", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(modifier = Modifier.width(3.dp))
+            Text(if (sigBmp != null) "Replace" else "Upload", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+          }
+          if (onSaveTypedSignature != null) {
+            OutlinedButton(
+              onClick = { showTypedSigSheet = true },
+              contentPadding = sigBtnPad,
+              modifier = Modifier.weight(1f).testTag("type_signature_btn"),
+            ) {
+              Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(3.dp))
+              Text(if (useTypedPreview) "Edit Type" else "Type", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
           }
           OutlinedButton(
             onClick = onOpenSignaturePad,
+            contentPadding = sigBtnPad,
             modifier = Modifier.weight(1f).testTag("draw_signature_btn"),
           ) {
             Icon(Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Draw", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(modifier = Modifier.width(3.dp))
+            Text("Draw", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
           }
-          if (signaturePath.isNotBlank()) {
+        }
+        if (signaturePath.isNotBlank() || typedSignatureText.isNotBlank()) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(
-              onClick = { onSignaturePathChange("") },
+              onClick = {
+                if (useTypedPreview && onClearTypedSignature != null) onClearTypedSignature()
+                onSignaturePathChange("")
+              },
               modifier = Modifier.testTag("remove_signature_btn"),
             ) {
-              Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove signature", tint = MaterialTheme.colorScheme.error)
+              Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Remove Signature", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
             }
           }
         }

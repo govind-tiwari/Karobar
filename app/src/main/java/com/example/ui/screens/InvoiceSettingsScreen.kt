@@ -41,6 +41,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -118,6 +119,9 @@ fun InvoiceSettingsScreen(
   ) -> Unit)? = null,
   onSaveSignaturePath: ((String) -> Unit)? = null,
   onShowMessage: (String) -> Unit = {},
+  onSaveTermsTemplate: ((com.example.domain.TermsTemplateItem) -> Unit)? = null,
+  onDeleteTermsTemplate: ((String) -> Unit)? = null,
+  onSetDefaultTermsTemplate: ((String, String) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val initialExt = remember(business?.invoiceSettingsJson) {
@@ -142,14 +146,21 @@ fun InvoiceSettingsScreen(
   var headerImagePath by remember(initialExt) { mutableStateOf(initialExt.customHeaderImagePath) }
   var footerEnabled by remember(initialExt) { mutableStateOf(initialExt.customFooterEnabled) }
   var footerText by remember(initialExt) { mutableStateOf(initialExt.customFooterText) }
+  var footerImagePath by remember(initialExt) { mutableStateOf(initialExt.customFooterImagePath) }
   var sigPath by remember(business?.signaturePath) { mutableStateOf(business?.signaturePath.orEmpty()) }
+  var signatureMode by remember(initialExt) { mutableStateOf(initialExt.signatureMode) }
+  var typedSigText by remember(initialExt) { mutableStateOf(initialExt.typedSignatureText) }
+  var typedSigStyle by remember(initialExt) { mutableStateOf(initialExt.typedSignatureStyle.ifBlank { "classic_script" }) }
+  var typedSigColorHex by remember(initialExt) { mutableStateOf(initialExt.typedSignatureColorHex.ifBlank { "#0F172A" }) }
   var showSignaturePad by remember { mutableStateOf(false) }
+  var showTermsManager by remember { mutableStateOf(false) }
   var editingVoucherSeq by remember { mutableStateOf<VoucherType?>(null) }
 
   val paletteSwatches = listOf("#4C3CCE", "#DB631A", "#0B6A9F", "#407400", "#840BB2", "#C11111", "#111827")
   val previewExtConfig = remember(
     col1, col2, col3, copyLabel, posAutoPrint, useAppLanguageOnPdf,
-    headerEnabled, headerText, headerImagePath, footerEnabled, footerText,
+    headerEnabled, headerText, headerImagePath, footerEnabled, footerText, footerImagePath,
+    signatureMode, typedSigText, typedSigStyle, typedSigColorHex, initialExt.termsTemplates,
   ) {
     InvoiceExtendedConfig(
       customColumnHeaders = listOf(col1, col2, col3).map { it.trim() }.filter { it.isNotEmpty() },
@@ -161,6 +172,12 @@ fun InvoiceSettingsScreen(
       customHeaderImagePath = headerImagePath,
       customFooterEnabled = footerEnabled,
       customFooterText = footerText,
+      customFooterImagePath = footerImagePath,
+      signatureMode = signatureMode,
+      typedSignatureText = typedSigText,
+      typedSignatureStyle = typedSigStyle,
+      typedSignatureColorHex = typedSigColorHex,
+      termsTemplates = initialExt.termsTemplates,
     )
   }
   val previewBusiness = remember(business, prefix, terms, selectedThemeId, selectedColorHex, sigPath, previewExtConfig) {
@@ -231,10 +248,40 @@ fun InvoiceSettingsScreen(
             headerImagePathOverride = headerImagePath,
             footerEnabledOverride = footerEnabled,
             footerTextOverride = footerText,
+            footerImagePathOverride = footerImagePath,
             signaturePathOverride = sigPath,
+            signatureModeOverride = signatureMode.ifBlank { null },
+            typedSignatureTextOverride = typedSigText,
+            typedSignatureStyleOverride = typedSigStyle,
+            typedSignatureColorHexOverride = typedSigColorHex,
           ),
+          maxPreviewHeight = 400.dp,
           modifier = Modifier.widthIn(max = 720.dp),
         )
+      }
+
+      // Reusable Terms & Conditions Template Manager (Separate Invoice vs Quotation)
+      if (onSaveTermsTemplate != null && onDeleteTermsTemplate != null && onSetDefaultTermsTemplate != null) {
+        item {
+          val invTplCount = initialExt.termsTemplates.count { it.docType == "INVOICE" }
+          val qtTplCount = initialExt.termsTemplates.count { it.docType == "QUOTATION" }
+          FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text("Reusable Terms & Conditions", style = MaterialTheme.typography.titleMedium)
+              Text(
+                "Invoice templates: $invTplCount • Quotation templates: $qtTplCount • Past issued documents remain unchanged when templates are edited.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              OutlinedButton(
+                onClick = { showTermsManager = true },
+                modifier = Modifier.fillMaxWidth().testTag("open_terms_manager_btn"),
+              ) {
+                Text("Manage Invoice & Quotation Terms")
+              }
+            }
+          }
+        }
       }
 
       // Optional Header, Footer & Signature Upload/Draw Section
@@ -250,10 +297,32 @@ fun InvoiceSettingsScreen(
           onFooterEnabledChange = { footerEnabled = it },
           footerText = footerText,
           onFooterTextChange = { footerText = it },
+          footerImagePath = footerImagePath,
+          onFooterImageChange = { footerImagePath = it },
           signaturePath = sigPath,
           onSignaturePathChange = {
             sigPath = it
-            if (it.isNotBlank()) showSignature = true
+            if (it.isNotBlank()) {
+              showSignature = true
+              signatureMode = "IMAGE"
+            } else if (signatureMode == "IMAGE") {
+              signatureMode = if (typedSigText.isNotBlank()) "TYPED" else ""
+            }
+          },
+          signatureMode = signatureMode,
+          typedSignatureText = typedSigText,
+          typedSignatureStyle = typedSigStyle,
+          typedSignatureColorHex = typedSigColorHex,
+          onSaveTypedSignature = { text, styleId, colorHex ->
+            typedSigText = text
+            typedSigStyle = styleId
+            typedSigColorHex = colorHex
+            signatureMode = "TYPED"
+            showSignature = true
+          },
+          onClearTypedSignature = {
+            typedSigText = ""
+            if (signatureMode == "TYPED") signatureMode = if (sigPath.isNotBlank()) "IMAGE" else ""
           },
           onOpenSignaturePad = { showSignaturePad = true },
           onShowMessage = onShowMessage,
@@ -529,6 +598,16 @@ fun InvoiceSettingsScreen(
     )
   }
 
+  if (showTermsManager && onSaveTermsTemplate != null && onDeleteTermsTemplate != null && onSetDefaultTermsTemplate != null) {
+    com.example.ui.components.TermsTemplatesManagerSheet(
+      templates = initialExt.termsTemplates,
+      onDismiss = { showTermsManager = false },
+      onSaveTemplate = onSaveTermsTemplate,
+      onDeleteTemplate = onDeleteTermsTemplate,
+      onSetDefault = onSetDefaultTermsTemplate,
+    )
+  }
+
   if (showSignaturePad) {
     val outFile = remember(business?.id) { File(context.filesDir, "branding/sig_${business?.id ?: "default"}.png") }
     SignaturePadSheet(
@@ -536,6 +615,7 @@ fun InvoiceSettingsScreen(
       onDismiss = { showSignaturePad = false },
       onSaved = { path ->
         sigPath = path
+        signatureMode = "IMAGE"
         showSignature = true
         onSaveSignaturePath?.invoke(path)
         showSignaturePad = false

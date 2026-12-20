@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CategoryEntity
 import com.example.data.local.GodownEntity
@@ -291,17 +292,19 @@ fun ItemDetailScreen(
               }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              Column {
-                Text("Sales Price", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("${GstCalculator.formatInr(item.salePricePaise)} / ${item.unit}", style = TabularMoneyLarge)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Sales Price", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text("${GstCalculator.formatInr(item.salePricePaise)} / ${item.unit}", style = TabularMoneyLarge, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
               if (canViewPurchasePrice) {
                 Column(horizontalAlignment = Alignment.End) {
-                  Text("Purchase Price", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Text("Purchase Price", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                   Text(
                     if (item.purchasePricePaise > 0L) GstCalculator.formatInr(item.purchasePricePaise) else "Not set",
                     style = TabularMoneyMedium,
+                    maxLines = 1,
+                    softWrap = false,
                   )
                 }
               }
@@ -508,9 +511,9 @@ fun ItemDetailScreen(
             items(itemGodowns, key = { it.id }) { gs ->
               val gName = godowns.firstOrNull { it.id == gs.godownId }?.name ?: "Godown"
               FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                  Text(gName, style = MaterialTheme.typography.titleSmall)
-                  Text("${GstCalculator.formatQty(gs.qtyMilli)} ${item.unit}", style = TabularMoneyMedium)
+                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Text(gName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                  Text("${GstCalculator.formatQty(gs.qtyMilli)} ${item.unit}", style = TabularMoneyMedium, maxLines = 1, softWrap = false)
                 }
               }
             }
@@ -525,9 +528,9 @@ fun ItemDetailScreen(
             items(customPrices, key = { it.id }) { pip ->
               val pName = parties.firstOrNull { it.id == pip.partyId }?.name ?: "Party"
               FlobizSectionCard(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                  Text(pName, style = MaterialTheme.typography.titleSmall)
-                  Text(GstCalculator.formatInr(pip.customPricePaise), style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary)
+                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Text(pName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                  Text(GstCalculator.formatInr(pip.customPricePaise), style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
                 }
               }
             }

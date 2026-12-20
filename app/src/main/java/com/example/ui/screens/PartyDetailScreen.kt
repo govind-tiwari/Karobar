@@ -941,18 +941,18 @@ fun PartyDetailScreen(
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text("Cash / Bank Amount", style = MaterialTheme.typography.bodyMedium)
-          Text(GstCalculator.formatInr(pay.amountPaise), style = TabularMoneyMedium)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+          Text("Cash / Bank Amount", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+          Text(GstCalculator.formatInr(pay.amountPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false)
         }
         if (pay.discountPaise > 0L) {
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Settlement Discount", style = MaterialTheme.typography.bodyMedium)
-            Text(GstCalculator.formatInr(pay.discountPaise), style = TabularMoneyMedium, color = ledgerColors.collect)
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Settlement Discount", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(GstCalculator.formatInr(pay.discountPaise), style = TabularMoneyMedium, color = ledgerColors.collect, maxLines = 1, softWrap = false)
           }
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Total Bill Settled", style = MaterialTheme.typography.titleSmall)
-            Text(GstCalculator.formatInr(pay.amountPaise + pay.discountPaise), style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary)
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Total Bill Settled", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text(GstCalculator.formatInr(pay.amountPaise + pay.discountPaise), style = TabularMoneyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
           }
         }
         Text("Mode: ${pay.paymentMode}${if (pay.referenceNo.isNotBlank()) " • Ref: ${pay.referenceNo}" else ""}", style = MaterialTheme.typography.bodySmall)

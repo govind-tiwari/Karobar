@@ -363,24 +363,28 @@ fun InvoiceDetailScreen(
 
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              Column {
-                Text("Grand Total", style = MaterialTheme.typography.labelMedium)
-                Text(GstCalculator.formatInr(inv.grandTotalPaise), style = TabularMoneyLarge)
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Grand Total", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Text(GstCalculator.formatInr(inv.grandTotalPaise), style = TabularMoneyLarge, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
-              Column(horizontalAlignment = Alignment.End) {
-                Text("Balance Due", style = MaterialTheme.typography.labelMedium)
+              Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
+                Text("Balance Due", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 Text(
                   GstCalculator.formatInr(balanceDue),
                   style = TabularMoneyLarge,
                   color = if (balanceDue > 0L) ledgerColors.pay else ledgerColors.collect,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
 
+            val actionPad = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               OutlinedButton(
                 onClick = {
@@ -398,11 +402,12 @@ fun InvoiceDetailScreen(
                   viewingPdfState = Triple(file, business, invoiceRenderOptions)
                 },
                 shape = RoundedCornerShape(12.dp),
+                contentPadding = actionPad,
                 modifier = Modifier.weight(1f).testTag("view_invoice_pdf_btn"),
               ) {
                 Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("View", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("View PDF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
 
               Button(
@@ -421,49 +426,51 @@ fun InvoiceDetailScreen(
                   }
                 },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1.1f).testTag("share_invoice_pdf_btn"),
+                contentPadding = actionPad,
+                modifier = Modifier.weight(1f).testTag("share_invoice_pdf_btn"),
               ) {
                 Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Share PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
-              }
-
-              if (balanceDue > 0L && inv.status != "CANCELLED" && party != null) {
-                OutlinedButton(
-                  onClick = { showPaymentSheet = true },
-                  shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.weight(1f).testTag("record_invoice_payment_btn"),
-                ) {
-                  Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                  Text("Receive", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text("Share PDF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (balanceDue > 0L && inv.status != "CANCELLED" && party != null) {
+              Button(
+                onClick = { showPaymentSheet = true },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = actionPad,
+                modifier = Modifier.fillMaxWidth().testTag("record_invoice_payment_btn"),
+              ) {
+                Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                Text("Receive Payment", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               OutlinedButton(
                 onClick = { showThemePicker = true },
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                contentPadding = actionPad,
                 modifier = Modifier.weight(1f),
               ) {
                 Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Theme PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Theme PDF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
               OutlinedButton(
                 onClick = { showShareConfigSheet = true },
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                contentPadding = actionPad,
                 modifier = Modifier.weight(1f).testTag("invoice_share_config_btn"),
               ) {
                 Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Share Options", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Share Options", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               OutlinedButton(
                 onClick = {
                   if (Build.VERSION.SDK_INT >= 31 &&
@@ -477,12 +484,12 @@ fun InvoiceDetailScreen(
                   }
                 },
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                contentPadding = actionPad,
                 modifier = Modifier.weight(1f),
               ) {
                 Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 2.dp))
-                Text("Thermal", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("Thermal", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
               OutlinedButton(
                 onClick = {
@@ -496,73 +503,86 @@ fun InvoiceDetailScreen(
                   ).onFailure { onShowMessage("E-Way JSON error: ${it.message}") }
                 },
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                contentPadding = actionPad,
                 modifier = Modifier.weight(1f).testTag("export_eway_json_btn"),
               ) {
                 Icon(Icons.Filled.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 2.dp))
-                Text("E-Way", maxLines = 1, overflow = TextOverflow.Ellipsis)
-              }
-              OutlinedButton(
-                onClick = {
-                  val upiLink =
-                    if (business.upiId.isNotBlank() && balanceDue > 0L)
-                      "\nPay via UPI: ${QrAndBarcodeHelper.buildUpiPaymentUri(business.upiId, business.legalName, balanceDue, inv.invoiceNumber)}"
-                    else ""
-                  val summary = buildString {
-                    appendLine("*${business.legalName}*")
-                    appendLine("${voucherType.label} #${inv.invoiceNumber} (${dateFmt.format(Date(inv.invoiceDateMs))})")
-                    appendLine("Party: ${inv.partyName}")
-                    invoiceWithLines.lines.take(8).forEach { l ->
-                      appendLine("• ${l.name} x ${GstCalculator.formatQty(l.qtyMilli)} ${l.unit} = ${GstCalculator.formatInr(l.totalPaise)}")
-                    }
-                    appendLine("Total: ${GstCalculator.formatInr(inv.grandTotalPaise)}")
-                    if (balanceDue > 0L) append("Balance Due: ${GstCalculator.formatInr(balanceDue)}$upiLink")
-                  }
-                  val phoneDigits = party?.phone.orEmpty().filter { it.isDigit() }.let { d -> if (d.length == 10) "91$d" else d }
-                  val waLaunched =
-                    if (phoneDigits.length >= 10) {
-                      runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$phoneDigits?text=${Uri.encode(summary)}")))
-                      }.isSuccess
-                    } else false
-                  if (!waLaunched) {
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                      type = "text/plain"
-                      putExtra(Intent.EXTRA_TEXT, summary)
-                    }, strings.whatsappBillLabel))
-                  }
-                },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f).testTag("invoice_whatsapp_share_btn"),
-              ) {
-                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("WhatsApp")
+                Text("E-Way JSON", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
+            }
+            OutlinedButton(
+              onClick = {
+                val upiLink =
+                  if (business.upiId.isNotBlank() && balanceDue > 0L)
+                    "\nPay via UPI: ${QrAndBarcodeHelper.buildUpiPaymentUri(business.upiId, business.legalName, balanceDue, inv.invoiceNumber)}"
+                  else ""
+                val summary = buildString {
+                  appendLine("*${business.legalName}*")
+                  appendLine("${voucherType.label} #${inv.invoiceNumber} (${dateFmt.format(Date(inv.invoiceDateMs))})")
+                  appendLine("Party: ${inv.partyName}")
+                  invoiceWithLines.lines.take(8).forEach { l ->
+                    appendLine("• ${l.name} x ${GstCalculator.formatQty(l.qtyMilli)} ${l.unit} = ${GstCalculator.formatInr(l.totalPaise)}")
+                  }
+                  appendLine("Total: ${GstCalculator.formatInr(inv.grandTotalPaise)}")
+                  if (balanceDue > 0L) append("Balance Due: ${GstCalculator.formatInr(balanceDue)}$upiLink")
+                }
+                val phoneDigits = party?.phone.orEmpty().filter { it.isDigit() }.let { d -> if (d.length == 10) "91$d" else d }
+                val waLaunched =
+                  if (phoneDigits.length >= 10) {
+                    runCatching {
+                      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$phoneDigits?text=${Uri.encode(summary)}")))
+                    }.isSuccess
+                  } else false
+                if (!waLaunched) {
+                  context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, summary)
+                  }, strings.whatsappBillLabel))
+                }
+              },
+              shape = RoundedCornerShape(12.dp),
+              contentPadding = actionPad,
+              modifier = Modifier.fillMaxWidth().testTag("invoice_whatsapp_share_btn"),
+            ) {
+              Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+              Text("Share on WhatsApp", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
 
             if (voucherType.convertsTo != null && inv.status != "CANCELLED") {
               val targetType = VoucherType.fromCode(voucherType.convertsTo)
               val alreadyConverted = inv.status == "CONVERTED"
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                   onClick = { onConvertVoucher(inv.id, targetType.code) },
                   enabled = !alreadyConverted,
                   shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.weight(1f),
+                  contentPadding = actionPad,
+                  modifier = Modifier.fillMaxWidth().testTag("convert_voucher_full_btn"),
                 ) {
-                  Icon(Icons.Filled.SwapHoriz, contentDescription = null)
+                  Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                   Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                  Text(if (alreadyConverted) "${strings.convertedLabel} (${targetType.shortLabel})" else "Convert to ${targetType.shortLabel}")
+                  Text(
+                    if (alreadyConverted) "${strings.convertedLabel} (${targetType.shortLabel})" else "Convert to ${targetType.shortLabel}",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                  )
                 }
                 if (onConvertVoucherPartial != null && invoiceWithLines.lines.isNotEmpty()) {
                   OutlinedButton(
                     onClick = { partialConvertTarget = targetType },
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("partial_convert_btn"),
+                    contentPadding = actionPad,
+                    modifier = Modifier.fillMaxWidth().testTag("partial_convert_btn"),
                   ) {
-                    Text(strings.partialConvertLabel)
+                    Text(
+                      strings.partialConvertLabel,
+                      maxLines = 1,
+                      softWrap = false,
+                      overflow = TextOverflow.Ellipsis,
+                    )
                   }
                 }
               }
@@ -646,12 +666,12 @@ fun InvoiceDetailScreen(
           modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
         ) {
           Row(
-            modifier = Modifier.padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text(line.name, style = MaterialTheme.typography.titleSmall)
+              Text(line.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
               Text(
                 "${GstCalculator.formatQty(line.qtyMilli)} ${line.unit} × ${GstCalculator.formatInr(line.ratePaise)} • GST ${line.taxRateBps / 100}%",
                 style = MaterialTheme.typography.bodySmall,
@@ -672,7 +692,7 @@ fun InvoiceDetailScreen(
                 )
               }
             }
-            Text(GstCalculator.formatInr(line.totalPaise), style = TabularMoneyMedium)
+            Text(GstCalculator.formatInr(line.totalPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false)
           }
         }
       }
@@ -1284,13 +1304,17 @@ fun InvoiceDetailScreen(
 private fun BreakdownRow(label: String, value: String) {
   Row(
     modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalAlignment = Alignment.CenterVertically,
   ) {
     Text(
       label,
       style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
     )
-    Text(value, style = TabularMoneyMedium)
+    Text(value, style = TabularMoneyMedium, maxLines = 1, softWrap = false)
   }
 }

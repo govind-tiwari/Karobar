@@ -71,9 +71,47 @@ object IndianStates {
     return panRegex.matches(clean)
   }
 
+  private const val GSTIN_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
   fun isValidGstin(gstin: String): Boolean {
     val clean = gstin.trim().uppercase()
     if (clean.isEmpty()) return true
     return gstinRegex.matches(clean) && findByCode(clean.substring(0, 2)) != null
+  }
+
+  /**
+   * Computes the official GSTN Mod-36 check digit for the first 14 characters of a GSTIN.
+   */
+  fun computeGstinCheckDigit(first14: String): Char? {
+    val upper = first14.trim().uppercase()
+    if (upper.length != 14) return null
+    var sum = 0
+    for (i in 0 until 14) {
+      val codePoint = GSTIN_CHARSET.indexOf(upper[i])
+      if (codePoint < 0) return null
+      val factor = if (i % 2 == 0) 1 else 2
+      val product = codePoint * factor
+      sum += (product / 36) + (product % 36)
+    }
+    val remainder = sum % 36
+    val checkCodePoint = (36 - remainder) % 36
+    return GSTIN_CHARSET[checkCodePoint]
+  }
+
+  fun isValidGstinChecksum(gstin: String): Boolean {
+    val clean = gstin.trim().uppercase()
+    if (clean.length != 15 || !isValidGstin(clean)) return false
+    val expected = computeGstinCheckDigit(clean.substring(0, 14)) ?: return false
+    return clean[14] == expected
+  }
+
+  fun validateGstinForLookup(gstin: String): String? {
+    val clean = gstin.trim().uppercase()
+    if (clean.isEmpty()) return "Enter a 15-character GSTIN"
+    if (clean.length != 15) return "GSTIN must be 15 characters (currently ${clean.length})"
+    if (!gstinRegex.matches(clean)) return "Invalid GSTIN format (e.g. 10AFDPO0092A1ZB)"
+    if (findByCode(clean.substring(0, 2)) == null) return "Invalid GSTIN state code '${clean.substring(0, 2)}'"
+    if (!isValidGstinChecksum(clean)) return "Invalid GSTIN check digit — double-check the last character"
+    return null
   }
 }

@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BankAccountEntity
 import com.example.data.local.BusinessEntity
@@ -281,7 +282,7 @@ fun CashBankScreen(
                 onClick = { showUnlinkedSheet = true },
                 modifier = Modifier.fillMaxWidth().testTag("link_unlinked_payments_btn"),
               ) {
-                Text("Link ${unlinkedPayments.size} Unlinked Payment(s) to Account")
+                Text("Link ${unlinkedPayments.size} Unlinked ${if (unlinkedPayments.size == 1) "Payment" else "Payments"} to Account")
               }
             }
           }
@@ -501,22 +502,26 @@ fun CashBankScreen(
           modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { detailTxn = t },
         ) {
           Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("${t.txnType} • $accName", style = MaterialTheme.typography.titleSmall)
+              Text("${t.txnType} • $accName", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
               Text(
                 "${dateFmt.format(Date(t.txnDateMs))}${if (t.notes.isNotBlank()) " • ${t.notes}" else ""}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
               )
             }
             Text(
               GstCalculator.formatInr(if (isIn) t.amountPaise else -t.amountPaise, includeSign = true),
               style = TabularMoneyMedium,
               color = if (isIn) ledgerColors.collect else ledgerColors.pay,
+              maxLines = 1,
+              softWrap = false,
             )
           }
         }
@@ -773,9 +778,9 @@ fun CashBankScreen(
         }
         LazyColumn(modifier = Modifier.height(220.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           items(unlinkedPayments, key = { it.id }) { pay ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-              Text("${pay.partyName} • ${pay.paymentMode}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-              Text(GstCalculator.formatInr(pay.amountPaise), style = TabularMoneyMedium)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+              Text("${pay.partyName} • ${pay.paymentMode}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+              Text(GstCalculator.formatInr(pay.amountPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false)
             }
           }
         }
@@ -1230,19 +1235,21 @@ fun ExpensesScreen(
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
           modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { detailExpense = exp },
         ) {
-          Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-              Text("${exp.categoryName} • ${exp.expenseNumber}", style = MaterialTheme.typography.titleSmall)
+              Text("${exp.categoryName} • ${exp.expenseNumber}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
               Text(
                 "${dateFmt.format(Date(exp.expenseDateMs))} • ${exp.paymentMode}${if (exp.partyName.isNotBlank()) " • ${exp.partyName}" else ""}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
               )
-              if (exp.notes.isNotBlank()) Text(exp.notes, style = MaterialTheme.typography.labelSmall)
+              if (exp.notes.isNotBlank()) Text(exp.notes, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(horizontalAlignment = Alignment.End) {
-              Text(GstCalculator.formatInr(exp.amountPaise), style = TabularMoneyMedium, color = ledgerColors.pay)
-              if (exp.gstPaise > 0) Text("Incl. GST ${GstCalculator.formatInr(exp.gstPaise)}", style = MaterialTheme.typography.labelSmall)
+              Text(GstCalculator.formatInr(exp.amountPaise), style = TabularMoneyMedium, color = ledgerColors.pay, maxLines = 1, softWrap = false)
+              if (exp.gstPaise > 0) Text("Incl. GST ${GstCalculator.formatInr(exp.gstPaise)}", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
             }
             if (onUpdateExpenseWithLines != null) {
               IconButton(onClick = { editingExpense = exp }) {
@@ -1399,9 +1406,9 @@ fun ExpensesScreen(
         if (linesForExp.isNotEmpty()) {
           Text("Itemized Particulars (${linesForExp.size})", style = MaterialTheme.typography.titleSmall)
           linesForExp.forEach { l ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              Text("${l.itemName} (${GstCalculator.formatQty(l.qtyMilli)} x ${GstCalculator.formatInr(l.ratePaise)})", style = MaterialTheme.typography.bodySmall)
-              Text(GstCalculator.formatInr(l.amountPaise), style = TabularMoneyMedium)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+              Text("${l.itemName} (${GstCalculator.formatQty(l.qtyMilli)} x ${GstCalculator.formatInr(l.ratePaise)})", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+              Text(GstCalculator.formatInr(l.amountPaise), style = TabularMoneyMedium, maxLines = 1, softWrap = false)
             }
           }
         }
