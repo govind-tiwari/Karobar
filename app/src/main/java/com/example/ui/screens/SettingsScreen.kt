@@ -193,6 +193,8 @@ fun SettingsScreen(
   onDeleteBusiness: ((businessId: String) -> Unit)? = null,
   onSaveTypedSignature: ((text: String, styleId: String, colorHex: String) -> Unit)? = null,
   onClearTypedSignature: (() -> Unit)? = null,
+  entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  onOpenPricing: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -314,10 +316,44 @@ fun SettingsScreen(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
       ) {
-        Column(
-          modifier = Modifier.padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+          if (onOpenPricing != null) {
+            Surface(
+              onClick = onOpenPricing,
+              color = MaterialTheme.colorScheme.primaryContainer,
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+              modifier = Modifier.fillMaxWidth().testTag("settings_open_pricing_card"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(Icons.Filled.CardGiftcard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    "Plan: ${entitlement.effectiveTier().displayName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    "Upgrade • Founder ₹99 Yr 1 • Refer & Earn (+1 mo free)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                Text("View", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
+              }
+            }
+          }
           Text(activeBusiness.legalName, style = MaterialTheme.typography.titleLarge)
           Text(
             "${activeBusiness.stateName} (${activeBusiness.stateCode})${if (activeBusiness.gstin.isNotBlank()) " • GSTIN: ${activeBusiness.gstin}" else ""}",

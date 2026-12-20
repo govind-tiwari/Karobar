@@ -165,6 +165,7 @@ const val ROUTE_LOYALTY = "loyalty"
 const val ROUTE_INVOICE_SETTINGS = "invoice_settings"
 const val ROUTE_GST_FINDER = "gst_finder"
 const val ROUTE_CA_EXPORT = "ca_export"
+const val ROUTE_PRICING = "pricing"
 
 private data class TopTabItem(
   val route: String,
@@ -388,6 +389,9 @@ private fun LekhaAuthenticatedShell(
   val showBankOnInvoice by viewModel.showBankOnInvoice.collectAsStateWithLifecycle()
   val showSignatureOnInvoice by viewModel.showSignatureOnInvoice.collectAsStateWithLifecycle()
   val showFreeQtyColumn by viewModel.showFreeQtyColumn.collectAsStateWithLifecycle()
+  val entitlement by viewModel.entitlementState.collectAsStateWithLifecycle()
+  var activeUpgradeFeature by remember { mutableStateOf<com.example.domain.GatedFeature?>(null) }
+  var pricingFocusTier by remember { mutableStateOf(com.example.domain.PlanTier.PLUS) }
   val appPinLockEnabled by viewModel.appPinLockEnabled.collectAsStateWithLifecycle()
   val activeStaffMember by viewModel.activeStaffMember.collectAsStateWithLifecycle()
   val activeStaffRole by viewModel.activeStaffRole.collectAsStateWithLifecycle()
@@ -721,10 +725,23 @@ private fun LekhaAuthenticatedShell(
               syncState = syncState,
               onSelectBusiness = { id -> viewModel.selectBusiness(id) },
               onAddNewBusiness = {
-                editingBusinessId = null
-                navController.navigate(ROUTE_BUSINESS_SETUP)
+                val maxBiz = com.example.domain.FeatureGate.maxBusinessesAllowed(entitlement)
+                if (businesses.size >= maxBiz) {
+                  activeUpgradeFeature =
+                    if (maxBiz <= 1) com.example.domain.GatedFeature.SECOND_BUSINESS
+                    else com.example.domain.GatedFeature.UNLIMITED_BUSINESSES
+                } else {
+                  editingBusinessId = null
+                  navController.navigate(ROUTE_BUSINESS_SETUP)
+                }
               },
-              onSyncNow = { viewModel.syncNow(silent = false) },
+              onSyncNow = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.AUTO_CLOUD_SYNC, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.AUTO_CLOUD_SYNC
+                } else {
+                  viewModel.syncNow(silent = false)
+                }
+              },
               onCreateInvoice = { navController.navigate(ROUTE_CREATE_INVOICE) },
               onQuickAddParty = {
                 openAddPartyOnTab = true
@@ -753,9 +770,28 @@ private fun LekhaAuthenticatedShell(
               onOpenCashBank = { navController.navigate(ROUTE_CASH_BANK) },
               onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) },
               onOpenReports = { navController.navigate(ROUTE_REPORTS) },
-              onOpenOcrScan = { pendingOcrImageUri = null; showOcrSheet = true },
-              onOpenPosCounter = { navController.navigate("$ROUTE_CREATE_INVOICE?pos=true") },
-              onOpenRecurring = { navController.navigate(ROUTE_RECURRING) },
+              onOpenOcrScan = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.OCR_SCAN, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.OCR_SCAN
+                } else {
+                  pendingOcrImageUri = null
+                  showOcrSheet = true
+                }
+              },
+              onOpenPosCounter = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.POS_COUNTER, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.POS_COUNTER
+                } else {
+                  navController.navigate("$ROUTE_CREATE_INVOICE?pos=true")
+                }
+              },
+              onOpenRecurring = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.RECURRING_SCHEDULES, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.RECURRING_SCHEDULES
+                } else {
+                  navController.navigate(ROUTE_RECURRING)
+                }
+              },
               onOpenBusinessCard = { navController.navigate(ROUTE_BUSINESS_CARD) },
               onShareCataloguePdf = {
                 InvoicePdfGenerator.generateAndShareCatalogPdf(context, activeBiz, items).onFailure {
@@ -1368,7 +1404,10 @@ private fun LekhaAuthenticatedShell(
                   showSignature = showSignatureOnInvoice,
                   showFreeQty = showFreeQtyColumn,
                   languageCode = if (com.example.domain.BusinessConfigCodec.parseInvoiceConfig(activeBiz.invoiceSettingsJson).useAppLanguageOnPdf) appLanguage else "en",
+                  showKarobarFooter = com.example.domain.FeatureGate.showKarobarFooter(entitlement),
                 ),
+                entitlement = entitlement,
+                onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
                 allInvoices = invoices,
                 onOpenVoucher = { targetId -> navController.navigate("$ROUTE_INVOICE_DETAIL/$targetId") },
                 onEditInvoice = { editInvId ->
@@ -1409,25 +1448,74 @@ private fun LekhaAuthenticatedShell(
               onOpenReports = { navController.navigate(ROUTE_REPORTS) },
               onOpenCashBank = { navController.navigate(ROUTE_CASH_BANK) },
               onOpenExpenses = { navController.navigate(ROUTE_EXPENSES) },
-              onOpenGodowns = { navController.navigate(ROUTE_GODOWNS) },
+              onOpenGodowns = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.MULTI_GODOWN, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.MULTI_GODOWN
+                } else {
+                  navController.navigate(ROUTE_GODOWNS)
+                }
+              },
               onOpenRecycleBin = { navController.navigate(ROUTE_RECYCLE_BIN) },
-              onOpenOcrScan = { pendingOcrImageUri = null; showOcrSheet = true },
+              onOpenOcrScan = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.OCR_SCAN, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.OCR_SCAN
+                } else {
+                  pendingOcrImageUri = null
+                  showOcrSheet = true
+                }
+              },
               onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
               contentPadding = innerPadding,
               strings = strings,
-              onOpenPosCounter = { navController.navigate("$ROUTE_CREATE_INVOICE?pos=true") },
-              onOpenRecurring = { navController.navigate(ROUTE_RECURRING) },
+              onOpenPosCounter = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.POS_COUNTER, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.POS_COUNTER
+                } else {
+                  navController.navigate("$ROUTE_CREATE_INVOICE?pos=true")
+                }
+              },
+              onOpenRecurring = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.RECURRING_SCHEDULES, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.RECURRING_SCHEDULES
+                } else {
+                  navController.navigate(ROUTE_RECURRING)
+                }
+              },
               onOpenBusinessCard = { navController.navigate(ROUTE_BUSINESS_CARD) },
               onShareCataloguePdf = {
                 InvoicePdfGenerator.generateAndShareCatalogPdf(context, activeBiz, items).onFailure {
                   viewModel.postMessage("Catalogue PDF failed: ${it.message}")
                 }
               },
-              onOpenBulkReminders = { navController.navigate(ROUTE_BULK_REMINDERS) },
-              onOpenStaffAndAudit = { navController.navigate(ROUTE_STAFF) },
+              onOpenBulkReminders = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.BULK_REMINDERS, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.BULK_REMINDERS
+                } else {
+                  navController.navigate(ROUTE_BULK_REMINDERS)
+                }
+              },
+              onOpenStaffAndAudit = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.STAFF_RBAC_AUDIT, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.STAFF_RBAC_AUDIT
+                } else {
+                  navController.navigate(ROUTE_STAFF)
+                }
+              },
               staffRoleLabel = "${activeStaffMember?.name ?: "Owner"} • ${activeStaffRole.label}",
-              onOpenStaffAttendance = { navController.navigate(ROUTE_STAFF_ATTENDANCE) },
-              onOpenLoyalty = { navController.navigate(ROUTE_LOYALTY) },
+              onOpenStaffAttendance = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.STAFF_PAYROLL, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.STAFF_PAYROLL
+                } else {
+                  navController.navigate(ROUTE_STAFF_ATTENDANCE)
+                }
+              },
+              onOpenLoyalty = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.LOYALTY_REWARDS, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.LOYALTY_REWARDS
+                } else {
+                  navController.navigate(ROUTE_LOYALTY)
+                }
+              },
               onOpenGstFinder = { navController.navigate(ROUTE_GST_FINDER) },
               onOpenInvoiceSettings = { navController.navigate(ROUTE_INVOICE_SETTINGS) },
               onOpenCaExport = { navController.navigate(ROUTE_CA_EXPORT) },
@@ -1436,6 +1524,11 @@ private fun LekhaAuthenticatedShell(
                 settingsHelpTrigger++
                 navController.navigate(ROUTE_SETTINGS)
               },
+              onOpenPricing = {
+                pricingFocusTier = com.example.domain.PlanTier.PLUS
+                navController.navigate(ROUTE_PRICING)
+              },
+              currentPlanBadge = if (!entitlement.billingEnforcementEnabled) "Early Access" else entitlement.effectiveTier().displayName,
             )
           }
 
@@ -1717,6 +1810,8 @@ private fun LekhaAuthenticatedShell(
               onShowMessage = { msg -> viewModel.postMessage(msg) },
               onBack = { navController.popBackStack() },
               strings = strings,
+              entitlement = entitlement,
+              onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
             )
           }
 
@@ -1735,6 +1830,8 @@ private fun LekhaAuthenticatedShell(
               cashTxns = cashBankTxns,
               strings = strings,
               staffRole = activeStaffRole,
+              entitlement = entitlement,
+              onRequestUpgrade = { feat -> activeUpgradeFeature = feat },
             )
           }
 
@@ -1849,10 +1946,23 @@ private fun LekhaAuthenticatedShell(
                 navController.navigate(ROUTE_BUSINESS_SETUP)
               },
               onAddBusiness = {
-                editingBusinessId = null
-                navController.navigate(ROUTE_BUSINESS_SETUP)
+                val maxBiz = com.example.domain.FeatureGate.maxBusinessesAllowed(entitlement)
+                if (businesses.size >= maxBiz) {
+                  activeUpgradeFeature =
+                    if (maxBiz <= 1) com.example.domain.GatedFeature.SECOND_BUSINESS
+                    else com.example.domain.GatedFeature.UNLIMITED_BUSINESSES
+                } else {
+                  editingBusinessId = null
+                  navController.navigate(ROUTE_BUSINESS_SETUP)
+                }
               },
-              onSyncNow = { viewModel.syncNow(silent = false) },
+              onSyncNow = {
+                if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.AUTO_CLOUD_SYNC, entitlement)) {
+                  activeUpgradeFeature = com.example.domain.GatedFeature.AUTO_CLOUD_SYNC
+                } else {
+                  viewModel.syncNow(silent = false)
+                }
+              },
               onBuildBackupJson = { viewModel.buildJsonBackup() },
               onSignOut = { signOut(credentialManager = credentialManager, scope = scope) },
               contentPadding = innerPadding,
@@ -1917,6 +2027,27 @@ private fun LekhaAuthenticatedShell(
               onDeleteCategory = { cat -> viewModel.deleteCategory(cat) },
               isJoinedStaffDevice = isJoinedStaffDevice,
               onJoinByCode = { code -> viewModel.joinBusinessWithCode(code) },
+              entitlement = entitlement,
+              onOpenPricing = {
+                pricingFocusTier = com.example.domain.PlanTier.PLUS
+                navController.navigate(ROUTE_PRICING)
+              },
+            )
+          }
+
+          composable(ROUTE_PRICING) {
+            com.example.ui.screens.UpgradePricingScreen(
+              entitlement = entitlement,
+              referralCode = activeBiz.referralCode.ifBlank { "LB-${activeBiz.id.take(6).uppercase()}" },
+              initialFocusTier = pricingFocusTier,
+              onStartTrial = { viewModel.startFreeTrial() },
+              onActivateLocalUpiPlan = { tier, cycle, utr -> viewModel.activateLocalPlanFromUpi(tier, cycle, utr) },
+              onRedeemReferralTest = { viewModel.redeemReferralBonusLocal() },
+              onToggleEnforcement = { enabled -> viewModel.setBillingEnforcementEnabled(enabled) },
+              onSimulateExpiredTrial = { viewModel.simulateTrialExpired() },
+              onResetToFree = { viewModel.resetEntitlementToFree() },
+              onShowMessage = { msg -> viewModel.postMessage(msg) },
+              onBack = { navController.popBackStack() },
             )
           }
 
@@ -2044,6 +2175,19 @@ private fun LekhaAuthenticatedShell(
         navController.navigate(ROUTE_CREATE_INVOICE)
       },
       strings = strings,
+    )
+  }
+
+  activeUpgradeFeature?.let { feature ->
+    com.example.ui.components.UpgradePromptSheet(
+      feature = feature,
+      entitlement = entitlement,
+      onDismiss = { activeUpgradeFeature = null },
+      onStartTrial = { viewModel.startFreeTrial() },
+      onOpenPricing = { neededTier ->
+        pricingFocusTier = neededTier
+        navController.navigate(ROUTE_PRICING)
+      },
     )
   }
 }

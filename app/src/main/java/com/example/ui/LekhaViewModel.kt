@@ -382,6 +382,79 @@ class LekhaViewModel(
   val showFreeQtyColumn: StateFlow<Boolean> =
     prefs.showFreeQtyColumn.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
+  val entitlementState: StateFlow<com.example.domain.EntitlementState> =
+    prefs.entitlementState.stateIn(
+      viewModelScope,
+      SharingStarted.WhileSubscribed(5000L),
+      com.example.domain.EntitlementState(
+        billingEnforcementEnabled = com.example.domain.KarobarUpiConfig.DEFAULT_ENFORCEMENT_ENABLED,
+      ),
+    )
+
+  fun startFreeTrial() {
+    viewModelScope.launch {
+      val current = entitlementState.value
+      if (current.trialUsed) {
+        _snackbarMessage.value = "14-day free trial was already used on this device."
+        return@launch
+      }
+      val endsAt = System.currentTimeMillis() + com.example.domain.KarobarUpiConfig.TRIAL_DURATION_DAYS * 86_400_000L
+      prefs.startLocalTrial(endsAt)
+      _snackbarMessage.value = "14-day Karobar Plus free trial activated — no card or autopay!"
+    }
+  }
+
+  fun activateLocalPlanFromUpi(
+    tier: com.example.domain.PlanTier,
+    cycle: com.example.domain.BillingCycle,
+    utr: String,
+  ) {
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val current = entitlementState.value
+      val base = if (current.planTier == tier && current.expiresAtMs > now) current.expiresAtMs else now
+      val expiresAt = base + cycle.durationDays * 86_400_000L
+      val isFounder = cycle == com.example.domain.BillingCycle.FOUNDER_YEAR1
+      prefs.saveLocalSubscription(
+        tier = tier,
+        cycle = cycle,
+        expiresAtMs = expiresAt,
+        utr = utr.trim(),
+        markFounderUsed = isFounder,
+      )
+      _snackbarMessage.value = "${tier.displayName} (${cycle.label}) unlocked locally for testing!"
+    }
+  }
+
+  fun redeemReferralBonusLocal() {
+    viewModelScope.launch {
+      prefs.grantReferralBonus(com.example.domain.KarobarUpiConfig.REFERRAL_BONUS_DAYS)
+      _snackbarMessage.value = "+${com.example.domain.KarobarUpiConfig.REFERRAL_BONUS_DAYS} free days of Karobar Plus added (test reward)!"
+    }
+  }
+
+  fun setBillingEnforcementEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      prefs.setBillingEnforcementEnabled(enabled)
+      _snackbarMessage.value = if (enabled) "Plan restrictions turned ON" else "Plan restrictions turned OFF (Early Access)"
+    }
+  }
+
+  fun simulateTrialExpired() {
+    viewModelScope.launch {
+      prefs.saveLocalSubscription(com.example.domain.PlanTier.FREE, com.example.domain.BillingCycle.ANNUAL, 0L)
+      prefs.setLocalTrialEndsAt(System.currentTimeMillis() - 86_400_000L, trialUsed = true)
+      _snackbarMessage.value = "Simulated expired trial — existing data stays readable!"
+    }
+  }
+
+  fun resetEntitlementToFree() {
+    viewModelScope.launch {
+      prefs.resetLocalEntitlementToFree()
+      _snackbarMessage.value = "Reset to Free Forever (trial & Founder offer available again)"
+    }
+  }
+
   val appPinLockEnabled: StateFlow<Boolean> =
     prefs.appPinLockEnabled
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)

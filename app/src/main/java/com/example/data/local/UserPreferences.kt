@@ -82,6 +82,16 @@ class UserPreferences(context: Context) {
   private val showBankOnInvoiceKey = booleanPreferencesKey("show_bank_on_invoice")
   private val showSignatureOnInvoiceKey = booleanPreferencesKey("show_signature_on_invoice")
   private val showFreeQtyKey = booleanPreferencesKey("show_free_qty_col")
+  private val planTierKey = stringPreferencesKey("sub_plan_tier")
+  private val billingCycleKey = stringPreferencesKey("sub_billing_cycle")
+  private val planExpiresAtKey = longPreferencesKey("sub_expires_at_ms")
+  private val trialUsedKey = booleanPreferencesKey("sub_trial_used")
+  private val trialEndsAtKey = longPreferencesKey("sub_trial_ends_at_ms")
+  private val founderUsedKey = booleanPreferencesKey("sub_founder_used")
+  private val referralBonusDaysKey = intPreferencesKey("sub_referral_bonus_days")
+  private val referralCountKey = intPreferencesKey("sub_referral_count")
+  private val lastPaymentUtrKey = stringPreferencesKey("sub_last_payment_utr")
+  private val billingEnforcementKey = booleanPreferencesKey("sub_billing_enforcement")
 
   val thermalWidthMm: Flow<Int> =
     appContext.dataStore.data.map { prefs -> prefs[thermalWidthKey] ?: 80 }
@@ -154,5 +164,85 @@ class UserPreferences(context: Context) {
 
   suspend fun setShowFreeQtyColumn(enabled: Boolean) {
     appContext.dataStore.edit { prefs -> prefs[showFreeQtyKey] = enabled }
+  }
+
+  val entitlementState: Flow<com.example.domain.EntitlementState> =
+    appContext.dataStore.data.map { prefs ->
+      com.example.domain.EntitlementState(
+        planTier = com.example.domain.PlanTier.fromCode(prefs[planTierKey]),
+        billingCycle = com.example.domain.BillingCycle.fromId(prefs[billingCycleKey]),
+        expiresAtMs = prefs[planExpiresAtKey] ?: 0L,
+        trialUsed = prefs[trialUsedKey] ?: false,
+        trialEndsAtMs = prefs[trialEndsAtKey] ?: 0L,
+        founderUsed = prefs[founderUsedKey] ?: false,
+        referralBonusDays = prefs[referralBonusDaysKey] ?: 0,
+        referralCount = prefs[referralCountKey] ?: 0,
+        lastPaymentUtr = prefs[lastPaymentUtrKey] ?: "",
+        billingEnforcementEnabled = prefs[billingEnforcementKey] ?: com.example.domain.KarobarUpiConfig.DEFAULT_ENFORCEMENT_ENABLED,
+      )
+    }
+
+  suspend fun saveLocalSubscription(
+    tier: com.example.domain.PlanTier,
+    cycle: com.example.domain.BillingCycle,
+    expiresAtMs: Long,
+    utr: String = "",
+    markFounderUsed: Boolean = false,
+  ) {
+    appContext.dataStore.edit { prefs ->
+      prefs[planTierKey] = tier.name
+      prefs[billingCycleKey] = cycle.id
+      prefs[planExpiresAtKey] = expiresAtMs
+      if (utr.isNotBlank()) prefs[lastPaymentUtrKey] = utr.trim().take(48)
+      if (markFounderUsed) prefs[founderUsedKey] = true
+    }
+  }
+
+  suspend fun startLocalTrial(endsAtMs: Long) {
+    appContext.dataStore.edit { prefs ->
+      prefs[trialUsedKey] = true
+      prefs[trialEndsAtKey] = endsAtMs
+    }
+  }
+
+  suspend fun setLocalTrialEndsAt(endsAtMs: Long, trialUsed: Boolean = true) {
+    appContext.dataStore.edit { prefs ->
+      prefs[trialUsedKey] = trialUsed
+      prefs[trialEndsAtKey] = endsAtMs
+    }
+  }
+
+  suspend fun grantReferralBonus(bonusDays: Int) {
+    appContext.dataStore.edit { prefs ->
+      val currentDays = prefs[referralBonusDaysKey] ?: 0
+      val currentCount = prefs[referralCountKey] ?: 0
+      val currentExpires = prefs[planExpiresAtKey] ?: 0L
+      val now = System.currentTimeMillis()
+      val base = maxOf(currentExpires, now)
+      val addedMs = bonusDays * 86_400_000L
+      prefs[referralBonusDaysKey] = currentDays + bonusDays
+      prefs[referralCountKey] = currentCount + 1
+      if (com.example.domain.PlanTier.fromCode(prefs[planTierKey]) == com.example.domain.PlanTier.FREE) {
+        prefs[planTierKey] = com.example.domain.PlanTier.PLUS.name
+        prefs[billingCycleKey] = com.example.domain.BillingCycle.MONTHLY.id
+      }
+      prefs[planExpiresAtKey] = base + addedMs
+    }
+  }
+
+  suspend fun setBillingEnforcementEnabled(enabled: Boolean) {
+    appContext.dataStore.edit { prefs -> prefs[billingEnforcementKey] = enabled }
+  }
+
+  suspend fun resetLocalEntitlementToFree() {
+    appContext.dataStore.edit { prefs ->
+      prefs[planTierKey] = com.example.domain.PlanTier.FREE.name
+      prefs[billingCycleKey] = com.example.domain.BillingCycle.ANNUAL.id
+      prefs[planExpiresAtKey] = 0L
+      prefs[trialUsedKey] = false
+      prefs[trialEndsAtKey] = 0L
+      prefs[founderUsedKey] = false
+      prefs[lastPaymentUtrKey] = ""
+    }
   }
 }

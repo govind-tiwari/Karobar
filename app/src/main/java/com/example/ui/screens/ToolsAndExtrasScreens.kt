@@ -94,6 +94,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.BusinessEntity
 import com.example.data.local.InvoiceWithLines
 import com.example.data.local.PartyEntity
+import com.example.domain.EntitlementState
+import com.example.domain.FeatureGate
+import com.example.domain.GatedFeature
 import com.example.domain.GstCalculator
 import com.example.domain.InvoiceTheme
 import com.example.pdf.InvoiceRenderOptions
@@ -101,6 +104,7 @@ import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizFilterChip
+import com.example.ui.components.GatedLockChip
 import com.example.ui.components.InvoiceThemeLivePreviewCard
 import java.io.File
 import java.io.FileOutputStream
@@ -140,6 +144,8 @@ fun ToolsHubScreen(
   onOpenCaExport: () -> Unit = {},
   staffRole: StaffRole = StaffRole.ADMIN,
   onOpenHelp: () -> Unit = onOpenSettings,
+  onOpenPricing: (() -> Unit)? = null,
+  currentPlanBadge: String = "",
 ) {
   val sections =
     buildList<Pair<String, List<ToolEntry>>> {
@@ -220,6 +226,23 @@ fun ToolsHubScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
           )
+          if (onOpenPricing != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedButton(
+              onClick = onOpenPricing,
+              shape = RoundedCornerShape(10.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.6f)),
+              modifier = Modifier.fillMaxWidth().testTag("tools_open_pricing_btn"),
+            ) {
+              Text(
+                text = if (currentPlanBadge.isNotBlank()) "Plans & Pricing • $currentPlanBadge" else "Plans & Pricing • Plus ₹299/yr",
+                color = MaterialTheme.colorScheme.onPrimary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
         }
       }
     }
@@ -461,9 +484,12 @@ fun InvoiceThemePickerSheet(
   party: PartyEntity? = null,
   renderOptions: InvoiceRenderOptions = InvoiceRenderOptions(),
   thermalWidthMm: Int = 80,
+  entitlement: EntitlementState = EntitlementState(billingEnforcementEnabled = false),
+  onRequestUpgrade: ((GatedFeature) -> Unit)? = null,
 ) {
   var selectedTheme by remember(currentThemeId) { mutableStateOf(currentThemeId) }
   var selectedColor by remember(currentColorHex) { mutableStateOf(currentColorHex) }
+  val isSelectedThemeAllowed = FeatureGate.isThemeAllowed(selectedTheme, entitlement)
   val colors = listOf("#1E3A5F", "#4C3CCE", "#0F766E", "#7C2D12", "#4338CA", "#9D174D", "#111827")
   val previewBiz = remember(business) {
     business ?: BusinessEntity(id = "preview", userId = "preview", legalName = "Karobar Traders", stateCode = "27", stateName = "Maharashtra")
@@ -544,7 +570,12 @@ fun InvoiceThemePickerSheet(
               }
               Column(modifier = Modifier.weight(1f)) {
                 Text(theme.displayName, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(sizeTag, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                  Text(sizeTag, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  if (!FeatureGate.isThemeAllowed(theme.id, entitlement)) {
+                    GatedLockChip()
+                  }
+                }
               }
             }
           }
@@ -609,10 +640,22 @@ fun InvoiceThemePickerSheet(
               Text("Accent Color", style = MaterialTheme.typography.labelLarge)
               AccentSwatchRow()
               Button(
-                onClick = { onSelect(selectedTheme, selectedColor) },
+                onClick = {
+                  if (isSelectedThemeAllowed) {
+                    onSelect(selectedTheme, selectedColor)
+                  } else {
+                    onRequestUpgrade?.invoke(GatedFeature.PRO_THEMES)
+                  }
+                },
                 modifier = Modifier.fillMaxWidth().testTag("apply_theme_btn"),
               ) {
-                Text("Apply ${InvoiceTheme.fromId(selectedTheme).displayName} Theme", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                  if (isSelectedThemeAllowed) "Apply ${InvoiceTheme.fromId(selectedTheme).displayName} Theme"
+                  else "Unlock ${InvoiceTheme.fromId(selectedTheme).displayName} (Plus)",
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
+                )
               }
             }
           }
@@ -658,10 +701,22 @@ fun InvoiceThemePickerSheet(
           }
 
           Button(
-            onClick = { onSelect(selectedTheme, selectedColor) },
+            onClick = {
+              if (isSelectedThemeAllowed) {
+                onSelect(selectedTheme, selectedColor)
+              } else {
+                onRequestUpgrade?.invoke(GatedFeature.PRO_THEMES)
+              }
+            },
             modifier = Modifier.fillMaxWidth().testTag("apply_theme_btn"),
           ) {
-            Text("Apply ${InvoiceTheme.fromId(selectedTheme).displayName} Theme", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+              if (isSelectedThemeAllowed) "Apply ${InvoiceTheme.fromId(selectedTheme).displayName} Theme"
+              else "Unlock ${InvoiceTheme.fromId(selectedTheme).displayName} (Plus)",
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
           Spacer(modifier = Modifier.height(6.dp))
         }

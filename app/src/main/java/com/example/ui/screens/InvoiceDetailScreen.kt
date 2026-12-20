@@ -159,6 +159,8 @@ fun InvoiceDetailScreen(
   onConvertVoucherPartial: ((sourceId: String, targetType: VoucherType, selectedLines: List<InvoiceLineInput>, returnReason: String) -> Unit)? = null,
   allInvoices: List<InvoiceWithLines> = emptyList(),
   onOpenVoucher: ((String) -> Unit)? = null,
+  entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -473,6 +475,10 @@ fun InvoiceDetailScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               OutlinedButton(
                 onClick = {
+                  if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.THERMAL_PRINT, entitlement)) {
+                    onRequestUpgrade?.invoke(com.example.domain.GatedFeature.THERMAL_PRINT)
+                    return@OutlinedButton
+                  }
                   if (Build.VERSION.SDK_INT >= 31 &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
                       PackageManager.PERMISSION_GRANTED
@@ -1003,6 +1009,11 @@ fun InvoiceDetailScreen(
       party = party,
       renderOptions = invoiceRenderOptions,
       thermalWidthMm = printerPaperWidthMm,
+      entitlement = entitlement,
+      onRequestUpgrade = { feat ->
+        showThemePicker = false
+        onRequestUpgrade?.invoke(feat)
+      },
       onDismiss = { showThemePicker = false },
       onSelect = { tid, colorHex ->
         showThemePicker = false

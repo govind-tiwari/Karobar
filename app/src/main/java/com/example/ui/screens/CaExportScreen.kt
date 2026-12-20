@@ -72,6 +72,8 @@ fun CaExportScreen(
   onShowMessage: (String) -> Unit,
   onBack: () -> Unit,
   strings: AppStrings = AppLocalization.forLang("en"),
+  entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   var caName by remember { mutableStateOf("") }
@@ -134,6 +136,10 @@ fun CaExportScreen(
           Button(
             enabled = hasAnyFormat,
             onClick = {
+              if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.CA_EXPORT_PACK, entitlement)) {
+                onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CA_EXPORT_PACK)
+                return@Button
+              }
               val zipBytes = ReportsAndComplianceEngine.buildCaBundleZip(
                 business = business,
                 periodLabel = preset.name,

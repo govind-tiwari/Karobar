@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.FlobizSectionCard
 import com.example.ui.components.LedgerAmountText
 import com.example.ui.components.LedgerMetricCardRow
 import com.example.data.local.BankAccountEntity
@@ -498,6 +499,8 @@ fun ReportsScreen(
   cashTxns: List<com.example.data.local.CashBankTxnEntity> = emptyList(),
   strings: AppStrings = AppLocalization.forLang("en"),
   staffRole: StaffRole = StaffRole.ADMIN,
+  entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
+  onRequestUpgrade: ((com.example.domain.GatedFeature) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val ledgerColors = LocalLedgerColors.current
@@ -616,6 +619,10 @@ fun ReportsScreen(
         actions = {
           IconButton(
             onClick = {
+              if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.CA_EXPORT_PACK, entitlement)) {
+                onRequestUpgrade?.invoke(com.example.domain.GatedFeature.CA_EXPORT_PACK)
+                return@IconButton
+              }
               val sheets =
                 listOf(
                   XlsxSheet(
@@ -693,6 +700,10 @@ fun ReportsScreen(
           }
           IconButton(
             onClick = {
+              if (!com.example.domain.FeatureGate.isReportTabAllowed(selectedTab, entitlement)) {
+                onRequestUpgrade?.invoke(com.example.domain.GatedFeature.ADVANCED_REPORTS)
+                return@IconButton
+              }
               val (title, headers, rows) =
                 when (selectedTab) {
                   4 -> Triple(
@@ -911,10 +922,17 @@ fun ReportsScreen(
             val activeTabs = reportGroups[activeGroupIdx].second
             activeTabs.forEach { i ->
               if (staffRole.canViewFinancialReports || i !in restrictedFinanceTabs) {
+                val tabAllowed = com.example.domain.FeatureGate.isReportTabAllowed(i, entitlement)
                 FilterChip(
                   selected = selectedTab == i,
                   onClick = { selectedTab = i },
-                  label = { Text(tabs[i], maxLines = 1, softWrap = false) },
+                  label = {
+                    Text(
+                      if (tabAllowed) tabs[i] else "${tabs[i]} (Plus)",
+                      maxLines = 1,
+                      softWrap = false,
+                    )
+                  },
                   modifier = Modifier.testTag("report_tab_$i"),
                 )
               }
@@ -966,7 +984,33 @@ fun ReportsScreen(
         }
       }
 
-      when (selectedTab) {
+      if (!com.example.domain.FeatureGate.isReportTabAllowed(selectedTab, entitlement)) {
+        item {
+          FlobizSectionCard(
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("report_locked_teaser"),
+          ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text("${tabs[selectedTab]} — Karobar Plus", style = MaterialTheme.typography.titleMedium)
+              Text(
+                com.example.domain.GatedFeature.ADVANCED_REPORTS.pitch,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                "Core reports (P&L, Party Ageing, Daybook, Stock & GSTR-1 summary) remain 100% free forever.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Button(
+                onClick = { onRequestUpgrade?.invoke(com.example.domain.GatedFeature.ADVANCED_REPORTS) },
+                modifier = Modifier.fillMaxWidth().testTag("unlock_report_btn"),
+              ) {
+                Text("Unlock All 21 Reports — ₹299/yr", maxLines = 1, softWrap = false)
+              }
+            }
+          }
+        }
+      } else when (selectedTab) {
         0 -> {
           item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
