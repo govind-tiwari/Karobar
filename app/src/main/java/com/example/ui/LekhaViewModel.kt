@@ -393,6 +393,9 @@ class LekhaViewModel(
   private val _cashfreeCheckoutStatus = MutableStateFlow<CashfreeCheckoutStatus>(CashfreeCheckoutStatus.Idle)
   val cashfreeCheckoutStatus: StateFlow<CashfreeCheckoutStatus> = _cashfreeCheckoutStatus.asStateFlow()
 
+  val lastReceiptPhone: StateFlow<String> =
+    prefs.lastReceiptPhone.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
   private var lastCashfreeOrderId: String? = null
 
   val entitlementState: StateFlow<com.example.domain.EntitlementState> =
@@ -526,6 +529,7 @@ class LekhaViewModel(
         )
         return@launch
       }
+      prefs.setLastReceiptPhone(digits)
       _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.CreatingOrder(tier, cycle)
       val orderResult = cashfreeClient.createOrder(
         tier = tier,
@@ -616,6 +620,13 @@ class LekhaViewModel(
 
   fun resetCashfreeCheckoutStatus() {
     _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Idle
+  }
+
+  fun failCashfreeCheckout(message: String) {
+    _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(
+      orderId = lastCashfreeOrderId,
+      message = message.ifBlank { "Unable to start payment. Please try again." },
+    )
   }
 
   fun refreshPlanStatus() {

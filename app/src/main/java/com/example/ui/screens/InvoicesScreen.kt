@@ -18,10 +18,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -62,8 +62,14 @@ import com.example.domain.VoucherType
 import com.example.pdf.InvoicePdfGenerator
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.FlobizFilterChip
+import com.example.ui.components.FlobizSearchBar
 import com.example.ui.components.InvoiceStatusPill
+import com.example.ui.theme.KarobarShapes
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
 import java.text.SimpleDateFormat
@@ -151,6 +157,7 @@ fun InvoicesScreen(
       }
     }
 
+  Box(modifier = Modifier.fillMaxSize()) {
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding =
@@ -180,14 +187,14 @@ fun InvoicesScreen(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (onMergeChallans != null && openChallans.size >= 2) {
               OutlinedButton(
                 onClick = { showMergeChallansDialog = true },
-                shape = RoundedCornerShape(10.dp),
+                shape = KarobarShapes.Control,
                 modifier = Modifier.testTag("merge_challans_btn"),
               ) {
-                Icon(Icons.Filled.MergeType, contentDescription = null)
+                Icon(Icons.AutoMirrored.Filled.MergeType, contentDescription = null)
                 Spacer(modifier = Modifier.padding(horizontal = 2.dp))
                 Text("Merge (${openChallans.size})")
               }
@@ -195,21 +202,13 @@ fun InvoicesScreen(
             IconButton(onClick = onOpenRecycleBin) {
               Icon(Icons.Filled.DeleteSweep, contentDescription = strings.recycleBin)
             }
-            FloatingActionButton(
-              onClick = onCreateInvoice,
-              containerColor = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.testTag("create_invoice_fab"),
-            ) {
-              Icon(Icons.Filled.Add, contentDescription = strings.createBill)
-            }
           }
         }
 
-        OutlinedTextField(
-          value = query,
-          onValueChange = { query = it },
-          placeholder = { Text(if (ledgerMode == "ALL_TXNS") "Search bills, payments & expenses..." else strings.searchBillsHint) },
-          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        FlobizSearchBar(
+          query = query,
+          onQueryChange = { query = it },
+          placeholder = if (ledgerMode == "ALL_TXNS") "Search bills, payments & expenses..." else strings.searchBillsHint,
           trailingIcon = {
             if (query.isNotBlank()) {
               IconButton(onClick = { query = "" }, modifier = Modifier.testTag("clear_invoices_search_btn")) {
@@ -217,33 +216,31 @@ fun InvoicesScreen(
               }
             }
           },
-          singleLine = true,
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().testTag("search_invoices_input"),
+          modifier = Modifier.testTag("search_invoices_input"),
         )
 
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          FilterChip(
+          FlobizFilterChip(
             selected = ledgerMode == "VOUCHERS",
             onClick = { ledgerMode = "VOUCHERS" },
-            label = { Text("Vouchers (${filtered.size})") },
+            label = "Vouchers (${filtered.size})",
             modifier = Modifier.testTag("ledger_mode_vouchers"),
           )
-          FilterChip(
+          FlobizFilterChip(
             selected = ledgerMode == "ALL_TXNS",
             onClick = { ledgerMode = "ALL_TXNS" },
-            label = { Text("All Txns (${invoices.size + payments.size + expenses.size})") },
+            label = "All Txns (${invoices.size + payments.size + expenses.size})",
             modifier = Modifier.testTag("ledger_mode_all_txns"),
           )
           if (staffMembers.isNotEmpty()) {
             staffMembers.forEach { st ->
-              FilterChip(
+              FlobizFilterChip(
                 selected = selectedStaffId == st.id,
                 onClick = { selectedStaffId = if (selectedStaffId == st.id) "ALL" else st.id },
-                label = { Text("Staff: ${st.name}") },
+                label = "Staff: ${st.name}",
               )
             }
           }
@@ -253,16 +250,16 @@ fun InvoicesScreen(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          FilterChip(
+          FlobizFilterChip(
             selected = typeFilter == "ALL",
             onClick = { typeFilter = "ALL" },
-            label = { Text(strings.allLabel) },
+            label = strings.allLabel,
           )
           VoucherType.entries.forEach { vt ->
-            FilterChip(
+            FlobizFilterChip(
               selected = typeFilter == vt.code,
               onClick = { typeFilter = vt.code },
-              label = { Text(vt.shortLabel) },
+              label = vt.shortLabel,
             )
           }
         }
@@ -279,10 +276,10 @@ fun InvoicesScreen(
                 "PAID" -> strings.paidLabel
                 else -> status.lowercase().replaceFirstChar { it.uppercase() }
               }
-            FilterChip(
+            FlobizFilterChip(
               selected = statusFilter == status,
               onClick = { statusFilter = status },
-              label = { Text(label) },
+              label = label,
             )
           }
         }
@@ -440,7 +437,7 @@ fun InvoicesScreen(
         val duePaise = (inv.grandTotalPaise - inv.paidPaise).coerceAtLeast(0L)
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          shape = RoundedCornerShape(16.dp),
+          shape = KarobarShapes.Card,
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
           modifier =
             Modifier.widthIn(max = 720.dp)
@@ -526,6 +523,18 @@ fun InvoicesScreen(
       }
     }
   }
+  ExtendedFloatingActionButton(
+    onClick = onCreateInvoice,
+    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+    text = { Text(strings.createBill) },
+    containerColor = MaterialTheme.colorScheme.primary,
+    contentColor = MaterialTheme.colorScheme.onPrimary,
+    modifier = Modifier
+      .align(Alignment.BottomEnd)
+      .padding(end = 16.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp)
+      .testTag("create_invoice_fab"),
+  )
+  }
 
   selectedUnifiedPay?.let { pay ->
     AlertDialog(
@@ -586,6 +595,7 @@ fun InvoicesScreen(
             Row(
               modifier =
                 Modifier.fillMaxWidth()
+                  .minimumInteractiveComponentSize()
                   .clickable(enabled = allowed) {
                     if (checked) selectedIds.remove(ch.invoice.id)
                     else selectedIds.add(ch.invoice.id)

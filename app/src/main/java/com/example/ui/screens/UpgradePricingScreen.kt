@@ -59,6 +59,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -771,6 +772,13 @@ private fun CashfreeCheckoutSheet(
     if (d.length == 12 && d.startsWith("91")) d.drop(2) else d.take(10)
   }
   var phoneInput by remember(offer) { mutableStateOf(initialDigits) }
+  var phoneValidationError by remember(offer) { mutableStateOf<String?>(null) }
+  LaunchedEffect(initialDigits) {
+    if (phoneInput.isBlank() && initialDigits.isNotBlank()) {
+      phoneInput = initialDigits
+      phoneValidationError = null
+    }
+  }
   val isBusy = status is CashfreeCheckoutStatus.CreatingOrder ||
     status is CashfreeCheckoutStatus.OpeningCheckout ||
     status is CashfreeCheckoutStatus.Verifying
@@ -973,8 +981,19 @@ private fun CashfreeCheckoutSheet(
       if (!isActivated && !isPending) {
         OutlinedTextField(
           value = phoneInput,
-          onValueChange = { raw -> phoneInput = raw.filter { it.isDigit() }.take(10) },
+          onValueChange = { raw ->
+            phoneInput = raw.filter { it.isDigit() }.take(10)
+            if (phoneInput.length == 10) phoneValidationError = null
+          },
           label = { Text(strings?.pricingMobileReceiptLabel ?: "10-digit Mobile Number (for receipt)") },
+          placeholder = { Text("e.g. 9876543210") },
+          isError = phoneValidationError != null,
+          supportingText = {
+            when {
+              phoneValidationError != null -> Text(phoneValidationError!!)
+              phoneInput.length != 10 -> Text("Enter 10-digit mobile number for payment receipt (${phoneInput.length}/10)")
+            }
+          },
           singleLine = true,
           enabled = !isBusy,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -984,12 +1003,14 @@ private fun CashfreeCheckoutSheet(
         Button(
           onClick = {
             if (phoneInput.length != 10) {
+              phoneValidationError = "Enter a valid 10-digit mobile number above to continue."
               onShowMessage("Enter a valid 10-digit mobile number for your payment receipt.")
               return@Button
             }
+            phoneValidationError = null
             onPay(phoneInput)
           },
-          enabled = !isBusy && phoneInput.length == 10 && isGatewayConfigured,
+          enabled = !isBusy && isGatewayConfigured,
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().testTag("cashfree_pay_btn"),
         ) {

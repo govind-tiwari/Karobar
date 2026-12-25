@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 
 @Immutable
 data class LedgerExtendedColors(
@@ -137,6 +138,7 @@ private val DarkColorScheme =
 @Composable
 fun LedgerTheme(
   themeMode: String = "LIGHT",
+  reducedMotionOverride: Boolean? = null,
   content: @Composable () -> Unit,
 ) {
   val isDark =
@@ -147,8 +149,13 @@ fun LedgerTheme(
     }
   val colorScheme = if (isDark) DarkColorScheme else LightColorScheme
   val semanticColors = if (isDark) DarkSemanticColors else LightSemanticColors
+  val context = LocalContext.current
+  val reducedMotion = reducedMotionOverride ?: rememberSystemReducedMotion(context)
 
-  CompositionLocalProvider(LocalLedgerColors provides semanticColors) {
+  CompositionLocalProvider(
+    LocalLedgerColors provides semanticColors,
+    LocalReducedMotion provides reducedMotion,
+  ) {
     MaterialTheme(
       colorScheme = colorScheme,
       typography = LekhaTypography,
@@ -160,10 +167,12 @@ fun LedgerTheme(
 @Composable
 fun LekhaBillTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
+  reducedMotionOverride: Boolean? = null,
   content: @Composable () -> Unit,
 ) {
   LedgerTheme(
     themeMode = if (darkTheme) "DARK" else "LIGHT",
+    reducedMotionOverride = reducedMotionOverride,
     content = content,
   )
 }

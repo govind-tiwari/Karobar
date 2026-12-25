@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -100,9 +101,14 @@ import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.InvoiceStatusPill
 import com.example.ui.components.StatusPill
 import com.example.ui.components.SyncStatusBadge
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.theme.KarobarShapes
 import com.example.ui.theme.LocalLedgerColors
+import com.example.ui.theme.ReducedMotionAnimatedVisibility
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
+import com.example.ui.theme.pressScaleFeedback
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -207,10 +213,13 @@ fun DashboardScreen(
           Box(modifier = Modifier.weight(1f)) {
             Surface(
               onClick = { switcherExpanded = true },
-              shape = RoundedCornerShape(14.dp),
+              shape = KarobarShapes.Card,
               color = MaterialTheme.colorScheme.surface,
               border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              modifier = Modifier.fillMaxWidth().testTag("business_switcher_button"),
+              modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("business_switcher_button"),
             ) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -453,7 +462,7 @@ fun DashboardScreen(
               }
               IconButton(
                 onClick = { metricsExpanded = !metricsExpanded },
-                modifier = Modifier.testTag("toggle_more_metrics_btn"),
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).testTag("toggle_more_metrics_btn"),
               ) {
                 Icon(
                   if (metricsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
@@ -463,14 +472,14 @@ fun DashboardScreen(
             }
           }
 
-          if (metricsExpanded && canViewFinancials) {
+          ReducedMotionAnimatedVisibility(visible = metricsExpanded && canViewFinancials) {
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(12.dp),
+                shape = KarobarShapes.Card,
                 modifier = Modifier.weight(1f),
               ) {
                 Column(modifier = Modifier.padding(10.dp)) {
@@ -480,7 +489,7 @@ fun DashboardScreen(
               }
               Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(12.dp),
+                shape = KarobarShapes.Card,
                 modifier = Modifier.weight(1f),
               ) {
                 Column(modifier = Modifier.padding(10.dp)) {
@@ -490,7 +499,7 @@ fun DashboardScreen(
               }
               Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(12.dp),
+                shape = KarobarShapes.Card,
                 modifier = Modifier.weight(1f),
               ) {
                 Column(modifier = Modifier.padding(10.dp)) {
@@ -584,7 +593,12 @@ fun DashboardScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Row(
-            modifier = Modifier.clickable { quickActionsExpanded = !quickActionsExpanded }.testTag("five_cta_toggle"),
+            modifier = Modifier
+              .testTag("five_cta_toggle")
+              .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+              .minimumInteractiveComponentSize()
+              .clickable { quickActionsExpanded = !quickActionsExpanded }
+              .padding(vertical = 6.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
@@ -602,7 +616,7 @@ fun DashboardScreen(
             Text("CA Export")
           }
         }
-        if (quickActionsExpanded) {
+        ReducedMotionAnimatedVisibility(visible = quickActionsExpanded) {
           val quickItems = listOf(
             Triple(strings.createBill, Icons.AutoMirrored.Filled.ReceiptLong, "quick_new_bill" to onCreateInvoice),
             Triple("Payment In", Icons.Filled.Payments, "quick_payment_in" to onQuickRecordPayment),
@@ -1044,12 +1058,16 @@ private fun QuickActionTile(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val interactionSource = remember { MutableInteractionSource() }
   Surface(
     onClick = onClick,
+    interactionSource = interactionSource,
     color = MaterialTheme.colorScheme.surface,
-    shape = RoundedCornerShape(14.dp),
+    shape = KarobarShapes.Card,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = modifier.heightIn(min = 74.dp),
+    modifier = modifier
+      .heightIn(min = 74.dp)
+      .pressScaleFeedback(interactionSource),
   ) {
     Column(
       modifier = Modifier.fillMaxSize().padding(8.dp),

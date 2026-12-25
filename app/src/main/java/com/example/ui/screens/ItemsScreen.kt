@@ -66,6 +66,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -417,14 +418,23 @@ fun ItemsScreen(
     }
 
     if (filtered.isEmpty()) {
+      val hasActiveFilters = query.isNotBlank() || filter != "ALL" || categoryFilter != "ALL"
       item {
         EmptyLedgerCard(
           title = if (items.isEmpty()) strings.noItemsYet else "No matching items",
-          subtitle = "Add products or services with HSN/SAC codes and GST slabs for 1-tap billing.",
-          actionLabel = strings.addItem,
+          subtitle =
+            if (items.isNotEmpty() && hasActiveFilters) "No items match your current search or filter chips."
+            else "Add products or services with HSN/SAC codes and GST slabs for 1-tap billing.",
+          actionLabel = if (items.isNotEmpty() && hasActiveFilters) "Clear Filters" else strings.addItem,
           onAction = {
-            editingItem = null
-            showEditor = true
+            if (items.isNotEmpty() && hasActiveFilters) {
+              query = ""
+              filter = "ALL"
+              categoryFilter = "ALL"
+            } else {
+              editingItem = null
+              showEditor = true
+            }
           },
           modifier = Modifier.widthIn(max = 720.dp),
         )
@@ -623,9 +633,12 @@ fun ItemsScreen(
           items(industryItems, key = { it.name }) { tmpl ->
             val checked = picked.contains(tmpl.name)
             Row(
-              modifier = Modifier.fillMaxWidth().clickable {
-                if (checked) picked.remove(tmpl.name) else picked.add(tmpl.name)
-              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .clickable {
+                  if (checked) picked.remove(tmpl.name) else picked.add(tmpl.name)
+                },
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Checkbox(checked = checked, onCheckedChange = {

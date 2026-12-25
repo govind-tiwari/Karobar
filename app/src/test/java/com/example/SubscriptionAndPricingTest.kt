@@ -276,4 +276,32 @@ class SubscriptionAndPricingTest {
     }
     composeTestRule.onNodeWithText("3 Free • 8 Plus", substring = true).assertIsDisplayed()
   }
+
+  @Test
+  fun cashfreeCheckoutSheet_showsInlinePhonePromptInsteadOfSilentDisabledPayButton() {
+    var started = false
+    composeTestRule.setContent {
+      LedgerTheme {
+        UpgradePricingScreen(
+          entitlement = EntitlementState(planTier = PlanTier.FREE, billingEnforcementEnabled = true),
+          referralCode = "LB-EMPTY",
+          defaultCustomerPhone = "",
+          isGatewayConfigured = true,
+          onStartTrial = {},
+          onStartCashfreePayment = { _, _, _ -> started = true },
+          onRefreshPlanStatus = {},
+          onShowMessage = {},
+          onBack = {},
+        )
+      }
+    }
+    composeTestRule.onNodeWithTag("upgrade_pricing_list").performScrollToNode(hasTestTag("founder_offer_banner"))
+    composeTestRule.onNodeWithTag("founder_plus_btn").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("cashfree_checkout_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("cashfree_pay_btn").performClick()
+    composeTestRule.waitForIdle()
+    assertFalse(started)
+    composeTestRule.onNodeWithText("Enter a valid 10-digit mobile number above to continue.").assertIsDisplayed()
+  }
 }

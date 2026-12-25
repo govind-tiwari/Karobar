@@ -3,6 +3,7 @@ package com.example.billing
 import androidx.activity.ComponentActivity
 import com.cashfree.pg.api.CFPaymentGatewayService
 import com.cashfree.pg.core.api.CFSession
+import com.cashfree.pg.core.api.callback.CFCheckoutResponseCallback
 import com.cashfree.pg.core.api.exception.CFException
 import com.cashfree.pg.core.api.utils.CFErrorResponse
 import com.cashfree.pg.core.api.webcheckout.CFWebCheckoutPayment
@@ -154,12 +155,36 @@ class CashfreeBillingClient(
     get() = backendBaseUrl.trim().isNotBlank() &&
       backendBaseUrl.trim().startsWith("https://", ignoreCase = true)
 
-  private suspend fun fetchFirebaseIdToken(): String {
+  private suspend fun fetchFirebaseIdToken(forceRefresh: Boolean = false): String {
     val user = FirebaseAuth.getInstance().currentUser
       ?: throw IllegalStateException("Please sign in with Google before purchasing a plan.")
-    val result = user.getIdToken(false).await()
+    val result = user.getIdToken(forceRefresh).await()
     return result.token?.takeIf { it.isNotBlank() }
       ?: throw IllegalStateException("Could not verify your login session. Please try again.")
+  }
+
+  private suspend fun executeAuthedPost(
+    path: String,
+    jsonBody: String,
+  ): Pair<Int, String> {
+    var idToken = fetchFirebaseIdToken(forceRefresh = false)
+    repeat(2) { attempt ->
+      val req = Request.Builder()
+        .url("${backendBaseUrl.trimEnd('/')}$path")
+        .header("Authorization", "Bearer $idToken")
+        .header("Content-Type", "application/json")
+        .post(jsonBody.toRequestBody(jsonMedia))
+        .build()
+      val (code, raw) = http.newCall(req).execute().use { res ->
+        res.code to (res.body?.string().orEmpty())
+      }
+      if (code == 401 && attempt == 0) {
+        idToken = fetchFirebaseIdToken(forceRefresh = true)
+      } else {
+        return code to raw
+      }
+    }
+    throw IllegalStateException("Could not verify your login session. Please sign in again.")
   }
 
   suspend fun createOrder(
@@ -173,7 +198,6 @@ class CashfreeBillingClient(
       check(isConfigured) {
         "Cashfree payment server is not configured yet. Deploy backend/cashfree-worker and set CASHFREE_BACKEND_URL."
       }
-      val idToken = fetchFirebaseIdToken()
       val payload = JSONObject().apply {
         put("planTier", tier.name)
         put("billingCycle", cycle.id)
@@ -181,60 +205,41 @@ class CashfreeBillingClient(
         if (customerEmail.isNotBlank()) put("customerEmail", customerEmail)
         if (customerName.isNotBlank()) put("customerName", customerName)
       }
-      val req = Request.Builder()
-        .url("${backendBaseUrl.trimEnd('/')}/create-order")
-        .header("Authorization", "Bearer $idToken")
-        .header("Content-Type", "application/json")
-        .post(payload.toString().toRequestBody(jsonMedia))
-        .build()
-
-      http.newCall(req).execute().use { res ->
-        val raw = res.body?.string().orEmpty()
-        val json = runCatching { JSONObject(raw) }.getOrNull()
-        if (!res.isSuccessful) {
-          throw IllegalStateException(
-            json?.optString("error")?.takeIf { it.isNotBlank() }
-              ?: "Unable to start payment (HTTP ${res.code}).",
-          )
-        }
-        val orderId = json?.optString("orderId").orEmpty()
-        val sessionId = json?.optString("paymentSessionId").orEmpty()
-        check(orderId.isNotBlank() && sessionId.isNotBlank()) {
-          "Invalid order response from payment server."
-        }
-        CashfreeOrderSession(
-          orderId = orderId,
-          paymentSessionId = sessionId,
-          environment = json?.optString("environment", "SANDBOX").orEmpty().ifBlank { "SANDBOX" },
-          amountInr = json?.optInt("amountInr", 0) ?: 0,
+      val (code, raw) = executeAuthedPost("/create-order", payload.toString())
+      val json = runCatching { JSONObject(raw) }.getOrNull()
+      if (code !in 200..299) {
+        throw IllegalStateException(
+          json?.optString("error")?.takeIf { it.isNotBlank() }
+            ?: "Unable to start payment (HTTP $code).",
         )
       }
+      val orderId = json?.optString("orderId").orEmpty()
+      val sessionId = json?.optString("paymentSessionId").orEmpty()
+      check(orderId.isNotBlank() && sessionId.isNotBlank()) {
+        "Invalid order response from payment server."
+      }
+      CashfreeOrderSession(
+        orderId = orderId,
+        paymentSessionId = sessionId,
+        environment = json?.optString("environment", "SANDBOX").orEmpty().ifBlank { "SANDBOX" },
+        amountInr = json?.optInt("amountInr", 0) ?: 0,
+      )
     }
   }
 
   suspend fun verifyOrder(orderId: String): Result<CashfreeVerifyResult> = withContext(Dispatchers.IO) {
     runCatching {
       check(isConfigured) { "Cashfree payment server is not configured yet." }
-      val idToken = fetchFirebaseIdToken()
       val payload = JSONObject().apply { put("orderId", orderId) }
-      val req = Request.Builder()
-        .url("${backendBaseUrl.trimEnd('/')}/verify-order")
-        .header("Authorization", "Bearer $idToken")
-        .header("Content-Type", "application/json")
-        .post(payload.toString().toRequestBody(jsonMedia))
-        .build()
-
-      http.newCall(req).execute().use { res ->
-        val raw = res.body?.string().orEmpty()
-        val json = runCatching { JSONObject(raw) }.getOrNull()
-        if (!res.isSuccessful) {
-          throw IllegalStateException(
-            json?.optString("error")?.takeIf { it.isNotBlank() }
-              ?: "Could not verify payment status (HTTP ${res.code}).",
-          )
-        }
-        parseVerifyResult(json, orderId)
+      val (code, raw) = executeAuthedPost("/verify-order", payload.toString())
+      val json = runCatching { JSONObject(raw) }.getOrNull()
+      if (code !in 200..299) {
+        throw IllegalStateException(
+          json?.optString("error")?.takeIf { it.isNotBlank() }
+            ?: "Could not verify payment status (HTTP $code).",
+        )
       }
+      parseVerifyResult(json, orderId)
     }
   }
 
@@ -418,7 +423,11 @@ class CashfreeBillingClient(
     val webCheckout = CFWebCheckoutPayment.CFWebCheckoutPaymentBuilder()
       .setSession(cfSession)
       .build()
-    CFPaymentGatewayService.getInstance().doPayment(activity, webCheckout)
+    val service = CFPaymentGatewayService.getInstance()
+    if (activity is CFCheckoutResponseCallback) {
+      service.setCheckoutCallback(activity)
+    }
+    service.doPayment(activity, webCheckout)
   }.recoverCatching { err ->
     if (err is CFException) {
       throw IllegalStateException(err.message ?: "Unable to open Cashfree checkout.")

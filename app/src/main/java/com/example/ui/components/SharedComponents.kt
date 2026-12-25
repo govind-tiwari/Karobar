@@ -76,6 +76,8 @@ import com.example.domain.IndianState
 import com.example.domain.IndianStates
 import com.example.ui.AppStrings
 import com.example.ui.SyncUiState
+import androidx.compose.foundation.layout.widthIn
+import com.example.ui.theme.KarobarShapes
 import com.example.ui.theme.LocalLedgerColors
 
 @Composable
@@ -209,6 +211,7 @@ fun SyncStatusBadge(
     color = tint.copy(alpha = 0.12f),
     shape = RoundedCornerShape(16.dp),
     modifier = Modifier
+      .minimumInteractiveComponentSize()
       .semantics(mergeDescendants = true) {}
       .clickable(onClick = onClick),
   ) {
@@ -471,12 +474,15 @@ fun DualFloatingActionBar(
   primaryTestTag: String = "",
 ) {
   Row(
-    modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp),
+    modifier = modifier
+      .widthIn(max = 720.dp)
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp),
     horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Button(
       onClick = onSecondaryClick,
-      shape = RoundedCornerShape(24.dp),
+      shape = KarobarShapes.Pill,
       colors = ButtonDefaults.buttonColors(
         containerColor = MaterialTheme.colorScheme.onBackground,
         contentColor = MaterialTheme.colorScheme.surface,
@@ -493,7 +499,7 @@ fun DualFloatingActionBar(
     }
     Button(
       onClick = onPrimaryClick,
-      shape = RoundedCornerShape(24.dp),
+      shape = KarobarShapes.Pill,
       colors = ButtonDefaults.buttonColors(
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,

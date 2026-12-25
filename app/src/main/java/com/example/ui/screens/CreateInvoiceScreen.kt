@@ -109,9 +109,14 @@ import com.example.pdf.InvoiceRenderOptions
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.ui.components.InvoiceBrandingCustomizationSection
+import com.example.ui.components.PartyAvatarBadge
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.KarobarShapes
 import com.example.ui.theme.LocalLedgerColors
+import com.example.ui.theme.ReducedMotionAnimatedVisibility
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
 import java.io.File
@@ -986,13 +991,15 @@ fun CreateInvoiceScreen(
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           HorizontalDivider()
-          saveDisabledHint?.let { hint ->
-            Text(
-              hint,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.error,
-              modifier = Modifier.testTag("create_invoice_disabled_hint"),
-            )
+          ReducedMotionAnimatedVisibility(visible = saveDisabledHint != null) {
+            saveDisabledHint?.let { hint ->
+              Text(
+                hint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("create_invoice_disabled_hint"),
+              )
+            }
           }
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1094,8 +1101,12 @@ fun CreateInvoiceScreen(
         // Party & GST Type Card
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          shape = RoundedCornerShape(18.dp),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          shape = KarobarShapes.FeatureCard,
+          border = BorderStroke(
+            1.dp,
+            if (selectedParty == null) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant,
+          ),
         ) {
           Column(
             modifier = Modifier.padding(16.dp),
@@ -1119,14 +1130,25 @@ fun CreateInvoiceScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               OutlinedButton(
                 onClick = { showPartyPicker = true },
-                shape = RoundedCornerShape(12.dp),
+                shape = KarobarShapes.Card,
+                colors = if (selectedParty == null) {
+                  ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                  )
+                } else {
+                  ButtonDefaults.outlinedButtonColors()
+                },
                 modifier = Modifier.weight(1f).testTag("select_party_button"),
               ) {
-                Text(selectedParty?.name ?: "Select Party")
+                Text(
+                  selectedParty?.name ?: "Select Party",
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
               }
               OutlinedButton(
                 onClick = { showQuickAddParty = true },
-                shape = RoundedCornerShape(12.dp),
+                shape = KarobarShapes.Card,
                 modifier = Modifier.testTag("quick_new_party_in_bill"),
               ) {
                 Icon(Icons.Filled.Add, contentDescription = "New Party")
@@ -1164,7 +1186,7 @@ fun CreateInvoiceScreen(
                     }
                   }
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = KarobarShapes.Card,
                 modifier = Modifier.fillMaxWidth().testTag("cash_sale_walkin_btn"),
               ) {
                 Text(strings.cashSaleLabel)
@@ -1172,12 +1194,20 @@ fun CreateInvoiceScreen(
             }
 
             selectedParty?.let { p ->
-              Text(
-                text =
-                  "${p.stateName} (${p.stateCode})${if (p.gstin.isNotBlank()) " • GSTIN: ${p.gstin}" else ""}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                PartyAvatarBadge(name = p.name, size = 26.dp)
+                Text(
+                  text =
+                    "${p.stateName} (${p.stateCode})${if (p.gstin.isNotBlank()) " • GSTIN: ${p.gstin}" else ""}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
             }
 
             if (creditLimitExceeded) {
@@ -1426,6 +1456,7 @@ fun CreateInvoiceScreen(
                 Row(
                   modifier =
                     Modifier.fillMaxWidth()
+                      .minimumInteractiveComponentSize()
                       .clickable {
                         editingLineIndex = idx
                         showAddLineSheet = true
@@ -1799,25 +1830,49 @@ fun CreateInvoiceScreen(
         // Shipping, PO & E-Way Bill Collapsible Card (M-E05)
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          shape = RoundedCornerShape(18.dp),
+          shape = KarobarShapes.FeatureCard,
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
           Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val hasLogisticsData =
+              shippingAddress.isNotBlank() || poNumber.isNotBlank() || ewayBillNo.isNotBlank() || vehicleNo.isNotBlank()
             Row(
-              modifier = Modifier.fillMaxWidth().clickable { showLogisticsCard = !showLogisticsCard },
+              modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .clickable { showLogisticsCard = !showLogisticsCard },
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+              ) {
                 Icon(Icons.Filled.LocalShipping, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Shipping, PO & ${strings.ewayBillLabel}", style = MaterialTheme.typography.titleMedium)
+                Text(
+                  "Shipping, PO & ${strings.ewayBillLabel}",
+                  style = MaterialTheme.typography.titleMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
               }
-              Icon(
-                if (showLogisticsCard) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                contentDescription = "Toggle Shipping and E-Way details",
-              )
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!showLogisticsCard && hasLogisticsData) {
+                  StatusPill(
+                    text = if (ewayBillNo.isNotBlank()) "E-Way Set" else "Filled",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  )
+                }
+                Icon(
+                  if (showLogisticsCard) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  contentDescription = "Toggle Shipping and E-Way details",
+                )
+              }
             }
-            if (showLogisticsCard) {
+            ReducedMotionAnimatedVisibility(visible = showLogisticsCard) {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
               val savedAddrs =
                 remember(partyAddresses, selectedParty?.id) {
                   partyAddresses.filter { it.partyId == selectedParty?.id }
@@ -1888,6 +1943,7 @@ fun CreateInvoiceScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
               )
+              }
             }
           }
         }
@@ -2820,10 +2876,18 @@ private fun AddInvoiceLineBottomSheet(
         }
       }
 
+      var nameTouched by remember(editingLine) { mutableStateOf(false) }
       OutlinedTextField(
         value = name,
-        onValueChange = { name = it },
+        onValueChange = {
+          name = it
+          nameTouched = true
+        },
         label = { Text("Item / Description *") },
+        isError = nameTouched && name.isBlank(),
+        supportingText = if (nameTouched && name.isBlank()) {
+          { Text("Enter an item name or pick one from the catalogue above") }
+        } else null,
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("line_item_name_input"),
       )
@@ -3057,6 +3121,57 @@ private fun AddInvoiceLineBottomSheet(
         }
       }
 
+      val previewQtyMilli = GstCalculator.parseQtyToMilli(qtyText).coerceAtLeast(0L)
+      val previewRatePaise = GstCalculator.parseRupeesToPaise(rateText)
+      val previewDiscPaise = GstCalculator.parseRupeesToPaise(discountText)
+      val previewCessBps = ((cessText.toDoubleOrNull() ?: 0.0) * 100).toInt().coerceIn(0, 10000)
+      val previewComputed = remember(previewQtyMilli, previewRatePaise, previewDiscPaise, taxBps, taxInclusive, previewCessBps, name) {
+        if (name.isBlank() || previewQtyMilli <= 0L) null
+        else GstCalculator.calculateInvoice(
+          lines = listOf(
+            InvoiceLineInput(
+              itemId = selectedItemId,
+              name = name.trim(),
+              hsnSac = hsn.trim(),
+              unit = unit.ifBlank { "PCS" },
+              qtyMilli = previewQtyMilli,
+              ratePaise = previewRatePaise,
+              discountPaise = previewDiscPaise,
+              taxRateBps = taxBps,
+              taxInclusive = taxInclusive,
+              cessRateBps = previewCessBps,
+            )
+          ),
+          businessStateCode = "27",
+          partyStateCode = "27",
+          gstInvoice = true,
+        ).lines.firstOrNull()
+      }
+      if (previewComputed != null) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+          shape = KarobarShapes.Card,
+          modifier = Modifier.fillMaxWidth().testTag("line_preview_total_bar"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              "Line Total (incl. GST ${GstCalculator.formatTaxRate(taxBps)})",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Text(
+              GstCalculator.formatInr(previewComputed.totalPaise),
+              style = TabularMoneyMedium,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+        }
+      }
+
       Button(
         onClick = {
           val rawQtyMilli = GstCalculator.parseQtyToMilli(qtyText).coerceAtLeast(1L)
@@ -3096,7 +3211,7 @@ private fun AddInvoiceLineBottomSheet(
           }
         },
         enabled = name.isNotBlank(),
-        shape = RoundedCornerShape(14.dp),
+        shape = KarobarShapes.Card,
         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("confirm_add_line_btn"),
       ) {
         Text(if (editingLine == null) "Add to Bill" else "Update Line")

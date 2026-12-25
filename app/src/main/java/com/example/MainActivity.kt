@@ -95,9 +95,17 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import com.example.auth.AuthScreen
 import com.example.auth.BiometricLockHelper
 import com.example.auth.authStateFlow
+import com.example.ui.theme.KarobarMotion
+import com.example.ui.theme.LocalReducedMotion
 import com.example.auth.signOut
 import com.example.data.local.LekhaDatabase
 import com.example.data.local.PartyEntity
@@ -784,9 +792,26 @@ private fun LekhaAuthenticatedShell(
           }
         },
       ) { innerPadding ->
+        val reducedMotion = LocalReducedMotion.current
         NavHost(
           navController = navController,
           startDestination = ROUTE_DASHBOARD,
+          enterTransition = {
+            if (reducedMotion) EnterTransition.None
+            else fadeIn(tween(KarobarMotion.DURATION_STANDARD, easing = FastOutSlowInEasing))
+          },
+          exitTransition = {
+            if (reducedMotion) ExitTransition.None
+            else fadeOut(tween(KarobarMotion.DURATION_FAST, easing = FastOutSlowInEasing))
+          },
+          popEnterTransition = {
+            if (reducedMotion) EnterTransition.None
+            else fadeIn(tween(KarobarMotion.DURATION_STANDARD, easing = FastOutSlowInEasing))
+          },
+          popExitTransition = {
+            if (reducedMotion) ExitTransition.None
+            else fadeOut(tween(KarobarMotion.DURATION_FAST, easing = FastOutSlowInEasing))
+          },
           modifier = Modifier.fillMaxSize(),
         ) {
           composable(ROUTE_DASHBOARD) {
@@ -2213,13 +2238,29 @@ private fun LekhaAuthenticatedShell(
           composable(ROUTE_PRICING) {
             val invCfg = com.example.domain.BusinessConfigCodec.parseInvoiceConfig(activeBiz.invoiceSettingsJson)
             val checkoutStatus by viewModel.cashfreeCheckoutStatus.collectAsStateWithLifecycle()
-            val hostActivity = LocalContext.current as? androidx.activity.ComponentActivity
+            val savedReceiptPhone by viewModel.lastReceiptPhone.collectAsStateWithLifecycle()
+            val currentContext = LocalContext.current
+            val hostActivity = remember(currentContext) {
+              var ctx: android.content.Context? = currentContext
+              var found: androidx.activity.ComponentActivity? = null
+              while (ctx != null) {
+                if (ctx is androidx.activity.ComponentActivity) {
+                  found = ctx
+                  break
+                }
+                ctx = (ctx as? android.content.ContextWrapper)?.baseContext
+              }
+              found
+            }
+            val fallbackPhone = activeBiz.phone
+              .ifBlank { savedReceiptPhone }
+              .ifBlank { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.phoneNumber.orEmpty() }
             com.example.ui.screens.UpgradePricingScreen(
               entitlement = entitlement,
               referralCode = activeBiz.referralCode.ifBlank { "KB-${activeBiz.id.replace("-", "").take(6).uppercase()}" },
               userEmail = userEmail.orEmpty(),
               userId = activeBiz.userId,
-              defaultCustomerPhone = activeBiz.phone,
+              defaultCustomerPhone = fallbackPhone,
               businessCount = businesses.size,
               invoiceTermsCount = invCfg.termsTemplates.count { it.docType == "INVOICE" },
               quotationTermsCount = invCfg.termsTemplates.count { it.docType == "QUOTATION" },
@@ -2229,7 +2270,7 @@ private fun LekhaAuthenticatedShell(
               onStartTrial = { viewModel.startFreeTrial() },
               onStartCashfreePayment = { tier, cycle, phone ->
                 if (hostActivity == null) {
-                  viewModel.postMessage("Unable to open checkout. Please restart the app and try again.")
+                  viewModel.failCashfreeCheckout("Unable to open checkout from this screen. Please restart the app and try again.")
                 } else {
                   viewModel.startCashfreeCheckout(
                     activity = hostActivity,

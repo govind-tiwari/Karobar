@@ -99,6 +99,7 @@ class UserPreferences(context: Context) {
   private val lastSubExpiryAlertDayKey = stringPreferencesKey("last_sub_expiry_alert_day")
   private val trialNudgeShownKey = booleanPreferencesKey("sub_trial_nudge_shown")
   private val lastCashfreeOrderIdKey = stringPreferencesKey("sub_last_cashfree_order_id")
+  private val lastReceiptPhoneKey = stringPreferencesKey("sub_last_receipt_phone")
 
   val thermalWidthMm: Flow<Int> =
     appContext.dataStore.data.map { prefs -> prefs[thermalWidthKey] ?: 80 }
@@ -258,6 +259,19 @@ class UserPreferences(context: Context) {
     appContext.dataStore.edit { prefs ->
       if (orderId.isNullOrBlank()) prefs.remove(lastCashfreeOrderIdKey)
       else prefs[lastCashfreeOrderIdKey] = orderId.trim().take(64)
+    }
+  }
+
+  val lastReceiptPhone: Flow<String> =
+    appContext.dataStore.data.map { prefs -> prefs[lastReceiptPhoneKey].orEmpty() }
+
+  suspend fun setLastReceiptPhone(phone: String) {
+    val clean = phone.filter { it.isDigit() }.let {
+      if (it.length == 12 && it.startsWith("91")) it.drop(2) else it.take(10)
+    }
+    if (clean.length != 10) return
+    appContext.dataStore.edit { prefs ->
+      prefs[lastReceiptPhoneKey] = clean
     }
   }
 

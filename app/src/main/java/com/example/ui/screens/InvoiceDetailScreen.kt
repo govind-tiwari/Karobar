@@ -105,6 +105,10 @@ import com.example.ui.AppStrings
 import com.example.ui.components.InvoicePdfViewerDialog
 import com.example.ui.components.InvoiceStatusPill
 import com.example.ui.components.StatusPill
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import com.example.ui.theme.KarobarShapes
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
@@ -404,6 +408,21 @@ fun InvoiceDetailScreen(
             Spacer(modifier = Modifier.height(4.dp))
 
             val actionPad = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+            val hasBalanceDue = balanceDue > 0L && inv.status != "CANCELLED" && party != null
+
+            if (hasBalanceDue) {
+              Button(
+                onClick = { showPaymentSheet = true },
+                shape = KarobarShapes.Card,
+                contentPadding = actionPad,
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("record_invoice_payment_btn"),
+              ) {
+                Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                Text("Receive Payment", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               OutlinedButton(
                 onClick = {
@@ -420,123 +439,70 @@ fun InvoiceDetailScreen(
                   }.getOrNull()
                   viewingPdfState = Triple(file, business, invoiceRenderOptions)
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = KarobarShapes.Card,
                 contentPadding = actionPad,
-                modifier = Modifier.weight(1f).testTag("view_invoice_pdf_btn"),
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("view_invoice_pdf_btn"),
               ) {
                 Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.padding(horizontal = 3.dp))
                 Text("View PDF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
               }
 
-              Button(
-                onClick = {
-                  val res =
-                    InvoicePdfGenerator.generateAndShareInvoice(
-                      context = context,
-                      business = business,
-                      party = party,
-                      invoiceWithLines = invoiceWithLines,
-                      thermalWidthMm = printerPaperWidthMm,
-                      options = invoiceRenderOptions,
-                    )
-                  if (res.isFailure) {
-                    onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
-                  } else {
-                    onPdfShared?.invoke()
-                  }
-                },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = actionPad,
-                modifier = Modifier.weight(1f).testTag("share_invoice_pdf_btn"),
-              ) {
-                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Share PDF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              if (hasBalanceDue) {
+                FilledTonalButton(
+                  onClick = {
+                    val res =
+                      InvoicePdfGenerator.generateAndShareInvoice(
+                        context = context,
+                        business = business,
+                        party = party,
+                        invoiceWithLines = invoiceWithLines,
+                        thermalWidthMm = printerPaperWidthMm,
+                        options = invoiceRenderOptions,
+                      )
+                    if (res.isFailure) {
+                      onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
+                    } else {
+                      onPdfShared?.invoke()
+                    }
+                  },
+                  shape = KarobarShapes.Card,
+                  contentPadding = actionPad,
+                  modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("share_invoice_pdf_btn"),
+                ) {
+                  Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                  Text("Share PDF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
+              } else {
+                Button(
+                  onClick = {
+                    val res =
+                      InvoicePdfGenerator.generateAndShareInvoice(
+                        context = context,
+                        business = business,
+                        party = party,
+                        invoiceWithLines = invoiceWithLines,
+                        thermalWidthMm = printerPaperWidthMm,
+                        options = invoiceRenderOptions,
+                      )
+                    if (res.isFailure) {
+                      onShowMessage("Unable to generate PDF: ${res.exceptionOrNull()?.message}")
+                    } else {
+                      onPdfShared?.invoke()
+                    }
+                  },
+                  shape = KarobarShapes.Card,
+                  contentPadding = actionPad,
+                  modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("share_invoice_pdf_btn"),
+                ) {
+                  Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                  Text("Share PDF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
               }
             }
 
-            if (balanceDue > 0L && inv.status != "CANCELLED" && party != null) {
-              Button(
-                onClick = { showPaymentSheet = true },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = actionPad,
-                modifier = Modifier.fillMaxWidth().testTag("record_invoice_payment_btn"),
-              ) {
-                Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                Text("Receive Payment", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-              }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-              OutlinedButton(
-                onClick = { showThemePicker = true },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = actionPad,
-                modifier = Modifier.weight(1f),
-              ) {
-                Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Theme PDF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-              }
-              OutlinedButton(
-                onClick = { showShareConfigSheet = true },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = actionPad,
-                modifier = Modifier.weight(1f).testTag("invoice_share_config_btn"),
-              ) {
-                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Share Options", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-              }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-              OutlinedButton(
-                onClick = {
-                  if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.THERMAL_PRINT, entitlement)) {
-                    onRequestUpgrade?.invoke(com.example.domain.GatedFeature.THERMAL_PRINT)
-                    return@OutlinedButton
-                  }
-                  if (Build.VERSION.SDK_INT >= 31 &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
-                      PackageManager.PERMISSION_GRANTED
-                  ) {
-                    pendingThermalPayment = null
-                    btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                  } else {
-                    pairedDevices = EscPosThermalPrinter.getPairedDevices(context)
-                    showThermalDialog = true
-                  }
-                },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = actionPad,
-                modifier = Modifier.weight(1f),
-              ) {
-                Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("Thermal", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-              }
-              OutlinedButton(
-                onClick = {
-                  val ewbJson = ReportsAndComplianceEngine.buildEwayBillJson(business, party, invoiceWithLines)
-                  InvoicePdfGenerator.shareExportFile(
-                    context = context,
-                    fileName = "EWB_${inv.invoiceNumber.replace(Regex("[^A-Za-z0-9]"), "_")}.json",
-                    mimeType = "application/json",
-                    content = ewbJson,
-                    chooserTitle = "Export NIC E-Way Bill JSON",
-                  ).onFailure { onShowMessage("E-Way JSON error: ${it.message}") }
-                },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = actionPad,
-                modifier = Modifier.weight(1f).testTag("export_eway_json_btn"),
-              ) {
-                Icon(Icons.Filled.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
-                Text("E-Way JSON", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-              }
-            }
             OutlinedButton(
               onClick = {
                 val upiLink =
@@ -567,13 +533,91 @@ fun InvoiceDetailScreen(
                   }, strings.whatsappBillLabel))
                 }
               },
-              shape = RoundedCornerShape(12.dp),
+              shape = KarobarShapes.Card,
+              border = BorderStroke(1.dp, ledgerColors.whatsappTeal.copy(alpha = 0.5f)),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = ledgerColors.whatsappTeal),
               contentPadding = actionPad,
-              modifier = Modifier.fillMaxWidth().testTag("invoice_whatsapp_share_btn"),
+              modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("invoice_whatsapp_share_btn"),
             ) {
               Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(modifier = Modifier.padding(horizontal = 4.dp))
               Text("Share on WhatsApp", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+              "Print, Customize & Export",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+              OutlinedButton(
+                onClick = { showThemePicker = true },
+                shape = KarobarShapes.Card,
+                contentPadding = actionPad,
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+              ) {
+                Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("Theme PDF", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              }
+              OutlinedButton(
+                onClick = { showShareConfigSheet = true },
+                shape = KarobarShapes.Card,
+                contentPadding = actionPad,
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("invoice_share_config_btn"),
+              ) {
+                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("Share Options", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+              OutlinedButton(
+                onClick = {
+                  if (!com.example.domain.FeatureGate.isAllowed(com.example.domain.GatedFeature.THERMAL_PRINT, entitlement)) {
+                    onRequestUpgrade?.invoke(com.example.domain.GatedFeature.THERMAL_PRINT)
+                    return@OutlinedButton
+                  }
+                  if (Build.VERSION.SDK_INT >= 31 &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+                      PackageManager.PERMISSION_GRANTED
+                  ) {
+                    pendingThermalPayment = null
+                    btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                  } else {
+                    pairedDevices = EscPosThermalPrinter.getPairedDevices(context)
+                    showThermalDialog = true
+                  }
+                },
+                shape = KarobarShapes.Card,
+                contentPadding = actionPad,
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+              ) {
+                Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("Thermal", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              }
+              OutlinedButton(
+                onClick = {
+                  val ewbJson = ReportsAndComplianceEngine.buildEwayBillJson(business, party, invoiceWithLines)
+                  InvoicePdfGenerator.shareExportFile(
+                    context = context,
+                    fileName = "EWB_${inv.invoiceNumber.replace(Regex("[^A-Za-z0-9]"), "_")}.json",
+                    mimeType = "application/json",
+                    content = ewbJson,
+                    chooserTitle = "Export NIC E-Way Bill JSON",
+                  ).onFailure { onShowMessage("E-Way JSON error: ${it.message}") }
+                },
+                shape = KarobarShapes.Card,
+                contentPadding = actionPad,
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("export_eway_json_btn"),
+              ) {
+                Icon(Icons.Filled.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.padding(horizontal = 3.dp))
+                Text("E-Way JSON", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+              }
             }
 
             if (voucherType.convertsTo != null && inv.status != "CANCELLED") {
