@@ -165,3 +165,52 @@ fun signOut(
     }
   }
 }
+
+/**
+ * Re-authenticates the current Firebase user with Google. Firebase requires a
+ * recent login before account deletion. Calls [onResult] with null on success
+ * or an error message on failure/cancellation; never deletes anything itself.
+ */
+fun reauthenticateWithGoogle(
+  context: Context,
+  credentialManager: CredentialManager,
+  scope: CoroutineScope,
+  onResult: (String?) -> Unit,
+) {
+  val activity = context.findActivity()
+  if (activity == null) {
+    onResult("Unable to verify your identity without an Activity context.")
+    return
+  }
+  val clientId = resolveDefaultWebClientId(context)
+  if (clientId == null) {
+    onResult("Google Sign-In configuration missing: default_web_client_id not found")
+    return
+  }
+  val user = Firebase.auth.currentUser
+  if (user == null) {
+    onResult("You are not signed in.")
+    return
+  }
+  val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+  val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
+  scope.launch {
+    try {
+      val cred = credentialManager.getCredential(activity, request).credential
+      if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+        user.reauthenticate(GoogleAuthProvider.getCredential(token, null)).await()
+        onResult(null)
+      } else {
+        onResult("Unexpected credential type received.")
+      }
+    } catch (e: GetCredentialCancellationException) {
+      onResult("Identity verification was cancelled. Account was not deleted.")
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(AUTH_TAG, "Re-authentication failed", e)
+      onResult(e.localizedMessage ?: "Identity verification failed. Account was not deleted.")
+    }
+  }
+}

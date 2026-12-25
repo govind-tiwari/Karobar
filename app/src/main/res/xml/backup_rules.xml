@@ -4,4 +4,8 @@
     <exclude domain="database" path="lekhabill.db-wal" />
     <exclude domain="database" path="lekhabill.db-shm" />
     <exclude domain="file" path="datastore/lekhabill_prefs.preferences_pb" />
+    <exclude domain="file" path="branding" />
+    <exclude domain="file" path="invoices" />
+    <exclude domain="file" path="exports" />
+    <exclude domain="file" path="barcodes" />
 </full-backup-content>

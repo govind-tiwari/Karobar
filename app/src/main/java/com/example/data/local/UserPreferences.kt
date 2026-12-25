@@ -28,6 +28,11 @@ class UserPreferences(context: Context) {
   fun activeBusinessId(userId: String): Flow<String?> =
     appContext.dataStore.data.map { prefs -> prefs[activeBusinessKey(userId)] }
 
+  /** Clears every stored preference. Used after account deletion. */
+  suspend fun clearAll() {
+    appContext.dataStore.edit { prefs -> prefs.clear() }
+  }
+
   suspend fun setActiveBusinessId(userId: String, businessId: String) {
     appContext.dataStore.edit { prefs -> prefs[activeBusinessKey(userId)] = businessId }
   }

@@ -5,6 +5,7 @@
  *   POST /create-order  (Auth: Firebase ID token) -> creates server-priced Cashfree PG order
  *   POST /verify-order  (Auth: Firebase ID token) -> re-verifies order status via Cashfree API and fulfills
  *   POST /start-trial   (Auth: Firebase ID token) -> atomically starts one-time 14-day free trial
+ *   POST /delete-account (Auth: Firebase ID token) -> deletes server-side account data for the token's uid
  *   POST /webhook       (Auth: HMAC-SHA256 x-webhook-signature on raw body) -> verifies & fulfills idempotently
  *   GET  /health        -> lightweight health check
  *
@@ -448,6 +449,19 @@ function fromFsFields(fields = {}) {
   return out;
 }
 
+function fromFsValue(v) {
+  if (!v || typeof v !== "object") return null;
+  if ("stringValue" in v) return v.stringValue;
+  if ("integerValue" in v) return Number(v.integerValue);
+  if ("doubleValue" in v) return Number(v.doubleValue);
+  if ("booleanValue" in v) return Boolean(v.booleanValue);
+  if ("nullValue" in v) return null;
+  if ("timestampValue" in v) return v.timestampValue;
+  if ("arrayValue" in v) return (v.arrayValue.values || []).map(fromFsValue);
+  if ("mapValue" in v) return fromFsFields(v.mapValue.fields || {});
+  return null;
+}
+
 function fsDocName(env, path) {
   const projectId = env.FIREBASE_PROJECT_ID;
   const dbId = env.FIREBASE_DATABASE_ID || "(default)";
@@ -530,6 +544,300 @@ async function fsCommitWrites(env, writes) {
     throw err;
   }
   return res.json();
+}
+
+// --- Account deletion helpers (Firestore REST, service-account auth) ---
+
+// Safety cap for one deletion request. The app deletes owned businesses
+// client-side first, so the server safety net normally sees far fewer docs.
+// Exceeding the cap aborts before anything is deleted; the request is
+// idempotent and can be retried after in-app business deletion.
+const DELETE_ACCOUNT_MAX_DOCS = 20_000;
+const DELETE_ACCOUNT_BATCH_SIZE = 400; // Firestore commit limit is 500 writes.
+
+function encodeFsPath(path) {
+  return String(path).split("/").map(encodeURIComponent).join("/");
+}
+
+function fsPathFromDocName(env, docName) {
+  const prefix = fsDocName(env, "");
+  return String(docName || "").startsWith(prefix) ? String(docName).slice(prefix.length) : "";
+}
+
+async function fsListCollectionIds(env, docPath) {
+  const token = await getFirestoreAccessToken(env);
+  const ids = [];
+  let pageToken = "";
+  do {
+    const body = { pageSize: 100 };
+    if (pageToken) body.pageToken = pageToken;
+    const res = await fetch(`${firestoreDocsBase(env)}/${encodeFsPath(docPath)}:listCollectionIds`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = new Error(`Firestore listCollectionIds failed (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
+    const json = await res.json();
+    if (Array.isArray(json?.collectionIds)) ids.push(...json.collectionIds);
+    pageToken = String(json?.nextPageToken || "");
+  } while (pageToken);
+  return ids;
+}
+
+async function fsListDocNames(env, collectionPath) {
+  const token = await getFirestoreAccessToken(env);
+  const names = [];
+  let pageToken = "";
+  do {
+    const params = new URLSearchParams({ pageSize: "100", showMissing: "true" });
+    if (pageToken) params.set("pageToken", pageToken);
+    const res = await fetch(
+      `${firestoreDocsBase(env)}/${encodeFsPath(collectionPath)}?${params.toString()}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!res.ok) {
+      const err = new Error(`Firestore list documents failed (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
+    const json = await res.json();
+    const docs = Array.isArray(json?.documents) ? json.documents : [];
+    for (const doc of docs) {
+      if (doc?.name) names.push(String(doc.name));
+    }
+    pageToken = String(json?.nextPageToken || "");
+  } while (pageToken);
+  return names;
+}
+
+// Equality query on one string field, e.g. paymentOrders where uid == <uid>.
+// With allDescendants this is a collection-group query (staffGrants).
+async function fsQueryDocNames(env, { collectionId, fieldPath, value, allDescendants = false }) {
+  const token = await getFirestoreAccessToken(env);
+  const names = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const res = await fetch(`${firestoreDocsBase(env)}:runQuery`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId, allDescendants }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath },
+              op: "EQUAL",
+              value: { stringValue: value },
+            },
+          },
+          limit: pageSize,
+          offset,
+        },
+      }),
+    });
+    if (!res.ok) {
+      const err = new Error(`Firestore query ${collectionId} failed (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
+    const rows = await res.json();
+    const entries = Array.isArray(rows) ? rows : [];
+    for (const row of entries) {
+      if (row?.document?.name) names.push(String(row.document.name));
+    }
+    if (entries.length < pageSize) break;
+  }
+  return names;
+}
+
+// Collects every document under users/{uid}. Per firestore.rules the tree is
+// users/{uid} -> {businesses,fcmTokens,notifications,joinedBusinesses} and
+// businesses/{businessId} -> {parties,items,invoices,...,meta,staffGrants};
+// documents below business subcollections have no further subcollections.
+// Subcollections are still discovered via listCollectionIds (not hardcoded),
+// so unknown collections under the user or a business are included, and
+// meta/planBadge docs are counted separately.
+async function collectUserTreeDocNames(env, uid, add) {
+  add(fsDocName(env, `users/${uid}`), "userDocuments");
+  const collectionIds = await fsListCollectionIds(env, `users/${uid}`);
+  for (const collectionId of collectionIds) {
+    const docNames = await fsListDocNames(env, `users/${uid}/${collectionId}`);
+    for (const docName of docNames) {
+      add(docName, "userDocuments");
+      if (collectionId !== "businesses") continue;
+      const businessPath = fsPathFromDocName(env, docName);
+      if (!businessPath) continue;
+      const subCollectionIds = await fsListCollectionIds(env, businessPath);
+      for (const subCollectionId of subCollectionIds) {
+        const subDocNames = await fsListDocNames(env, `${businessPath}/${subCollectionId}`);
+        for (const subDocName of subDocNames) {
+          const isPlanBadge =
+            subCollectionId === "meta" && subDocName.endsWith("/meta/planBadge");
+          add(subDocName, isPlanBadge ? "planBadges" : "userDocuments");
+        }
+      }
+    }
+  }
+}
+
+async function handleDeleteAccount(request, env) {
+  let auth;
+  try {
+    auth = await verifyFirebaseIdToken(request.headers.get("Authorization"), env.FIREBASE_PROJECT_ID);
+  } catch (err) {
+    return jsonResponse({ ok: false, error: err.message || "Unauthorized" }, 401);
+  }
+
+  // The account to delete is always the verified token's uid. Any request
+  // body is ignored, so a caller can never nominate another user's uid.
+  const uid = String(auth.uid || "");
+  if (!uid || uid.length > 128 || uid.includes("/")) {
+    return jsonResponse({ ok: false, error: "Invalid token subject." }, 401);
+  }
+
+  const docCategories = new Map(); // full Firestore doc name -> count category
+  const add = (docName, category) => {
+    if (!docName || docCategories.has(docName)) return;
+    if (docCategories.size >= DELETE_ACCOUNT_MAX_DOCS) {
+      const err = new Error("Too many documents for one deletion request.");
+      err.code = "too_many_documents";
+      throw err;
+    }
+    docCategories.set(docName, category);
+  };
+  const warnings = [];
+  let deletedDocuments = 0;
+
+  try {
+    // Core deletions: clients cannot delete these (firestore.rules blocks
+    // entitlements/meta; paymentOrders is server-only). Any failure here
+    // aborts before deletion starts, so the app must not delete the
+    // Firebase Auth user unless this endpoint returns ok:true.
+    if (await fsGetDoc(env, `entitlements/${uid}`)) {
+      add(fsDocName(env, `entitlements/${uid}`), "entitlements");
+    }
+    if (await fsGetDoc(env, `referralAttributions/${uid}`)) {
+      add(fsDocName(env, `referralAttributions/${uid}`), "referralAttributions");
+    }
+    for (const docName of await fsQueryDocNames(env, {
+      collectionId: "paymentOrders",
+      fieldPath: "uid",
+      value: uid,
+    })) {
+      add(docName, "paymentOrders");
+    }
+    // Safety net: anything left under users/{uid} (profile, businesses and
+    // their subcollections incl. meta/planBadge, fcmTokens, notifications,
+    // joinedBusinesses), whether or not the app already deleted it.
+    await collectUserTreeDocNames(env, uid, add);
+
+    // Best-effort cleanups outside users/{uid}. Failures (e.g. a missing
+    // collection-group index for staffGrants) are reported as warnings and
+    // do not block account deletion; leftover docs reference a deleted uid.
+    const optionalCleanups = [
+      {
+        warning: "business_invites_cleanup_failed",
+        run: () =>
+          fsQueryDocNames(env, {
+            collectionId: "businessInvites",
+            fieldPath: "ownerUid",
+            value: uid,
+          }),
+        category: "businessInvites",
+      },
+      {
+        warning: "referral_codes_cleanup_failed",
+        run: () =>
+          fsQueryDocNames(env, {
+            collectionId: "referralCodes",
+            fieldPath: "ownerUid",
+            value: uid,
+          }),
+        category: "referralCodes",
+      },
+      {
+        warning: "staff_grants_cleanup_failed",
+        // Remove this user as staff from other owners' businesses. Only
+        // grant docs whose own id is this uid are deleted.
+        run: async () => {
+          const names = await fsQueryDocNames(env, {
+            collectionId: "staffGrants",
+            fieldPath: "staffUid",
+            value: uid,
+            allDescendants: true,
+          });
+          return names.filter((name) => name.endsWith(`/staffGrants/${uid}`));
+        },
+        category: "staffGrants",
+      },
+    ];
+    for (const cleanup of optionalCleanups) {
+      try {
+        for (const docName of await cleanup.run()) add(docName, cleanup.category);
+      } catch (err) {
+        if (err?.code === "too_many_documents") throw err;
+        warnings.push(cleanup.warning);
+      }
+    }
+
+    const docNames = [...docCategories.keys()];
+    for (let i = 0; i < docNames.length; i += DELETE_ACCOUNT_BATCH_SIZE) {
+      const batch = docNames.slice(i, i + DELETE_ACCOUNT_BATCH_SIZE);
+      await fsCommitWrites(
+        env,
+        batch.map((name) => ({ delete: name })),
+      );
+      deletedDocuments += batch.length;
+    }
+
+    const deleted = {
+      total: docNames.length,
+      entitlements: 0,
+      paymentOrders: 0,
+      planBadges: 0,
+      userDocuments: 0,
+      businessInvites: 0,
+      referralCodes: 0,
+      referralAttributions: 0,
+      staffGrants: 0,
+    };
+    for (const category of docCategories.values()) {
+      if (category in deleted) deleted[category] += 1;
+    }
+    return jsonResponse({ ok: true, deleted, warnings });
+  } catch (err) {
+    // Never log the token or document paths. Deletion is idempotent:
+    // already-deleted docs are simply absent on retry.
+    if (err?.code === "too_many_documents") {
+      return jsonResponse(
+        {
+          ok: false,
+          error:
+            "This account has too many cloud documents for one deletion request. Delete businesses in the app first, then retry account deletion.",
+          deletedDocuments,
+        },
+        413,
+      );
+    }
+    return jsonResponse(
+      {
+        ok: false,
+        error: "Account deletion failed on the server. Please retry.",
+        deletedDocuments,
+      },
+      500,
+    );
+  }
 }
 
 async function fsListCollection(env, collectionPath) {
@@ -1498,6 +1806,7 @@ export default {
       if (url.pathname === "/register-referral") return await handleRegisterReferral(request, env);
       if (url.pathname === "/claim-referral-reward") return await handleClaimReferralReward(request, env);
       if (url.pathname === "/send-event-notification") return await handleSendEventNotification(request, env);
+      if (url.pathname === "/delete-account") return await handleDeleteAccount(request, env);
 
       if (!env.CASHFREE_APP_ID || !env.CASHFREE_SECRET_KEY) {
         return jsonResponse({ error: "Server payment or Firebase credentials not configured." }, 500);

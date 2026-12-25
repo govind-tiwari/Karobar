@@ -305,7 +305,7 @@ class ReminderAndStockWorker(
         }
       }
       val ent = prefs.entitlementState.first()
-      if (ent.billingEnforcementEnabled && prefs.getLastSubExpiryAlertDay() != today) {
+      if (com.example.domain.KarobarBillingConfig.PAID_PLANS_ENABLED && ent.billingEnforcementEnabled && prefs.getLastSubExpiryAlertDay() != today) {
         val trialDays = ent.trialDaysRemaining(now)
         val paidDays = ent.daysUntilExpiry(now)
         val subAlert: Pair<String, String>? =
