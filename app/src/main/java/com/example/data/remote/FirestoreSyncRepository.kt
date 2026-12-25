@@ -2526,4 +2526,70 @@ class FirestoreSyncRepository(
       Result.failure(e)
     }
   }
+
+  /**
+   * Deletes all cloud data owned by the signed-in user that client rules allow:
+   * owned businesses (with subcollections), invites created by the user,
+   * joined-business memberships, notifications, FCM tokens and the user profile.
+   * Server-only records (entitlement, payment orders, plan badges) are deleted
+   * by the backend /delete-account endpoint, called separately by the caller.
+   * Stops at the first failure and reports it; already-deleted data stays deleted,
+   * and the caller must surface the error instead of claiming full deletion.
+   */
+  suspend fun deleteAccountCloudData(userId: String): Result<Unit> {
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Authenticated user mismatch." }
+      val userRef = db.collection("users").document(userId)
+
+      // Owned businesses first (reuses the thorough per-business delete).
+      val ownedSnap = userRef.collection("businesses").get().await()
+      for (bizDoc in ownedSnap.documents) {
+        deleteBusinessPermanently(userId, bizDoc.id).getOrThrow()
+      }
+
+      // Invites created by this user.
+      val invitesSnap = db.collection("businessInvites")
+        .whereEqualTo("ownerUid", userId).get().await()
+      for (doc in invitesSnap.documents) doc.reference.delete().await()
+
+      // Joined-business memberships: remove own staff grant where rules allow,
+      // then the local membership record. A grant delete that rules deny must
+      // not block deleting the rest of the account; the backend safety net
+      // and the business owner can revoke a leftover grant.
+      val joinedSnap = userRef.collection("joinedBusinesses").get().await()
+      for (doc in joinedSnap.documents) {
+        val ownerUid = doc.getString("ownerUid").orEmpty()
+        if (ownerUid.isNotBlank() && ownerUid != userId) {
+          runCatching {
+            db.collection("users").document(ownerUid)
+              .collection("businesses").document(doc.id)
+              .collection("staffGrants").document(userId)
+              .delete().await()
+          }
+        }
+        doc.reference.delete().await()
+      }
+
+      // Notifications and FCM tokens.
+      for (col in listOf("notifications", "fcmTokens")) {
+        while (true) {
+          val snap = userRef.collection(col).limit(400).get().await()
+          if (snap.isEmpty) break
+          val batch = db.batch()
+          for (doc in snap.documents) batch.delete(doc.reference)
+          batch.commit().await()
+          if (snap.size() < 400) break
+        }
+      }
+
+      userRef.delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, "users/$userId")
+      Result.failure(e)
+    }
+  }
 }

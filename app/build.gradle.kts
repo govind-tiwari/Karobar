@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.lekhabill.kpvrmz"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -31,6 +31,8 @@ android {
       ?: envProps.getProperty("CASHFREE_BACKEND_URL")?.takeIf { it.isNotBlank() }
       ?: "https://karobarpay.whishpertales.store").trim().trim('"').trimEnd('/')
     buildConfigField("String", "CASHFREE_BACKEND_URL", "\"$cashfreeBackendUrl\"")
+    // Play build: paid-plan purchase disabled, free limits stay, paid features locked.
+    buildConfigField("boolean", "PAID_PLANS_ENABLED", "false")
   }
 
   androidResources {
@@ -147,7 +149,6 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.android.image.cropper)
-  implementation(libs.cashfree.pg.api)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)

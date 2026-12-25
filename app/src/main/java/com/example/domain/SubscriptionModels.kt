@@ -1,6 +1,7 @@
 package com.example.domain
 
 import android.net.Uri
+import com.example.BuildConfig
 
 enum class PlanTier(
   val rank: Int,
@@ -225,6 +226,8 @@ data class EntitlementState(
 
   fun effectiveTier(nowMs: Long = System.currentTimeMillis()): PlanTier =
     when {
+      // Play build: no paid-plan purchase; everyone stays on free limits.
+      !KarobarBillingConfig.PAID_PLANS_ENABLED -> PlanTier.FREE
       !billingEnforcementEnabled -> PlanTier.BUSINESS
       isPaidPlanActive(nowMs) -> planTier
       isTrialActive(nowMs) -> PlanTier.PLUS
@@ -246,6 +249,8 @@ data class EntitlementState(
 }
 
 object KarobarBillingConfig {
+  /** Build-time switch. Shipped Play build sets this false: no pricing, trial, referral or checkout. */
+  val PAID_PLANS_ENABLED: Boolean = BuildConfig.PAID_PLANS_ENABLED
   const val SUPPORT_WHATSAPP_NUMBER: String = "919934309053"
   const val SUPPORT_WHATSAPP_DISPLAY: String = "+91 99343 09053"
   const val TRIAL_DURATION_DAYS: Long = 14L
@@ -307,7 +312,7 @@ object FeatureGate {
     entitlement: EntitlementState,
     nowMs: Long = System.currentTimeMillis(),
   ): Boolean {
-    if (!entitlement.billingEnforcementEnabled) return true
+    if (KarobarBillingConfig.PAID_PLANS_ENABLED && !entitlement.billingEnforcementEnabled) return true
     return entitlement.effectiveTier(nowMs).rank >= feature.minTier.rank
   }
 
@@ -316,7 +321,7 @@ object FeatureGate {
     entitlement: EntitlementState,
     nowMs: Long = System.currentTimeMillis(),
   ): Boolean {
-    if (!entitlement.billingEnforcementEnabled) return true
+    if (KarobarBillingConfig.PAID_PLANS_ENABLED && !entitlement.billingEnforcementEnabled) return true
     if (themeId in coreFreeThemes) return true
     return entitlement.effectiveTier(nowMs).rank >= PlanTier.PLUS.rank
   }
@@ -326,7 +331,7 @@ object FeatureGate {
     entitlement: EntitlementState,
     nowMs: Long = System.currentTimeMillis(),
   ): Boolean {
-    if (!entitlement.billingEnforcementEnabled) return true
+    if (KarobarBillingConfig.PAID_PLANS_ENABLED && !entitlement.billingEnforcementEnabled) return true
     if (tabIndex in coreFreeReportTabs) return true
     return entitlement.effectiveTier(nowMs).rank >= PlanTier.PLUS.rank
   }
@@ -354,5 +359,5 @@ object FeatureGate {
     entitlement: EntitlementState,
     nowMs: Long = System.currentTimeMillis(),
   ): Boolean =
-    entitlement.billingEnforcementEnabled && entitlement.effectiveTier(nowMs) == PlanTier.FREE
+    (!KarobarBillingConfig.PAID_PLANS_ENABLED || entitlement.billingEnforcementEnabled) && entitlement.effectiveTier(nowMs) == PlanTier.FREE
 }

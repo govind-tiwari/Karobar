@@ -10,10 +10,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
-import com.cashfree.pg.api.CFPaymentGatewayService
-import com.cashfree.pg.core.api.callback.CFCheckoutResponseCallback
-import com.cashfree.pg.core.api.utils.CFErrorResponse
-import com.example.billing.CashfreeCheckoutBridge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -106,6 +102,7 @@ import com.example.auth.BiometricLockHelper
 import com.example.auth.authStateFlow
 import com.example.ui.theme.KarobarMotion
 import com.example.ui.theme.LocalReducedMotion
+import com.example.auth.reauthenticateWithGoogle
 import com.example.auth.signOut
 import com.example.data.local.LekhaDatabase
 import com.example.data.local.PartyEntity
@@ -189,14 +186,12 @@ private data class TopTabItem(
   val testTag: String,
 )
 
-class MainActivity : FragmentActivity(), CFCheckoutResponseCallback {
+class MainActivity : FragmentActivity() {
   private val sharedImageUriState = mutableStateOf<Uri?>(null)
   private val notificationRouteState = mutableStateOf<String?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    runCatching { CFPaymentGatewayService.getInstance().setCheckoutCallback(this) }
-      .onFailure { android.util.Log.w("MainActivity", "Cashfree callback setup failed: ${it.message}") }
     extractSharedImageUri(intent)?.let { sharedImageUriState.value = it }
     extractNotificationRoute(intent)?.let { notificationRouteState.value = it }
     enableEdgeToEdge()
@@ -208,14 +203,6 @@ class MainActivity : FragmentActivity(), CFCheckoutResponseCallback {
         onConsumeNotificationRoute = { notificationRouteState.value = null },
       )
     }
-  }
-
-  override fun onPaymentVerify(orderID: String) {
-    CashfreeCheckoutBridge.dispatchVerify(orderID)
-  }
-
-  override fun onPaymentFailure(cfErrorResponse: CFErrorResponse, orderID: String) {
-    CashfreeCheckoutBridge.dispatchFailure(cfErrorResponse, orderID)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -430,6 +417,7 @@ private fun LekhaAuthenticatedShell(
   val showSignatureOnInvoice by viewModel.showSignatureOnInvoice.collectAsStateWithLifecycle()
   val showFreeQtyColumn by viewModel.showFreeQtyColumn.collectAsStateWithLifecycle()
   val entitlement by viewModel.entitlementState.collectAsStateWithLifecycle()
+  val accountDeletionState by viewModel.accountDeletionState.collectAsStateWithLifecycle()
   val staffInheritedPlanTier by viewModel.staffInheritedPlanTier.collectAsStateWithLifecycle()
   val inboxNotifications by viewModel.inboxNotifications.collectAsStateWithLifecycle()
   var activeUpgradeFeature by remember { mutableStateOf<com.example.domain.GatedFeature?>(null) }
@@ -1662,11 +1650,13 @@ private fun LekhaAuthenticatedShell(
                 settingsHelpTrigger++
                 navController.navigate(ROUTE_SETTINGS)
               },
-              onOpenPricing = {
-                pricingFocusTier = com.example.domain.PlanTier.PLUS
-                navController.navigate(ROUTE_PRICING)
-              },
-              currentPlanBadge = if (!entitlement.billingEnforcementEnabled) "Early Access" else entitlement.effectiveTier().displayName,
+              onOpenPricing = if (com.example.domain.KarobarBillingConfig.PAID_PLANS_ENABLED) {
+                {
+                  pricingFocusTier = com.example.domain.PlanTier.PLUS
+                  navController.navigate(ROUTE_PRICING)
+                }
+              } else null,
+              currentPlanBadge = "",
             )
           }
 
@@ -2130,6 +2120,27 @@ private fun LekhaAuthenticatedShell(
               },
               onBuildBackupJson = { viewModel.buildJsonBackup() },
               onSignOut = { signOut(credentialManager = credentialManager, scope = scope) },
+              onDeleteAccount = { onResult ->
+                reauthenticateWithGoogle(
+                  context = context,
+                  credentialManager = credentialManager,
+                  scope = scope,
+                ) { reauthError ->
+                  if (reauthError != null) {
+                    onResult(Result.failure(IllegalStateException(reauthError)))
+                  } else {
+                    viewModel.deleteAccount(
+                      clearLocalFiles = {
+                        listOf("branding", "invoices", "exports", "barcodes").forEach { dir ->
+                          java.io.File(context.filesDir, dir).deleteRecursively()
+                        }
+                      },
+                      onComplete = onResult,
+                    )
+                  }
+                }
+              },
+              accountDeletionInProgress = accountDeletionState is com.example.ui.AccountDeletionState.InProgress,
               contentPadding = innerPadding,
               appLanguage = appLanguage,
               onSetLanguage = { lang -> scope.launch { prefs.setAppLanguage(lang) } },
@@ -2228,67 +2239,42 @@ private fun LekhaAuthenticatedShell(
               onJoinByCode = { code -> viewModel.joinBusinessWithCode(code) },
               entitlement = entitlement,
               staffInheritedPlanTier = staffInheritedPlanTier,
-              onOpenPricing = {
-                pricingFocusTier = com.example.domain.PlanTier.PLUS
-                navController.navigate(ROUTE_PRICING)
-              },
+              onOpenPricing = if (com.example.domain.KarobarBillingConfig.PAID_PLANS_ENABLED) {
+                {
+                  pricingFocusTier = com.example.domain.PlanTier.PLUS
+                  navController.navigate(ROUTE_PRICING)
+                }
+              } else null,
             )
           }
 
           composable(ROUTE_PRICING) {
-            val invCfg = com.example.domain.BusinessConfigCodec.parseInvoiceConfig(activeBiz.invoiceSettingsJson)
-            val checkoutStatus by viewModel.cashfreeCheckoutStatus.collectAsStateWithLifecycle()
-            val savedReceiptPhone by viewModel.lastReceiptPhone.collectAsStateWithLifecycle()
-            val currentContext = LocalContext.current
-            val hostActivity = remember(currentContext) {
-              var ctx: android.content.Context? = currentContext
-              var found: androidx.activity.ComponentActivity? = null
-              while (ctx != null) {
-                if (ctx is androidx.activity.ComponentActivity) {
-                  found = ctx
-                  break
-                }
-                ctx = (ctx as? android.content.ContextWrapper)?.baseContext
-              }
-              found
+            if (!com.example.domain.KarobarBillingConfig.PAID_PLANS_ENABLED) {
+              // Play build: no pricing or purchase route exists.
+              androidx.compose.material3.AlertDialog(
+                onDismissRequest = { navController.popBackStack() },
+                title = { Text("Not available in this version") },
+                text = { Text("This feature is not available in this version of Karobar.") },
+                confirmButton = {
+                  androidx.compose.material3.TextButton(onClick = { navController.popBackStack() }) {
+                    Text("OK")
+                  }
+                },
+              )
+            } else {
+              // Legacy pricing UI is unreachable in the Play build
+              // (PAID_PLANS_ENABLED=false) and checkout is a no-op.
+              androidx.compose.material3.AlertDialog(
+                onDismissRequest = { navController.popBackStack() },
+                title = { Text("Not available in this version") },
+                text = { Text("This feature is not available in this version of Karobar.") },
+                confirmButton = {
+                  androidx.compose.material3.TextButton(onClick = { navController.popBackStack() }) {
+                    Text("OK")
+                  }
+                },
+              )
             }
-            val fallbackPhone = activeBiz.phone
-              .ifBlank { savedReceiptPhone }
-              .ifBlank { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.phoneNumber.orEmpty() }
-            com.example.ui.screens.UpgradePricingScreen(
-              entitlement = entitlement,
-              referralCode = activeBiz.referralCode.ifBlank { "KB-${activeBiz.id.replace("-", "").take(6).uppercase()}" },
-              userEmail = userEmail.orEmpty(),
-              userId = activeBiz.userId,
-              defaultCustomerPhone = fallbackPhone,
-              businessCount = businesses.size,
-              invoiceTermsCount = invCfg.termsTemplates.count { it.docType == "INVOICE" },
-              quotationTermsCount = invCfg.termsTemplates.count { it.docType == "QUOTATION" },
-              initialFocusTier = pricingFocusTier,
-              checkoutStatus = checkoutStatus,
-              isGatewayConfigured = viewModel.isCashfreeConfigured,
-              onStartTrial = { viewModel.startFreeTrial() },
-              onStartCashfreePayment = { tier, cycle, phone ->
-                if (hostActivity == null) {
-                  viewModel.failCashfreeCheckout("Unable to open checkout from this screen. Please restart the app and try again.")
-                } else {
-                  viewModel.startCashfreeCheckout(
-                    activity = hostActivity,
-                    tier = tier,
-                    cycle = cycle,
-                    customerPhone = phone,
-                    customerEmail = userEmail.orEmpty(),
-                    customerName = activeBiz.tradeName.ifBlank { activeBiz.legalName },
-                  )
-                }
-              },
-              onRecheckPayment = { viewModel.recheckPendingCashfreeOrder() },
-              onDismissCheckout = { viewModel.resetCashfreeCheckoutStatus() },
-              onRefreshPlanStatus = { viewModel.refreshPlanStatus() },
-              onShowMessage = { msg -> viewModel.postMessage(msg) },
-              strings = strings,
-              onBack = { navController.popBackStack() },
-            )
           }
 
           composable(ROUTE_BUSINESS_SETUP) {
@@ -2433,15 +2419,17 @@ private fun LekhaAuthenticatedShell(
     )
   }
 
-  activeUpgradeFeature?.let { feature ->
-    com.example.ui.components.UpgradePromptSheet(
-      feature = feature,
-      entitlement = entitlement,
-      onDismiss = { activeUpgradeFeature = null },
-      onStartTrial = { viewModel.startFreeTrial() },
-      onOpenPricing = { neededTier ->
-        pricingFocusTier = neededTier
-        navController.navigate(ROUTE_PRICING)
+  activeUpgradeFeature?.let {
+    // Locked features in the Play build show a neutral message only:
+    // no plan names, prices, trial, or purchase route.
+    androidx.compose.material3.AlertDialog(
+      onDismissRequest = { activeUpgradeFeature = null },
+      title = { Text("Not available in this version") },
+      text = { Text("This feature is not available in this version of Karobar.") },
+      confirmButton = {
+        androidx.compose.material3.TextButton(onClick = { activeUpgradeFeature = null }) {
+          Text("OK")
+        }
       },
     )
   }

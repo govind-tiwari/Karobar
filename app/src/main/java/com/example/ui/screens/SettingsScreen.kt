@@ -196,6 +196,8 @@ fun SettingsScreen(
   entitlement: com.example.domain.EntitlementState = com.example.domain.EntitlementState(billingEnforcementEnabled = false),
   staffInheritedPlanTier: com.example.domain.PlanTier? = null,
   onOpenPricing: (() -> Unit)? = null,
+  onDeleteAccount: ((onResult: (Result<Unit>) -> Unit) -> Unit)? = null,
+  accountDeletionInProgress: Boolean = false,
 ) {
   val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -321,7 +323,7 @@ fun SettingsScreen(
         modifier = Modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-          if (isJoinedStaffDevice) {
+          if (isJoinedStaffDevice && com.example.domain.KarobarBillingConfig.PAID_PLANS_ENABLED) {
             val inherited = staffInheritedPlanTier ?: com.example.domain.PlanTier.FREE
             Surface(
               color = MaterialTheme.colorScheme.secondaryContainer,
@@ -539,7 +541,7 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.titleSmall,
               )
               Text(
-                "Allow notifications to receive payment, plan, referral & staff alerts.",
+                "Allow notifications to receive payment and staff alerts.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -1073,8 +1075,8 @@ fun SettingsScreen(
       }
     }
 
-    // Refer & Earn
-    item {
+    // Refer & Earn (hidden in Play build: paid plans disabled)
+    if (com.example.domain.KarobarBillingConfig.PAID_PLANS_ENABLED) item {
       Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(18.dp),
@@ -1252,6 +1254,84 @@ fun SettingsScreen(
             TextButton(onClick = { showSignOutConfirm = false }) { Text(strings.cancelLabel) }
           },
         )
+      }
+    }
+
+    if (onDeleteAccount != null) {
+      item {
+        var showDeleteAccountDialog by remember { mutableStateOf(false) }
+        var deleteAccountConfirmText by remember { mutableStateOf("") }
+        var deleteAccountError by remember { mutableStateOf<String?>(null) }
+        OutlinedButton(
+          onClick = {
+            deleteAccountConfirmText = ""
+            deleteAccountError = null
+            showDeleteAccountDialog = true
+          },
+          enabled = !accountDeletionInProgress,
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().height(50.dp).testTag("delete_account_btn"),
+        ) {
+          Icon(Icons.Filled.DeleteForever, contentDescription = null)
+          Spacer(modifier = Modifier.padding(horizontal = 6.dp))
+          Text(if (accountDeletionInProgress) "Deleting account…" else "Delete account")
+        }
+        if (showDeleteAccountDialog) {
+          AlertDialog(
+            onDismissRequest = { if (!accountDeletionInProgress) showDeleteAccountDialog = false },
+            title = { Text("Delete account permanently?") },
+            text = {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                  "This permanently deletes your Karobar account, your businesses and cloud data, " +
+                    "and local data on this phone. This cannot be undone. " +
+                    "You will be asked to verify your identity with Google first.",
+                )
+                OutlinedTextField(
+                  value = deleteAccountConfirmText,
+                  onValueChange = { deleteAccountConfirmText = it },
+                  label = { Text("Type DELETE to confirm") },
+                  singleLine = true,
+                  enabled = !accountDeletionInProgress,
+                  modifier = Modifier.fillMaxWidth().testTag("delete_account_confirm_input"),
+                )
+                if (deleteAccountError != null) {
+                  Text(deleteAccountError!!, color = MaterialTheme.colorScheme.error)
+                }
+                if (accountDeletionInProgress) {
+                  Text("Deleting your account… please keep the app open.")
+                }
+              }
+            },
+            confirmButton = {
+              Button(
+                onClick = {
+                  deleteAccountError = null
+                  onDeleteAccount { result ->
+                    result.onSuccess { showDeleteAccountDialog = false }
+                      .onFailure { err ->
+                        deleteAccountError = err.message
+                          ?: "Account deletion could not be completed. Please try again."
+                      }
+                  }
+                },
+                enabled = deleteAccountConfirmText.trim() == "DELETE" && !accountDeletionInProgress,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = MaterialTheme.colorScheme.error,
+                  contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                modifier = Modifier.testTag("confirm_delete_account_btn"),
+              ) { Text("Delete account") }
+            },
+            dismissButton = {
+              TextButton(
+                onClick = { showDeleteAccountDialog = false },
+                enabled = !accountDeletionInProgress,
+              ) { Text(strings.cancelLabel) }
+            },
+          )
+        }
       }
     }
   }

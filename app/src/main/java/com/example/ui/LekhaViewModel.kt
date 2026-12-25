@@ -4,8 +4,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.billing.CashfreeBillingClient
-import com.example.billing.CashfreeCheckoutBridge
+import com.example.billing.BackendClient
 import com.example.billing.CashfreeCheckoutStatus
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BankAccountEntity
@@ -71,6 +70,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -97,6 +97,13 @@ data class DashboardMetrics(
   val pendingSyncCount: Int = 0,
   val last7DaysSales: List<DailySalePoint> = emptyList(),
 )
+
+sealed interface AccountDeletionState {
+  data object Idle : AccountDeletionState
+  data object InProgress : AccountDeletionState
+  data object Done : AccountDeletionState
+  data class Failed(val message: String) : AccountDeletionState
+}
 
 sealed interface SyncUiState {
   data object Idle : SyncUiState
@@ -386,9 +393,9 @@ class LekhaViewModel(
   val showFreeQtyColumn: StateFlow<Boolean> =
     prefs.showFreeQtyColumn.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
-  private val cashfreeClient = CashfreeBillingClient()
+  private val backendClient = BackendClient()
   val isCashfreeConfigured: Boolean
-    get() = cashfreeClient.isConfigured
+    get() = false // Play build: no payment gateway
 
   private val _cashfreeCheckoutStatus = MutableStateFlow<CashfreeCheckoutStatus>(CashfreeCheckoutStatus.Idle)
   val cashfreeCheckoutStatus: StateFlow<CashfreeCheckoutStatus> = _cashfreeCheckoutStatus.asStateFlow()
@@ -443,7 +450,7 @@ class LekhaViewModel(
   ) {
     val biz = activeBusiness.value ?: return
     viewModelScope.launch {
-      cashfreeClient.sendEventNotification(
+      backendClient.sendEventNotification(
         ownerUid = biz.userId,
         businessId = biz.id,
         target = target,
@@ -479,35 +486,11 @@ class LekhaViewModel(
       .toLong()
   }
 
+  // Play build: paid-plan purchase, trial and referral are disabled.
+  // These entry points stay as safe no-ops so no checkout/trial/referral
+  // network call can ever be made from the shipped app.
   fun startFreeTrial() {
-    viewModelScope.launch {
-      val current = entitlementState.value
-      if (current.trialUsed) {
-        _snackbarMessage.value = "14-day free trial has already been used on this account."
-        return@launch
-      }
-      if (!cashfreeClient.isConfigured) {
-        _snackbarMessage.value = "Trial server is not configured yet. Please try again later."
-        return@launch
-      }
-      cashfreeClient.startServerTrial().fold(
-        onSuccess = { res ->
-          // Pull authoritative server entitlement into local cache
-          syncRepo.fetchEntitlement(currentUserId).getOrNull()?.let { remote ->
-            prefs.applyRemoteEntitlement(remote)
-          } ?: run {
-            if (res.trialEndsAtMs > 0L) prefs.startLocalTrial(res.trialEndsAtMs)
-          }
-          _snackbarMessage.value =
-            if (res.alreadyUsed) "14-day free trial has already been used on this account."
-            else "14-day Karobar Plus free trial activated — no card or autopay!"
-        },
-        onFailure = { err ->
-          _snackbarMessage.value =
-            err.message ?: "Connect to the internet to start your 14-day free trial."
-        },
-      )
-    }
+    _snackbarMessage.value = "Not available in this version."
   }
 
   fun startCashfreeCheckout(
@@ -518,105 +501,13 @@ class LekhaViewModel(
     customerEmail: String,
     customerName: String,
   ) {
-    viewModelScope.launch {
-      val digits = customerPhone.filter { it.isDigit() }.let {
-        if (it.length == 12 && it.startsWith("91")) it.drop(2) else it
-      }
-      if (digits.length != 10) {
-        _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(
-          orderId = null,
-          message = "Enter a valid 10-digit mobile number for your payment receipt.",
-        )
-        return@launch
-      }
-      prefs.setLastReceiptPhone(digits)
-      _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.CreatingOrder(tier, cycle)
-      val orderResult = cashfreeClient.createOrder(
-        tier = tier,
-        cycle = cycle,
-        customerPhone = digits,
-        customerEmail = customerEmail.trim(),
-        customerName = customerName.trim(),
-      )
-      orderResult.fold(
-        onSuccess = { session ->
-          lastCashfreeOrderId = session.orderId
-          prefs.setLastCashfreeOrderId(session.orderId)
-          _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.OpeningCheckout(session.orderId, tier, cycle)
-          cashfreeClient.launchCheckout(activity, session)
-            .onFailure { launchErr ->
-              _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(
-                orderId = session.orderId,
-                message = launchErr.message ?: "Unable to open Cashfree checkout.",
-              )
-            }
-        },
-        onFailure = { err ->
-          _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(
-            orderId = null,
-            message = err.message ?: "Could not start payment. Please try again.",
-          )
-        },
-      )
-    }
+    _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(
+      orderId = null,
+      message = "Not available in this version.",
+    )
   }
 
-  private fun verifyCashfreeOrderOnServer(orderId: String) {
-    lastCashfreeOrderId = orderId
-    viewModelScope.launch {
-      prefs.setLastCashfreeOrderId(orderId)
-      _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Verifying(orderId)
-      cashfreeClient.verifyOrder(orderId).fold(
-        onSuccess = { res ->
-          // Always sync authoritative entitlement document from Firestore.
-          syncRepo.fetchEntitlement(currentUserId).getOrNull()?.let { remote ->
-            prefs.applyRemoteEntitlement(remote)
-          }
-          // NEVER report Activated unless server explicitly fulfilled the order!
-          if (res.fulfilled) {
-            prefs.setLastCashfreeOrderId(null)
-            lastCashfreeOrderId = null
-            val tier = com.example.domain.PlanTier.fromCode(res.planTier).takeIf { it != com.example.domain.PlanTier.FREE }
-              ?: entitlementState.value.effectiveTier()
-            _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Activated(
-              orderId = res.orderId,
-              planTier = tier,
-              expiresAtMs = res.expiresAtMs,
-            )
-            _snackbarMessage.value = "${tier.displayName} activated automatically!"
-          } else {
-            val detail = when {
-              res.orderStatus.equals("PAID", ignoreCase = true) ->
-                "Payment received and is under verification. Contact support with Order ID ${res.orderId} if it doesn't activate within a few minutes."
-              else ->
-                "Payment status: ${res.orderStatus}. Your plan activates automatically once confirmed by your bank."
-            }
-            _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Pending(
-              orderId = res.orderId,
-              message = detail,
-            )
-          }
-        },
-        onFailure = { err ->
-          _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Pending(
-            orderId = orderId,
-            message = err.message ?: "Confirming payment in background. Your plan will unlock automatically.",
-          )
-        },
-      )
-    }
-  }
-
-  fun recheckPendingCashfreeOrder() {
-    viewModelScope.launch {
-      val oid = lastCashfreeOrderId ?: prefs.lastCashfreeOrderId.first()
-      if (!oid.isNullOrBlank()) {
-        verifyCashfreeOrderOnServer(oid)
-      } else {
-        refreshPlanStatus()
-      }
-    }
-  }
+  fun recheckPendingCashfreeOrder() = Unit
 
   fun resetCashfreeCheckoutStatus() {
     _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Idle
@@ -624,34 +515,68 @@ class LekhaViewModel(
 
   fun failCashfreeCheckout(message: String) {
     _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(
-      orderId = lastCashfreeOrderId,
-      message = message.ifBlank { "Unable to start payment. Please try again." },
+      orderId = null,
+      message = message.ifBlank { "Not available in this version." },
     )
   }
 
-  fun refreshPlanStatus() {
-    viewModelScope.launch {
-      syncRepo.fetchEntitlement(currentUserId)
-        .onSuccess { remote ->
-          if (remote != null) {
-            prefs.applyRemoteEntitlement(remote)
-            _snackbarMessage.value = "Plan status updated: ${remote.effectiveTier().displayName}"
-          } else {
-            _snackbarMessage.value = "Current plan: ${entitlementState.value.effectiveTier().displayName}"
-          }
-        }
-        .onFailure {
-          _snackbarMessage.value = "Unable to refresh plan status. Check your internet connection."
-        }
-    }
-  }
+  fun refreshPlanStatus() = Unit
 
-  fun onBillShared(onTriggerTrialNudge: () -> Unit) {
+  fun onBillShared(onTriggerTrialNudge: () -> Unit) = Unit
+
+  private val _accountDeletionState = MutableStateFlow<AccountDeletionState>(AccountDeletionState.Idle)
+  val accountDeletionState: StateFlow<AccountDeletionState> = _accountDeletionState.asStateFlow()
+
+  /**
+   * Permanently deletes the signed-in account. Caller must re-authenticate
+   * with Google first (Firebase requires a recent login for user deletion).
+   * Order: backend server-only records -> cloud data -> local data/files ->
+   * Firebase Auth user. Any failure stops the flow, is reported through
+   * [accountDeletionState], and does NOT claim the account was deleted;
+   * the user can retry (already-deleted parts stay deleted).
+   * [clearLocalFiles] removes app-private files (branding/invoices/exports).
+   */
+  fun deleteAccount(clearLocalFiles: () -> Unit, onComplete: (Result<Unit>) -> Unit) {
+    if (_accountDeletionState.value is AccountDeletionState.InProgress) return
+    _accountDeletionState.value = AccountDeletionState.InProgress
     viewModelScope.launch {
-      if (entitlementState.value.effectiveTier() == com.example.domain.PlanTier.FREE &&
-        prefs.incrementSharedBillAndCheckNudge()
-      ) {
-        onTriggerTrialNudge()
+      try {
+        val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+          ?: throw IllegalStateException("You are not signed in.")
+        check(user.uid == currentUserId) { "Authenticated user mismatch." }
+
+        // 1) Server-only records (entitlement, payment orders, plan badges).
+        backendClient.deleteAccountOnServer().getOrThrow()
+
+        // 2) Cloud data owned by this user.
+        syncRepo.deleteAccountCloudData(currentUserId).getOrThrow()
+
+        // 3) Local Room data for owned businesses + joined memberships.
+        val owned = dao.observeAccessibleBusinesses(currentUserId).first()
+          .filter { it.userId == currentUserId }
+        for (biz in owned) dao.deleteBusinessPermanentlyAtomically(biz.id)
+        dao.getJoinedBusinesses(currentUserId).forEach {
+          dao.deactivateJoinedBusiness(currentUserId, it.businessId)
+        }
+
+        // 4) Local files and preferences.
+        clearLocalFiles()
+        prefs.clearAll()
+        runCatching { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken().await() }
+
+        // 5) Firebase Auth user last; after this the session is gone.
+        user.delete().await()
+
+        _accountDeletionState.value = AccountDeletionState.Done
+        onComplete(Result.success(Unit))
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        _accountDeletionState.value = AccountDeletionState.Idle
+        throw e
+      } catch (e: Exception) {
+        val msg = e.message ?: "Account deletion could not be completed. Please check your internet connection and try again."
+        _accountDeletionState.value = AccountDeletionState.Failed(msg)
+        _snackbarMessage.value = msg
+        onComplete(Result.failure(e))
       }
     }
   }
@@ -792,12 +717,6 @@ class LekhaViewModel(
     viewModelScope.launch {
       lastCashfreeOrderId = prefs.lastCashfreeOrderId.first()
     }
-    CashfreeCheckoutBridge.attach(
-      onVerifyOrder = { orderId -> verifyCashfreeOrderOnServer(orderId) },
-      onFailureOrder = { orderId, message ->
-        _cashfreeCheckoutStatus.value = CashfreeCheckoutStatus.Failed(orderId, message)
-      },
-    )
     viewModelScope.launch {
       syncRepo.observeEntitlement(currentUserId).collect { remote ->
         if (remote != null) {
@@ -808,10 +727,6 @@ class LekhaViewModel(
     syncNow(silent = true)
   }
 
-  override fun onCleared() {
-    CashfreeCheckoutBridge.detach()
-    super.onCleared()
-  }
 
   fun clearSnackbar() {
     _snackbarMessage.value = null
@@ -1069,17 +984,6 @@ class LekhaViewModel(
       prefs.setActiveBusinessId(currentUserId, id)
       recordAuditInternal(id, if (existingId == null) "CREATE_BUSINESS" else "UPDATE_BUSINESS", "Business", id, cleanName)
       syncNow(silent = true)
-      val cleanRefCode = referredByCode.trim().uppercase().take(24)
-      if (cashfreeClient.isConfigured && (refCode.isNotBlank() || cleanRefCode.isNotBlank())) {
-        cashfreeClient.registerReferral(
-          myCode = refCode,
-          referredByCode = cleanRefCode,
-        ).onSuccess { res ->
-          if (!res.ok && res.message.isNotBlank()) {
-            _snackbarMessage.value = res.message
-          }
-        }
-      }
       _snackbarMessage.value = if (existingId == null) "Business created" else "Business updated"
       onDone()
     }
@@ -1126,15 +1030,6 @@ class LekhaViewModel(
         )
       )
       syncNow(silent = true)
-      if (cashfreeClient.isConfigured && referredByCode != null && referredByCode.isNotBlank()) {
-        val cleanRef = referredByCode.trim().uppercase().take(24)
-        cashfreeClient.registerReferral(myCode = biz.referralCode.ifBlank { "KB-${biz.id.replace("-", "").take(6).uppercase()}" }, referredByCode = cleanRef)
-          .onSuccess { res ->
-            if (!res.ok && res.message.isNotBlank()) {
-              _snackbarMessage.value = res.message
-            }
-          }
-      }
       _snackbarMessage.value = "Business preferences updated"
     }
   }
@@ -1812,19 +1707,6 @@ class LekhaViewModel(
         redeemedLoyaltyPoints = effectiveRedeemedPts,
       )
       recordAuditInternal(biz.id, "CREATE_VOUCHER", voucherType.code, invId, "$invNumber (${party.name})")
-      if (cashfreeClient.isConfigured && biz.referredByCode.isNotBlank()) {
-        val totalBills = invoices.value.count { !it.invoice.deleted } + 1
-        if (totalBills >= 3) {
-          cashfreeClient.claimReferralReward(billCount = totalBills).onSuccess { res ->
-            if (res.rewarded && !res.alreadyRewarded) {
-              syncRepo.fetchEntitlement(currentUserId).getOrNull()?.let { remote ->
-                prefs.applyRemoteEntitlement(remote)
-              }
-              _snackbarMessage.value = "Referral bonus unlocked! +${res.bonusDays} days of Karobar Plus added."
-            }
-          }
-        }
-      }
       syncNow(silent = true)
       _snackbarMessage.value = "${voucherType.shortLabel} $invNumber saved"
       onCreated(invId)

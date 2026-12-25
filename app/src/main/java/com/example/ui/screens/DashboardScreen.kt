@@ -246,6 +246,7 @@ fun DashboardScreen(
                       modifier = Modifier.weight(1f),
                     )
                     val badgeLabelAndStyle: Triple<String, Color, Color>? = when {
+                      !com.example.domain.KarobarBillingConfig.PAID_PLANS_ENABLED -> null
                       isJoinedStaffDevice && staffInheritedPlanTier != null -> when (staffInheritedPlanTier) {
                         PlanTier.BUSINESS -> Triple("BUSINESS", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                         PlanTier.PLUS -> Triple("PLUS", ledgerColors.collectContainer, ledgerColors.onCollectContainer)
