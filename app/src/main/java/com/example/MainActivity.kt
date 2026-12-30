@@ -136,6 +136,7 @@ import com.example.ui.screens.RecurringBillsScreen
 import com.example.ui.screens.StaffAndAuditScreen
 import com.example.ui.screens.BusinessSetupScreen
 import com.example.ui.screens.CashBankScreen
+import com.example.ui.screens.ContactSupportScreen
 import com.example.ui.screens.CreateInvoiceScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.ExpensesScreen
@@ -185,6 +186,7 @@ const val ROUTE_INVOICE_SETTINGS = "invoice_settings"
 const val ROUTE_GST_FINDER = "gst_finder"
 const val ROUTE_CA_EXPORT = "ca_export"
 const val ROUTE_PRICING = "pricing"
+const val ROUTE_CONTACT_SUPPORT = "contact_support"
 
 private data class TopTabItem(
   val route: String,
@@ -1697,6 +1699,7 @@ private fun LekhaAuthenticatedShell(
                 settingsHelpTrigger++
                 navController.navigate(ROUTE_SETTINGS)
               },
+              onOpenContactSupport = { navController.navigate(ROUTE_CONTACT_SUPPORT) },
               onOpenPricing = if (com.example.domain.KarobarBillingConfig.PAID_PLANS_ENABLED) {
                 {
                   pricingFocusTier = com.example.domain.PlanTier.PLUS
@@ -2269,6 +2272,7 @@ private fun LekhaAuthenticatedShell(
               },
               onOpenGstFinder = { navController.navigate(ROUTE_GST_FINDER) },
               onOpenRecycleBin = { navController.navigate(ROUTE_RECYCLE_BIN) },
+              onOpenContactSupport = { navController.navigate(ROUTE_CONTACT_SUPPORT) },
               overdueAlertsEnabled = overdueAlertsEnabled,
               onToggleOverdueAlerts = { viewModel.setOverdueAlertsEnabled(it) },
               dailySummaryEnabled = dailySummaryEnabled,
@@ -2292,6 +2296,13 @@ private fun LekhaAuthenticatedShell(
                   navController.navigate(ROUTE_PRICING)
                 }
               } else null,
+            )
+          }
+
+          composable(ROUTE_CONTACT_SUPPORT) {
+            ContactSupportScreen(
+              strings = strings,
+              onBack = { navController.popBackStack() },
             )
           }
 

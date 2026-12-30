@@ -117,6 +117,7 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import com.example.domain.BusinessConfigCodec
@@ -198,6 +199,7 @@ fun SettingsScreen(
   onOpenPricing: (() -> Unit)? = null,
   onDeleteAccount: ((onResult: (Result<Unit>) -> Unit) -> Unit)? = null,
   accountDeletionInProgress: Boolean = false,
+  onOpenContactSupport: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
@@ -499,6 +501,14 @@ fun SettingsScreen(
           subtitle = strings.helpChecklistSubtitle,
           onClick = { showHelpDialog = true },
           showDivider = true,
+        )
+        com.example.ui.components.ActionTileRow(
+          icon = Icons.Outlined.SupportAgent,
+          title = strings.support.entryTitle,
+          subtitle = strings.support.entrySubtitle,
+          onClick = onOpenContactSupport,
+          showDivider = true,
+          modifier = Modifier.testTag("settings_contact_support"),
         )
         com.example.ui.components.ActionTileRow(
           icon = Icons.Filled.Percent,
@@ -1676,6 +1686,17 @@ fun SettingsScreen(
         }
       },
       confirmButton = { TextButton(onClick = { showHelpDialog = false }) { Text("Got It") } },
+      dismissButton = {
+        TextButton(
+          onClick = {
+            showHelpDialog = false
+            onOpenContactSupport()
+          },
+          modifier = Modifier.testTag("help_dialog_contact_support_btn"),
+        ) {
+          Text(strings.support.helpDialogSupportAction)
+        }
+      },
     )
   }
 

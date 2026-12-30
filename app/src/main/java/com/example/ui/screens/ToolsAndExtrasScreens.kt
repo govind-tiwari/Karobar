@@ -116,6 +116,7 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.outlined.SupportAgent
 import com.example.domain.StaffRole
 
 @Composable
@@ -146,6 +147,7 @@ fun ToolsHubScreen(
   onOpenHelp: () -> Unit = onOpenSettings,
   onOpenPricing: (() -> Unit)? = null,
   currentPlanBadge: String = "",
+  onOpenContactSupport: () -> Unit = {},
 ) {
   val sections =
     buildList<Pair<String, List<ToolEntry>>> {
@@ -193,6 +195,7 @@ fun ToolsHubScreen(
             add(ToolEntry("${strings.recycleBin} ($deletedCount)", strings.recycleBinSubtitle, Icons.Filled.RestoreFromTrash, onOpenRecycleBin))
           }
           add(ToolEntry(strings.helpAndFaqLabel, strings.helpChecklistSubtitle, Icons.AutoMirrored.Filled.HelpOutline, onOpenHelp))
+          add(ToolEntry(strings.support.entryTitle, strings.support.entrySubtitle, Icons.Outlined.SupportAgent, onOpenContactSupport))
           add(ToolEntry(strings.settingsTitle, "Themes, Signature, PIN Lock, FY Close, JSON Restore", Icons.Filled.Settings, onOpenSettings))
         }
       )
