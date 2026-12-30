@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -54,6 +58,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,15 +106,21 @@ import com.example.domain.StarterProductTemplate
 import com.example.pdf.BarcodeLabelGenerator
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
+import com.example.ui.components.BackToTopButton
+import com.example.ui.components.BottomSearchAndFilterDock
 import com.example.ui.components.CropPreset
 import com.example.ui.components.DualFloatingActionBar
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizFilterChip
-import com.example.ui.components.FlobizSearchBar
 import com.example.ui.components.FlobizSectionCard
+import com.example.ui.components.FullRowToggleItem
 import com.example.ui.components.ImageCropperDialog
+import com.example.ui.components.KarobarBottomSheetDialog
 import com.example.ui.components.PartyAvatarBadge
 import com.example.ui.components.StatusPill
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
 import java.io.File
@@ -302,13 +313,20 @@ fun ItemsScreen(
       }
     }
 
+  val listState = rememberLazyListState()
+  val activeFilterCount =
+    (if (filter != "ALL") 1 else 0) +
+      (if (categoryFilter != "ALL") 1 else 0) +
+      (if (sortOrder != "NAME_ASC") 1 else 0)
+
   Box(modifier = Modifier.fillMaxSize()) {
   LazyColumn(
+    state = listState,
     modifier = Modifier.fillMaxSize(),
     contentPadding =
       PaddingValues(
         top = contentPadding.calculateTopPadding() + 12.dp,
-        bottom = contentPadding.calculateBottomPadding() + 112.dp,
+        bottom = contentPadding.calculateBottomPadding() + 168.dp,
         start = 16.dp,
         end = 16.dp,
       ),
@@ -378,40 +396,11 @@ fun ItemsScreen(
           }
         }
 
-        FlobizSearchBar(
-          query = query,
-          onQueryChange = { query = it },
-          placeholder = strings.searchItemsHint,
-          trailingIcon = {
-            IconButton(onClick = { showSearchBarcode = true }) {
-              Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan Barcode")
-            }
-          },
-          modifier = Modifier.testTag("search_items_input"),
-        )
-
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          listOf(
-            "ALL" to strings.allLabel,
-            "LOW_STOCK" to strings.lowStockLabel,
-            "PRODUCT" to strings.productsLabel,
-            "SERVICE" to strings.servicesLabel,
-            "EXPIRING" to "Expiring Soon",
-          ).forEach { (key, label) ->
-            FlobizFilterChip(
-              selected = filter == key,
-              onClick = { filter = key },
-              label = label,
-            )
-          }
-          FlobizFilterChip(
-            selected = categoryFilter != "ALL" || sortOrder != "NAME_ASC",
-            onClick = { showSortSheet = true },
-            label = "Category & Sort",
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(15.dp)) },
+        if (activeFilterCount > 0) {
+          Text(
+            "$activeFilterCount filter(s) active • ${filtered.size} shown",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
           )
         }
       }
@@ -593,25 +582,57 @@ fun ItemsScreen(
     }
   }
 
-  DualFloatingActionBar(
-    secondaryLabel = if (bulkMode) "Exit Bulk (${selectedBulkIds.size})" else "Bulk Action",
-    secondaryIcon = Icons.Filled.Checklist,
-    onSecondaryClick = {
-      bulkMode = !bulkMode
-      if (!bulkMode) selectedBulkIds.clear()
-    },
-    primaryLabel = strings.addItem,
-    primaryIcon = Icons.Filled.Add,
-    onPrimaryClick = {
-      editingItem = null
-      showEditor = true
-    },
-    secondaryTestTag = "toggle_bulk_items_btn",
-    primaryTestTag = "add_item_fab",
-    modifier = Modifier
-      .align(Alignment.BottomCenter)
-      .padding(bottom = contentPadding.calculateBottomPadding() + 12.dp),
-  )
+  Column(
+    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Box(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+      BackToTopButton(
+        listState = listState,
+        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp, bottom = 6.dp),
+      )
+    }
+    DualFloatingActionBar(
+      secondaryLabel = if (bulkMode) "Exit Bulk (${selectedBulkIds.size})" else "Bulk Action",
+      secondaryIcon = Icons.Filled.Checklist,
+      onSecondaryClick = {
+        bulkMode = !bulkMode
+        if (!bulkMode) selectedBulkIds.clear()
+      },
+      primaryLabel = strings.addItem,
+      primaryIcon = Icons.Filled.Add,
+      onPrimaryClick = {
+        editingItem = null
+        showEditor = true
+      },
+      secondaryTestTag = "toggle_bulk_items_btn",
+      primaryTestTag = "add_item_fab",
+      modifier = Modifier.padding(bottom = 8.dp),
+    )
+    BottomSearchAndFilterDock(
+      query = query,
+      onQueryChange = { query = it },
+      placeholder = strings.searchItemsHint,
+      searchTestTag = "search_items_input",
+      trailingIcon = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          if (query.isNotBlank()) {
+            IconButton(onClick = { query = "" }, modifier = Modifier.testTag("clear_items_search_btn")) {
+              Icon(Icons.Filled.Close, contentDescription = "Clear search")
+            }
+          }
+          IconButton(onClick = { showSearchBarcode = true }) {
+            Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan Barcode")
+          }
+        }
+      },
+      activeFilterCount = activeFilterCount,
+      onFilterClick = { showSortSheet = true },
+      filterTestTag = "items_filter_btn",
+      filterContentDescription = "Filter and sort items",
+      bottomPadding = contentPadding.calculateBottomPadding(),
+    )
+  }
   }
 
   if (showStarterLibrarySheet && onImportStarterTemplates != null) {
@@ -665,13 +686,33 @@ fun ItemsScreen(
   }
 
   if (showSortSheet) {
-    ModalBottomSheet(
+    KarobarBottomSheetDialog(
+      title = "Filter & Sort Items",
       onDismissRequest = { showSortSheet = false },
-      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
-      Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Category & Sort Items", style = MaterialTheme.typography.titleLarge)
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text("Stock & Item Type", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          listOf(
+            "ALL" to strings.allLabel,
+            "LOW_STOCK" to strings.lowStockLabel,
+            "PRODUCT" to strings.productsLabel,
+            "SERVICE" to strings.servicesLabel,
+            "EXPIRING" to "Expiring Soon",
+          ).forEach { (key, label) ->
+            FlobizFilterChip(
+              selected = filter == key,
+              onClick = { filter = key },
+              label = label,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
         if (itemCategories.isNotEmpty()) {
+          Text("Category", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FlobizFilterChip(selected = categoryFilter == "ALL", onClick = { categoryFilter = "ALL" }, label = "All Categories")
             itemCategories.forEach { cat ->
@@ -679,6 +720,7 @@ fun ItemsScreen(
             }
           }
         }
+        Text("Sort Order", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           listOf(
             "NAME_ASC" to "Name (A to Z)",
@@ -693,7 +735,21 @@ fun ItemsScreen(
             )
           }
         }
-        Spacer(modifier = Modifier.height(14.dp))
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+          onClick = {
+            filter = "ALL"
+            categoryFilter = "ALL"
+            sortOrder = "NAME_ASC"
+            showSortSheet = false
+          },
+          modifier = Modifier.weight(1f),
+        ) { Text("Reset") }
+        Button(
+          onClick = { showSortSheet = false },
+          modifier = Modifier.weight(1f),
+        ) { Text("Apply (${filtered.size})") }
       }
     }
   }
@@ -701,36 +757,46 @@ fun ItemsScreen(
   quickAdjustTarget?.let { target ->
     var deltaQty by remember { mutableStateOf("1") }
     var isAdd by remember { mutableStateOf(true) }
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = "Adjust Stock • ${target.name}",
       onDismissRequest = { quickAdjustTarget = null },
-      title = { Text("Adjust Stock • ${target.name}") },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FlobizFilterChip(selected = isAdd, onClick = { isAdd = true }, label = "Add (+)")
-            FlobizFilterChip(selected = !isAdd, onClick = { isAdd = false }, label = "Reduce (-)")
-          }
-          OutlinedTextField(
-            value = deltaQty,
-            onValueChange = { deltaQty = it },
-            label = { Text("Quantity (${target.unit})") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
-        }
-      },
-      confirmButton = {
-        Button(onClick = {
+    ) {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlobizFilterChip(selected = isAdd, onClick = { isAdd = true }, label = "Add (+)")
+        FlobizFilterChip(selected = !isAdd, onClick = { isAdd = false }, label = "Reduce (-)")
+      }
+      OutlinedTextField(
+        value = deltaQty,
+        onValueChange = { deltaQty = it },
+        label = { Text("Quantity (${target.unit})") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
           val qtyMilli = GstCalculator.parseQtyToMilli(deltaQty)
           if (qtyMilli > 0L) {
             onAdjustStock(target, if (isAdd) qtyMilli else -qtyMilli)
             quickAdjustTarget = null
           }
-        }) { Text("Apply") }
-      },
-      dismissButton = { TextButton(onClick = { quickAdjustTarget = null }) { Text("Cancel") } },
-    )
+        }),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+          onClick = { quickAdjustTarget = null },
+          modifier = Modifier.weight(1f),
+        ) { Text("Cancel") }
+        Button(
+          onClick = {
+            val qtyMilli = GstCalculator.parseQtyToMilli(deltaQty)
+            if (qtyMilli > 0L) {
+              onAdjustStock(target, if (isAdd) qtyMilli else -qtyMilli)
+              quickAdjustTarget = null
+            }
+          },
+          modifier = Modifier.weight(1f),
+        ) { Text("Apply") }
+      }
+    }
   }
 
   if (showEditor) {
@@ -1189,10 +1255,14 @@ fun ItemEditorBottomSheet(
   ) -> Unit)? = null,
 ) {
   val context = LocalContext.current
+  val focusManager = LocalFocusManager.current
+  val nextFocusActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) })
+  val doneFocusActions = KeyboardActions(onDone = { focusManager.clearFocus() })
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var showCreateCatDialog by remember { mutableStateOf(false) }
   var showDiscardConfirm by remember { mutableStateOf(false) }
+  var showDeleteConfirm by remember { mutableStateOf(false) }
   var showExpiryPicker by remember { mutableStateOf(false) }
   var nameError by remember { mutableStateOf<String?>(null) }
 
@@ -1318,21 +1388,10 @@ fun ItemEditorBottomSheet(
           .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          if (existing == null) "Add Item" else "Edit Item",
-          style = MaterialTheme.typography.headlineSmall,
-        )
-        if (onDelete != null) {
-          IconButton(onClick = onDelete) {
-            Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Item")
-          }
-        }
-      }
+      Text(
+        if (existing == null) "Add Item" else "Edit Item",
+        style = MaterialTheme.typography.headlineSmall,
+      )
 
       // Item Photo Picker (Zero-Permission Photo Picker + Coil)
       Row(
@@ -1376,6 +1435,8 @@ fun ItemEditorBottomSheet(
         isError = nameError != null,
         supportingText = nameError?.let { err -> { Text(err) } },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        keyboardActions = nextFocusActions,
         modifier = Modifier.fillMaxWidth().testTag("item_name_input"),
       )
 
@@ -1402,6 +1463,8 @@ fun ItemEditorBottomSheet(
             }
           },
           singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           modifier = Modifier.weight(1f),
         )
         OutlinedTextField(
@@ -1409,6 +1472,8 @@ fun ItemEditorBottomSheet(
           onValueChange = { unit = it.uppercase().take(10) },
           label = { Text("Unit (PCS/KG)") },
           singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           modifier = Modifier.weight(1f),
         )
       }
@@ -1428,13 +1493,16 @@ fun ItemEditorBottomSheet(
           onValueChange = { altUnit = it.uppercase().take(10) },
           label = { Text("Alt Unit (e.g. BOX)") },
           singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           modifier = Modifier.weight(1f).testTag("item_alt_unit_input"),
         )
         OutlinedTextField(
           value = altConvText,
           onValueChange = { altConvText = it },
           label = { Text("1 Alt = ? $unit") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f).testTag("item_alt_conv_input"),
         )
@@ -1445,7 +1513,8 @@ fun ItemEditorBottomSheet(
           value = saleRupees,
           onValueChange = { saleRupees = it },
           label = { Text("Sale Price (₹) *") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f).testTag("item_sale_price_input"),
         )
@@ -1453,7 +1522,8 @@ fun ItemEditorBottomSheet(
           value = purchaseRupees,
           onValueChange = { purchaseRupees = it },
           label = { Text("Purchase Price (₹)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -1464,7 +1534,8 @@ fun ItemEditorBottomSheet(
           value = mrpRupees,
           onValueChange = { mrpRupees = it },
           label = { Text("MRP (₹)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -1472,7 +1543,8 @@ fun ItemEditorBottomSheet(
           value = wholesaleRupees,
           onValueChange = { wholesaleRupees = it },
           label = { Text("Wholesale ₹") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -1480,7 +1552,8 @@ fun ItemEditorBottomSheet(
           value = wholesaleMinText,
           onValueChange = { wholesaleMinText = it },
           label = { Text("Min Qty") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(0.8f),
         )
@@ -1500,38 +1573,17 @@ fun ItemEditorBottomSheet(
         }
       }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          "Sale Price is GST Inclusive",
-          style = MaterialTheme.typography.bodyMedium,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        Switch(checked = taxInclusive, onCheckedChange = { taxInclusive = it })
-      }
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          "Purchase Price is GST Inclusive",
-          style = MaterialTheme.typography.bodyMedium,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        Switch(
-          checked = purchaseTaxInclusive,
-          onCheckedChange = { purchaseTaxInclusive = it },
-          modifier = Modifier.testTag("purchase_tax_inclusive_switch"),
-        )
-      }
+      FullRowToggleItem(
+        label = "Sale Price is GST Inclusive",
+        checked = taxInclusive,
+        onCheckedChange = { taxInclusive = it },
+      )
+      FullRowToggleItem(
+        label = "Purchase Price is GST Inclusive",
+        checked = purchaseTaxInclusive,
+        onCheckedChange = { purchaseTaxInclusive = it },
+        modifier = Modifier.testTag("purchase_tax_inclusive_switch"),
+      )
 
       if (itemType == "PRODUCT") {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1539,7 +1591,8 @@ fun ItemEditorBottomSheet(
             value = stockText,
             onValueChange = { stockText = it },
             label = { Text("Opening / Current Stock") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+            keyboardActions = nextFocusActions,
             singleLine = true,
             modifier = Modifier.weight(1f),
           )
@@ -1547,7 +1600,8 @@ fun ItemEditorBottomSheet(
             value = alertText,
             onValueChange = { alertText = it },
             label = { Text("Low Stock Alert") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+            keyboardActions = nextFocusActions,
             singleLine = true,
             modifier = Modifier.weight(1f),
           )
@@ -1559,6 +1613,8 @@ fun ItemEditorBottomSheet(
           value = sku,
           onValueChange = { sku = it.take(40) },
           label = { Text("SKU") },
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -1571,6 +1627,8 @@ fun ItemEditorBottomSheet(
               Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan")
             }
           },
+          keyboardOptions = KeyboardOptions(imeAction = if (itemType == "PRODUCT") ImeAction.Next else ImeAction.Done),
+          keyboardActions = if (itemType == "PRODUCT") nextFocusActions else doneFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1.2f),
         )
@@ -1582,6 +1640,8 @@ fun ItemEditorBottomSheet(
             value = batchNo,
             onValueChange = { batchNo = it.take(24) },
             label = { Text("Batch No.") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = nextFocusActions,
             singleLine = true,
             modifier = Modifier.weight(1f),
           )
@@ -1589,7 +1649,8 @@ fun ItemEditorBottomSheet(
             value = cessText,
             onValueChange = { cessText = it },
             label = { Text("Cess %") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = doneFocusActions,
             singleLine = true,
             modifier = Modifier.weight(0.8f),
           )
@@ -1611,14 +1672,11 @@ fun ItemEditorBottomSheet(
             TextButton(onClick = { expiryMs = null }) { Text("Clear") }
           }
         }
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text("Track Serial / IMEI Numbers", style = MaterialTheme.typography.bodyMedium)
-          Switch(checked = serialTracking, onCheckedChange = { serialTracking = it })
-        }
+        FullRowToggleItem(
+          label = "Track Serial / IMEI Numbers",
+          checked = serialTracking,
+          onCheckedChange = { serialTracking = it },
+        )
       }
 
       val itemCats = categories.filter { it.categoryType == "ITEM" }
@@ -1805,6 +1863,19 @@ fun ItemEditorBottomSheet(
       ) {
         Text("Cancel")
       }
+      if (onDelete != null) {
+        Spacer(modifier = Modifier.height(12.dp))
+        HorizontalDivider()
+        TextButton(
+          onClick = { showDeleteConfirm = true },
+          colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Filled.DeleteOutline, contentDescription = null)
+          Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+          Text("Delete Item")
+        }
+      }
       Spacer(modifier = Modifier.height(16.dp))
     }
   }
@@ -1825,18 +1896,59 @@ fun ItemEditorBottomSheet(
     ) { DatePicker(state = state) }
   }
 
+  if (showDeleteConfirm && onDelete != null) {
+    KarobarBottomSheetDialog(
+      title = "Delete Item?",
+      onDismissRequest = { showDeleteConfirm = false },
+    ) {
+      Text(
+        "Remove \"${existing?.name ?: "this item"}\" from active catalogue? Past invoices remain unchanged.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      OutlinedButton(
+        onClick = { showDeleteConfirm = false },
+        modifier = Modifier.fillMaxWidth(),
+      ) { Text(strings.cancelLabel) }
+      Button(
+        onClick = {
+          showDeleteConfirm = false
+          onDelete()
+        },
+        colors = ButtonDefaults.buttonColors(
+          containerColor = MaterialTheme.colorScheme.error,
+          contentColor = MaterialTheme.colorScheme.onError,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+      ) { Text(strings.deleteLabel) }
+    }
+  }
+
   if (showDiscardConfirm) {
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = "Discard unsaved item changes?",
       onDismissRequest = { showDiscardConfirm = false },
-      title = { Text("Discard unsaved item changes?") },
-      text = { Text("You have unsaved edits in this item form.") },
-      confirmButton = {
-        TextButton(onClick = { showDiscardConfirm = false; onDismiss() }) { Text("Discard") }
-      },
-      dismissButton = {
-        TextButton(onClick = { showDiscardConfirm = false }) { Text("Keep Editing") }
-      },
-    )
+    ) {
+      Text(
+        "You have unsaved edits in this item form.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+          onClick = { showDiscardConfirm = false },
+          modifier = Modifier.weight(1f),
+        ) { Text("Keep Editing") }
+        Button(
+          onClick = { showDiscardConfirm = false; onDismiss() },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+          ),
+          modifier = Modifier.weight(1f),
+        ) { Text("Discard") }
+      }
+    }
   }
 
   if (showHsnDialog) {
@@ -1890,19 +2002,29 @@ fun ItemEditorBottomSheet(
 
   if (showCreateCatDialog && onCreateCategory != null) {
     var catName by remember { mutableStateOf("") }
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = "Create Item Category",
       onDismissRequest = { showCreateCatDialog = false },
-      title = { Text("Create Item Category") },
-      text = {
-        OutlinedTextField(
-          value = catName,
-          onValueChange = { catName = it },
-          label = { Text("Category Name *") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("item_category_name_input"),
-        )
-      },
-      confirmButton = {
+    ) {
+      OutlinedTextField(
+        value = catName,
+        onValueChange = { catName = it },
+        label = { Text("Category Name *") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+          if (catName.isNotBlank()) {
+            onCreateCategory(catName.trim())
+            showCreateCatDialog = false
+          }
+        }),
+        modifier = Modifier.fillMaxWidth().testTag("item_category_name_input"),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+          onClick = { showCreateCatDialog = false },
+          modifier = Modifier.weight(1f),
+        ) { Text(strings.cancelLabel) }
         Button(
           onClick = {
             if (catName.isNotBlank()) {
@@ -1910,12 +2032,9 @@ fun ItemEditorBottomSheet(
               showCreateCatDialog = false
             }
           },
-          modifier = Modifier.testTag("confirm_create_item_category"),
+          modifier = Modifier.weight(1f).testTag("confirm_create_item_category"),
         ) { Text(strings.saveLabel) }
-      },
-      dismissButton = {
-        TextButton(onClick = { showCreateCatDialog = false }) { Text(strings.cancelLabel) }
-      },
-    )
+      }
+    }
   }
 }

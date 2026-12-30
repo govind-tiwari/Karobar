@@ -102,8 +102,12 @@ import com.example.pdf.InvoiceRenderOptions
 import com.example.pdf.QrAndBarcodeHelper
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
+import com.example.ui.components.FullRowToggleItem
 import com.example.ui.components.InvoicePdfViewerDialog
 import com.example.ui.components.InvoiceStatusPill
+import com.example.ui.components.KarobarBottomSheetDialog
+import com.example.ui.components.PayMorphButton
+import com.example.ui.components.PayMorphState
 import com.example.ui.components.StatusPill
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material3.ButtonDefaults
@@ -178,6 +182,13 @@ fun InvoiceDetailScreen(
   var showCancelDialog by remember { mutableStateOf(false) }
   var showDeleteDialog by remember { mutableStateOf(false) }
   var showPaymentSheet by remember { mutableStateOf(false) }
+  var payMorphState by remember(inv.id) { mutableStateOf(PayMorphState.IDLE) }
+  LaunchedEffect(payMorphState) {
+    if (payMorphState == PayMorphState.DONE) {
+      kotlinx.coroutines.delay(1400L)
+      payMorphState = PayMorphState.IDLE
+    }
+  }
   var showThemePicker by remember { mutableStateOf(false) }
   val resolvedCustom = remember(business, inv, invoiceRenderOptions) {
     InvoicePdfGenerator.resolveCustomization(business, inv, invoiceRenderOptions)
@@ -410,17 +421,15 @@ fun InvoiceDetailScreen(
             val actionPad = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
             val hasBalanceDue = balanceDue > 0L && inv.status != "CANCELLED" && party != null
 
-            if (hasBalanceDue) {
-              Button(
+            if (hasBalanceDue || payMorphState == PayMorphState.DONE) {
+              PayMorphButton(
+                label = "Receive Payment",
+                doneLabel = "Payment Recorded!",
+                state = payMorphState,
                 onClick = { showPaymentSheet = true },
-                shape = KarobarShapes.Card,
-                contentPadding = actionPad,
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("record_invoice_payment_btn"),
-              ) {
-                Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                Text("Receive Payment", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-              }
+                testTag = "record_invoice_payment_btn",
+                modifier = Modifier.fillMaxWidth(),
+              )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -942,30 +951,45 @@ fun InvoiceDetailScreen(
       onSave = { invoiceId, direction, mode, amountPaise, refNo, notes ->
         onRecordPayment(party, invoiceId, direction, mode, amountPaise, refNo, notes)
         showPaymentSheet = false
+        payMorphState = PayMorphState.DONE
       },
       onSaveExtended = if (onRecordPaymentFull != null) {
         { invoiceId, direction, mode, amountPaise, refNo, notes, accId, chqStatus, chqDateMs, bName ->
           onRecordPaymentFull(party, invoiceId, direction, mode, amountPaise, refNo, notes, accId, chqStatus, chqDateMs, bName)
           showPaymentSheet = false
+          payMorphState = PayMorphState.DONE
         }
       } else null,
     )
   }
 
   if (showDeleteDialog) {
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = "Move ${inv.invoiceNumber} to Recycle Bin?",
       onDismissRequest = { showDeleteDialog = false },
-      title = { Text("Move ${inv.invoiceNumber} to Recycle Bin?") },
-      text = { Text("Stock will be restored and the voucher can be recovered anytime from Tools -> Recycle Bin.") },
-      confirmButton = {
-        TextButton(onClick = {
+    ) {
+      Text(
+        "Stock will be restored and the voucher can be recovered anytime from Tools -> Recycle Bin.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      OutlinedButton(
+        onClick = { showDeleteDialog = false },
+        modifier = Modifier.fillMaxWidth(),
+      ) { Text("Cancel") }
+      Button(
+        onClick = {
           showDeleteDialog = false
           onMoveToRecycleBin(inv.id)
           onBack()
-        }) { Text("Move to Bin") }
-      },
-      dismissButton = { TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") } },
-    )
+        },
+        colors = ButtonDefaults.buttonColors(
+          containerColor = MaterialTheme.colorScheme.error,
+          contentColor = MaterialTheme.colorScheme.onError,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+      ) { Text("Move to Bin") }
+    }
   }
 
   if (showShareConfigSheet) {
@@ -992,14 +1016,11 @@ fun InvoiceDetailScreen(
           Triple("Include Custom Header", renderOptHeader) { v: Boolean -> renderOptHeader = v },
           Triple("Include Custom Footer", renderOptFooter) { v: Boolean -> renderOptFooter = v },
         ).forEach { (label, checked, onChange) ->
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Switch(checked = checked, onCheckedChange = onChange)
-          }
+          FullRowToggleItem(
+            label = label,
+            checked = checked,
+            onCheckedChange = onChange,
+          )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
           OutlinedButton(

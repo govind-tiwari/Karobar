@@ -83,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import com.example.ui.theme.swipeDownToDismiss
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -374,8 +375,22 @@ fun ZoomableInvoicePreviewDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
-    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0F172A)) {
+    Surface(
+      modifier = Modifier
+        .fillMaxSize()
+        .swipeDownToDismiss(enabled = zoom <= 1.05f, onDismiss = onDismiss),
+      color = Color(0xFF0F172A),
+    ) {
       Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+        Box(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+          Box(
+            modifier = Modifier
+              .width(36.dp)
+              .height(4.dp)
+              .clip(RoundedCornerShape(2.dp))
+              .background(Color.White.copy(alpha = 0.45f)),
+          )
+        }
         TopAppBar(
           title = { Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) },
           navigationIcon = {
@@ -534,6 +549,21 @@ fun InvoicePdfViewerDialog(
     containerColor = MaterialTheme.colorScheme.background,
   ) {
     Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().imePadding()) {
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(MaterialTheme.colorScheme.surface)
+          .padding(top = 8.dp, bottom = 2.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Box(
+          modifier = Modifier
+            .width(36.dp)
+            .height(4.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+        )
+      }
       TopAppBar(
         windowInsets = WindowInsets(0),
         title = {
@@ -610,6 +640,15 @@ fun InvoicePdfViewerDialog(
           verticalArrangement = Arrangement.spacedBy(12.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+          if (pages.isEmpty()) {
+            item {
+              KarobarSkeletonList(
+                count = 2,
+                cardHeight = 220.dp,
+                modifier = Modifier.widthIn(max = 760.dp).padding(horizontal = 12.dp, vertical = 12.dp),
+              )
+            }
+          }
           itemsIndexed(pages) { idx, pageBmp ->
             Column(
               modifier = Modifier

@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,17 +24,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,11 +64,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.ImeAction
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,8 +92,15 @@ import com.example.domain.IndianStates
 import com.example.ui.AppStrings
 import com.example.ui.SyncUiState
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.ui.theme.KarobarHaptics
 import com.example.ui.theme.KarobarShapes
+import com.example.ui.theme.KarobarSpacing
 import com.example.ui.theme.LocalLedgerColors
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.ReducedMotionAnimatedVisibility
+import com.example.ui.theme.pressScaleFeedback
+import com.example.ui.theme.springSheetEntrance
 
 @Composable
 fun LedgerAmountText(
@@ -524,21 +546,39 @@ fun EmptyLedgerCard(
   actionLabel: String? = null,
   onAction: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
+  icon: ImageVector = Icons.Filled.Inbox,
 ) {
+  val haptic = LocalHapticFeedback.current
+  val interactionSource = remember { MutableInteractionSource() }
   FlobizSectionCard(
     cornerRadius = 12.dp,
     modifier = modifier.fillMaxWidth(),
   ) {
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
-      modifier = Modifier.fillMaxWidth().padding(24.dp),
+      modifier = Modifier.fillMaxWidth().padding(KarobarSpacing.xl),
     ) {
+      Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+        shape = CircleShape,
+        modifier = Modifier.size(48.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(24.dp),
+          )
+        }
+      }
+      Spacer(modifier = Modifier.height(KarobarSpacing.md))
       Text(
         text = title,
         style = MaterialTheme.typography.titleMedium,
         textAlign = TextAlign.Center,
       )
-      Spacer(modifier = Modifier.height(6.dp))
+      Spacer(modifier = Modifier.height(KarobarSpacing.xs))
       Text(
         text = subtitle,
         style = MaterialTheme.typography.bodyMedium,
@@ -546,8 +586,16 @@ fun EmptyLedgerCard(
         textAlign = TextAlign.Center,
       )
       if (actionLabel != null && onAction != null) {
-        Spacer(modifier = Modifier.height(14.dp))
-        OutlinedButton(onClick = onAction, shape = RoundedCornerShape(8.dp)) {
+        Spacer(modifier = Modifier.height(KarobarSpacing.lg))
+        Button(
+          onClick = {
+            KarobarHaptics.tap(haptic)
+            onAction()
+          },
+          shape = KarobarShapes.Control,
+          interactionSource = interactionSource,
+          modifier = Modifier.defaultMinSize(minHeight = 48.dp).pressScaleFeedback(interactionSource),
+        ) {
           Text(actionLabel)
         }
       }
@@ -578,27 +626,12 @@ fun IndianStatePicker(
   if (showSheet) {
     ModalBottomSheet(
       onDismissRequest = { showSheet = false },
-      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+      shape = KarobarShapes.Sheet,
     ) {
       Column(
         modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp),
       ) {
         Text("Select State / UT (Place of Supply)", style = MaterialTheme.typography.titleLarge)
-        Spacer(modifier = Modifier.height(10.dp))
-        OutlinedTextField(
-          value = searchQuery,
-          onValueChange = { searchQuery = it },
-          placeholder = { Text("Search state or GST code (e.g. 27)") },
-          trailingIcon = {
-            if (searchQuery.isNotBlank()) {
-              IconButton(onClick = { searchQuery = "" }) {
-                Icon(Icons.Filled.Close, contentDescription = "Clear search")
-              }
-            }
-          },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
         Spacer(modifier = Modifier.height(8.dp))
         val filtered =
           remember(searchQuery) {
@@ -606,7 +639,7 @@ fun IndianStatePicker(
             if (q.isEmpty()) IndianStates.all
             else IndianStates.all.filter { it.name.lowercase().contains(q) || it.code.contains(q) }
           }
-        LazyColumn(modifier = Modifier.height(340.dp)) {
+        LazyColumn(modifier = Modifier.height(300.dp)) {
           items(filtered, key = { it.code }) { state ->
             Row(
               modifier = Modifier
@@ -618,6 +651,7 @@ fun IndianStatePicker(
                 }
                 .padding(vertical = 12.dp, horizontal = 8.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
               Text(state.name, style = MaterialTheme.typography.bodyLarge)
               Text(
@@ -628,7 +662,20 @@ fun IndianStatePicker(
             }
           }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+        FlobizSearchBar(
+          query = searchQuery,
+          onQueryChange = { searchQuery = it },
+          placeholder = "Search state or GST code (e.g. 27)",
+          trailingIcon = {
+            if (searchQuery.isNotBlank()) {
+              IconButton(onClick = { searchQuery = "" }) {
+                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+              }
+            }
+          },
+          modifier = Modifier.padding(bottom = 16.dp),
+        )
       }
     }
   }
@@ -687,3 +734,246 @@ fun PermissionDeniedRecoveryCard(
     }
   }
 }
+
+/**
+ * Reusable bottom-anchored search bar + optional filter sheet button that sits in the thumb zone
+ * and lifts cleanly above the soft keyboard (`imePadding`).
+ */
+@Composable
+fun BottomSearchAndFilterDock(
+  query: String,
+  onQueryChange: (String) -> Unit,
+  placeholder: String,
+  searchTestTag: String,
+  modifier: Modifier = Modifier,
+  clearTestTag: String = "",
+  trailingIcon: (@Composable () -> Unit)? = null,
+  activeFilterCount: Int = 0,
+  onFilterClick: (() -> Unit)? = null,
+  filterTestTag: String = "",
+  filterContentDescription: String = "Filters",
+  bottomPadding: Dp = 0.dp,
+  aboveRowContent: (@Composable () -> Unit)? = null,
+) {
+  val ledgerColors = LocalLedgerColors.current
+  Surface(
+    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+    tonalElevation = 4.dp,
+    shadowElevation = 8.dp,
+    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+    border = BorderStroke(1.dp, ledgerColors.cardBorder),
+    modifier = modifier.fillMaxWidth().imePadding(),
+  ) {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Column(
+      modifier = Modifier
+        .widthIn(max = 720.dp)
+        .fillMaxWidth()
+        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp + bottomPadding),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (aboveRowContent != null) {
+        aboveRowContent()
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = query,
+          onValueChange = onQueryChange,
+          placeholder = {
+            Text(
+              placeholder,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          leadingIcon = {
+            Icon(
+              Icons.Filled.Search,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          },
+          trailingIcon = trailingIcon ?: if (query.isNotBlank()) {
+            {
+              IconButton(
+                onClick = { onQueryChange("") },
+                modifier = if (clearTestTag.isNotBlank()) Modifier.testTag(clearTestTag) else Modifier,
+              ) {
+                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+              }
+            }
+          } else null,
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+          keyboardActions = KeyboardActions(onSearch = { /* live filter already updated */ }),
+          shape = KarobarShapes.Control,
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.background,
+            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = ledgerColors.cardBorder,
+          ),
+          modifier = Modifier.weight(1f).testTag(searchTestTag),
+        )
+        if (onFilterClick != null) {
+          Surface(
+            color = if (activeFilterCount > 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            shape = KarobarShapes.Control,
+            border = BorderStroke(
+              1.dp,
+              if (activeFilterCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else ledgerColors.cardBorder,
+            ),
+            modifier = Modifier
+              .defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
+              .minimumInteractiveComponentSize()
+              .clip(KarobarShapes.Control)
+              .clickable(onClick = onFilterClick)
+              .then(if (filterTestTag.isNotBlank()) Modifier.testTag(filterTestTag) else Modifier),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+              BadgedBox(
+                badge = {
+                  if (activeFilterCount > 0) {
+                    Badge { Text(activeFilterCount.toString()) }
+                  }
+                },
+              ) {
+                Icon(
+                  Icons.Filled.FilterList,
+                  contentDescription = filterContentDescription,
+                  tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+    }
+  }
+}
+
+/**
+ * Compact floating button that appears when scrolled down past [threshold] items so users never
+ * have to scroll endlessly back up to the top of a ledger or catalog.
+ */
+@Composable
+fun BackToTopButton(
+  listState: LazyListState,
+  modifier: Modifier = Modifier,
+  threshold: Int = 3,
+  testTag: String = "back_to_top_btn",
+) {
+  val scope = rememberCoroutineScope()
+  val reducedMotion = LocalReducedMotion.current
+  val haptic = LocalHapticFeedback.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val showButton by remember(listState, threshold) {
+    derivedStateOf { listState.firstVisibleItemIndex >= threshold }
+  }
+  ReducedMotionAnimatedVisibility(visible = showButton, modifier = modifier) {
+    Surface(
+      onClick = {
+        KarobarHaptics.tap(haptic)
+        scope.launch {
+          if (reducedMotion) listState.scrollToItem(0)
+          else listState.animateScrollToItem(0)
+        }
+      },
+      color = MaterialTheme.colorScheme.secondaryContainer,
+      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+      shape = KarobarShapes.Pill,
+      shadowElevation = 4.dp,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      interactionSource = interactionSource,
+      modifier = Modifier
+        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+        .pressScaleFeedback(interactionSource)
+        .testTag(testTag),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      ) {
+        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Back to top", modifier = Modifier.size(18.dp))
+        Text("Top", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+      }
+    }
+  }
+}
+
+/**
+ * Bottom sheet replacement for centered AlertDialogs so confirmations and quick actions open
+ * comfortably within thumb reach and support swipe-down dismissal.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KarobarBottomSheetDialog(
+  title: String,
+  onDismissRequest: () -> Unit,
+  modifier: Modifier = Modifier,
+  skipPartiallyExpanded: Boolean = true,
+  content: @Composable ColumnScope.() -> Unit,
+) {
+  ModalBottomSheet(
+    onDismissRequest = onDismissRequest,
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded),
+    shape = KarobarShapes.Sheet,
+    modifier = modifier,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .springSheetEntrance()
+        .navigationBarsPadding()
+        .imePadding()
+        .padding(horizontal = 20.dp)
+        .padding(bottom = 20.dp),
+      verticalArrangement = Arrangement.spacedBy(KarobarSpacing.md),
+    ) {
+      Text(title, style = MaterialTheme.typography.titleLarge)
+      content()
+    }
+  }
+}
+
+/**
+ * Whole-row tappable toggle item so users never have to aim at a tiny switch or text label.
+ */
+@Composable
+fun FullRowToggleItem(
+  label: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+  subtitle: String? = null,
+) {
+  Row(
+    modifier = modifier
+      .fillMaxWidth()
+      .minimumInteractiveComponentSize()
+      .clip(KarobarShapes.Small)
+      .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+      .padding(horizontal = 6.dp, vertical = 8.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+      Text(label, style = MaterialTheme.typography.bodyMedium)
+      if (!subtitle.isNullOrBlank()) {
+        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+    Switch(checked = checked, onCheckedChange = null)
+  }
+}
+

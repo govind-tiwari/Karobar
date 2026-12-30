@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,7 @@ import com.example.ui.AppStrings
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.FlobizFilterChip
 import com.example.ui.components.FlobizSectionCard
+import com.example.ui.components.KarobarBottomSheetDialog
 import com.example.ui.components.PartyAvatarBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalLedgerColors
@@ -761,49 +765,70 @@ fun ItemDetailScreen(
 
   if (showAddSerialDialog) {
     var serialNo by remember { mutableStateOf("") }
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = "Add Serial / IMEI",
       onDismissRequest = { showAddSerialDialog = false },
-      title = { Text("Add Serial / IMEI") },
-      text = {
-        OutlinedTextField(
-          value = serialNo,
-          onValueChange = { serialNo = it },
-          label = { Text("Serial / IMEI Number") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      },
-      confirmButton = {
-        Button(onClick = {
+    ) {
+      OutlinedTextField(
+        value = serialNo,
+        onValueChange = { serialNo = it },
+        label = { Text("Serial / IMEI Number") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
           if (serialNo.isNotBlank()) {
             onAddSerial(item.id, serialNo)
             showAddSerialDialog = false
           }
-        }) { Text(strings.saveLabel) }
-      },
-      dismissButton = { TextButton(onClick = { showAddSerialDialog = false }) { Text(strings.cancelLabel) } },
-    )
+        }),
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+          onClick = { showAddSerialDialog = false },
+          modifier = Modifier.weight(1f),
+        ) { Text(strings.cancelLabel) }
+        Button(
+          onClick = {
+            if (serialNo.isNotBlank()) {
+              onAddSerial(item.id, serialNo)
+              showAddSerialDialog = false
+            }
+          },
+          modifier = Modifier.weight(1f),
+        ) { Text(strings.saveLabel) }
+      }
+    }
   }
 
   if (showDeleteConfirm) {
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = "Delete Item?",
       onDismissRequest = { showDeleteConfirm = false },
-      title = { Text("Delete Item?") },
-      text = { Text("Remove \"${item.name}\" from active catalogue? Past invoices remain unchanged.") },
-      confirmButton = {
-        Button(
-          onClick = {
-            showDeleteConfirm = false
-            onDeleteItem(item)
-            onBack()
-          },
-          modifier = Modifier.testTag("confirm_delete_item_btn"),
-        ) { Text(strings.deleteLabel) }
-      },
-      dismissButton = {
-        TextButton(onClick = { showDeleteConfirm = false }) { Text(strings.cancelLabel) }
-      },
-    )
+    ) {
+      Text(
+        "Remove \"${item.name}\" from active catalogue? Past invoices remain unchanged.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Spacer(modifier = Modifier.padding(top = 4.dp))
+      OutlinedButton(
+        onClick = { showDeleteConfirm = false },
+        modifier = Modifier.fillMaxWidth(),
+      ) { Text(strings.cancelLabel) }
+      Button(
+        onClick = {
+          showDeleteConfirm = false
+          onDeleteItem(item)
+          onBack()
+        },
+        colors = ButtonDefaults.buttonColors(
+          containerColor = MaterialTheme.colorScheme.error,
+          contentColor = MaterialTheme.colorScheme.onError,
+        ),
+        modifier = Modifier.fillMaxWidth().testTag("confirm_delete_item_btn"),
+      ) { Text(strings.deleteLabel) }
+    }
   }
 
   if ((showAddBatchDialog || editingBatch != null) && onSaveBatch != null) {

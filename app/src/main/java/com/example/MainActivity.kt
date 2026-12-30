@@ -97,11 +97,19 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import com.example.auth.AuthScreen
 import com.example.auth.BiometricLockHelper
 import com.example.auth.authStateFlow
+import com.example.ui.theme.KarobarHaptics
 import com.example.ui.theme.KarobarMotion
 import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.leftEdgeSwipeBack
 import com.example.auth.reauthenticateWithGoogle
 import com.example.auth.signOut
 import com.example.data.local.LekhaDatabase
@@ -437,6 +445,9 @@ private fun LekhaAuthenticatedShell(
   var pinEntryError by remember { mutableStateOf<String?>(null) }
 
   val snackbarHostState = remember { SnackbarHostState() }
+  val appScope = rememberCoroutineScope()
+  val appHaptic = LocalHapticFeedback.current
+  val appView = LocalView.current
   LaunchedEffect(snackbarMessage) {
     val msg = snackbarMessage ?: return@LaunchedEffect
     snackbarHostState.showSnackbar(msg)
@@ -786,21 +797,42 @@ private fun LekhaAuthenticatedShell(
           startDestination = ROUTE_DASHBOARD,
           enterTransition = {
             if (reducedMotion) EnterTransition.None
-            else fadeIn(tween(KarobarMotion.DURATION_STANDARD, easing = FastOutSlowInEasing))
+            else fadeIn(tween(KarobarMotion.DURATION_STANDARD, easing = FastOutSlowInEasing)) +
+              scaleIn(
+                initialScale = 0.94f,
+                animationSpec = tween(KarobarMotion.DURATION_STANDARD, easing = FastOutSlowInEasing),
+              )
           },
           exitTransition = {
             if (reducedMotion) ExitTransition.None
-            else fadeOut(tween(KarobarMotion.DURATION_FAST, easing = FastOutSlowInEasing))
+            else fadeOut(tween(KarobarMotion.DURATION_FAST, easing = FastOutSlowInEasing)) +
+              scaleOut(
+                targetScale = 1.03f,
+                animationSpec = tween(KarobarMotion.DURATION_FAST, easing = FastOutSlowInEasing),
+              )
           },
           popEnterTransition = {
             if (reducedMotion) EnterTransition.None
-            else fadeIn(tween(KarobarMotion.DURATION_STANDARD, easing = FastOutSlowInEasing))
+            else fadeIn(tween(KarobarMotion.DURATION_STANDARD, easing = FastOutSlowInEasing)) +
+              scaleIn(
+                initialScale = 0.97f,
+                animationSpec = tween(KarobarMotion.DURATION_STANDARD, easing = FastOutSlowInEasing),
+              )
           },
           popExitTransition = {
             if (reducedMotion) ExitTransition.None
-            else fadeOut(tween(KarobarMotion.DURATION_FAST, easing = FastOutSlowInEasing))
+            else fadeOut(tween(KarobarMotion.DURATION_FAST, easing = FastOutSlowInEasing)) +
+              scaleOut(
+                targetScale = 0.94f,
+                animationSpec = tween(KarobarMotion.DURATION_FAST, easing = FastOutSlowInEasing),
+              )
           },
-          modifier = Modifier.fillMaxSize(),
+          modifier = Modifier
+            .fillMaxSize()
+            .leftEdgeSwipeBack(
+              enabled = !showChrome && navController.previousBackStackEntry != null,
+              onBack = { navController.popBackStack() },
+            ),
         ) {
           composable(ROUTE_DASHBOARD) {
             DashboardScreen(
@@ -1511,7 +1543,22 @@ private fun LekhaAuthenticatedShell(
                     navController.navigate("$ROUTE_INVOICE_DETAIL/$newId")
                   }
                 },
-                onMoveToRecycleBin = { id -> viewModel.moveToRecycleBin(id) },
+                onMoveToRecycleBin = { id ->
+                  viewModel.moveToRecycleBin(id)
+                  KarobarHaptics.tap(appHaptic)
+                  appScope.launch {
+                    val res = snackbarHostState.showSnackbar(
+                      message = "Moved to Recycle Bin",
+                      actionLabel = "UNDO",
+                      withDismissAction = true,
+                      duration = SnackbarDuration.Short,
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                      viewModel.recoverFromRecycleBin(id)
+                      KarobarHaptics.success(appHaptic, appView)
+                    }
+                  }
+                },
                 printerPaperWidthMm = thermalWidthMm,
                 savedPrinterMac = printerMac,
                 strings = strings,

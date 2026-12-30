@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -97,10 +98,16 @@ import com.example.ui.AppStrings
 import com.example.ui.DailySalePoint
 import com.example.ui.DashboardMetrics
 import com.example.ui.SyncUiState
+import com.example.ui.components.ActionableErrorBanner
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.ExpandingPillAlert
 import com.example.ui.components.InvoiceStatusPill
+import com.example.ui.components.KarobarBottomSheetDialog
+import com.example.ui.components.RollingCurrencyText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.SyncStatusBadge
+import com.example.ui.components.WordByWordFadeText
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.ui.theme.KarobarShapes
@@ -108,6 +115,9 @@ import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.ReducedMotionAnimatedVisibility
 import com.example.ui.theme.TabularMoneyLarge
 import com.example.ui.theme.TabularMoneyMedium
+import com.example.ui.theme.fingerFollowGlow
+import com.example.ui.theme.interactiveTiltCard
+import com.example.ui.theme.overscrollBounce
 import com.example.ui.theme.pressScaleFeedback
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -187,8 +197,10 @@ fun DashboardScreen(
   ) {
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
   val isWideScreen = maxWidth >= 600.dp
+  val listState = rememberLazyListState()
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
+    state = listState,
+    modifier = Modifier.fillMaxSize().overscrollBounce(),
     contentPadding =
       PaddingValues(
         top = contentPadding.calculateTopPadding() + 8.dp,
@@ -282,14 +294,12 @@ fun DashboardScreen(
                       }
                     }
                   }
-                  Text(
+                  WordByWordFadeText(
                     text =
                       if (activeBusiness.gstin.isNotBlank()) "GSTIN: ${activeBusiness.gstin}"
                       else "${activeBusiness.stateName} (${activeBusiness.stateCode})",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                   )
                 }
               }
@@ -355,6 +365,30 @@ fun DashboardScreen(
             strings = strings,
           )
         }
+        if (syncState is SyncUiState.OfflineOrError) {
+          ActionableErrorBanner(
+            title = "Cloud sync paused",
+            howToFix = "${syncState.message} Check your internet connection or tap Retry.",
+            actionLabel = "Retry Sync",
+            onAction = onSyncNow,
+          )
+        }
+        val activeAlertCount = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount
+        if (activeAlertCount > 0) {
+          ExpandingPillAlert(
+            pillText = "$activeAlertCount business ${if (activeAlertCount == 1) "alert" else "alerts"} need attention",
+            detailTitle = "Quick Summary",
+            detailBody = listOfNotNull(
+              if (overdueCount > 0) "$overdueCount overdue ${if (overdueCount == 1) "bill" else "bills"}" else null,
+              if (metrics.lowStockCount > 0) "${metrics.lowStockCount} low-stock ${if (metrics.lowStockCount == 1) "item" else "items"}" else null,
+              if (dueChequesTodayCount > 0) "$dueChequesTodayCount due ${if (dueChequesTodayCount == 1) "cheque" else "cheques"}" else null,
+              if (dueRemindersCount > 0) "$dueRemindersCount follow-up ${if (dueRemindersCount == 1) "reminder" else "reminders"}" else null,
+            ).joinToString(" • "),
+            actionLabel = "Open Alerts Inbox",
+            onAction = { showAlertsDialog = true },
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
       }
     }
 
@@ -366,7 +400,7 @@ fun DashboardScreen(
       ) {
         PolarityMetricCard(
           label = strings.toCollect,
-          amount = GstCalculator.formatInr(metrics.toCollectPaise),
+          amountPaise = metrics.toCollectPaise,
           icon = Icons.Filled.ArrowDownward,
           accentColor = ledgerColors.collect,
           containerColor = ledgerColors.collectContainer,
@@ -375,7 +409,7 @@ fun DashboardScreen(
         )
         PolarityMetricCard(
           label = strings.toPay,
-          amount = GstCalculator.formatInr(metrics.toPayPaise),
+          amountPaise = metrics.toPayPaise,
           icon = Icons.Filled.ArrowUpward,
           accentColor = ledgerColors.pay,
           containerColor = ledgerColors.payContainer,
@@ -385,7 +419,7 @@ fun DashboardScreen(
         if (isWideScreen && canViewFinancials) {
           PolarityMetricCard(
             label = strings.cashAndBank,
-            amount = GstCalculator.formatInr(metrics.cashAndBankPaise),
+            amountPaise = metrics.cashAndBankPaise,
             icon = Icons.Filled.AccountBalanceWallet,
             accentColor = MaterialTheme.colorScheme.primary,
             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -394,7 +428,7 @@ fun DashboardScreen(
           )
           PolarityMetricCard(
             label = strings.expenses,
-            amount = GstCalculator.formatInr(metrics.monthExpensesPaise),
+            amountPaise = metrics.monthExpensesPaise,
             icon = Icons.Filled.Receipt,
             accentColor = MaterialTheme.colorScheme.tertiary,
             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
@@ -430,13 +464,10 @@ fun DashboardScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
-              Text(
-                text = GstCalculator.formatInr(metrics.monthSalesPaise),
+              RollingCurrencyText(
+                amountPaise = metrics.monthSalesPaise,
                 style = TabularMoneyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
               )
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -452,12 +483,10 @@ fun DashboardScreen(
                     maxLines = 1,
                     softWrap = false,
                   )
-                  Text(
-                    GstCalculator.formatInr(metrics.monthGstPaise),
+                  RollingCurrencyText(
+                    amountPaise = metrics.monthGstPaise,
                     style = TabularMoneyMedium,
                     color = ledgerColors.onGstContainer,
-                    maxLines = 1,
-                    softWrap = false,
                   )
                 }
               }
@@ -840,85 +869,98 @@ fun DashboardScreen(
       }
     }
   }
+  BackToTopButton(
+    listState = listState,
+    threshold = 3,
+    modifier = Modifier
+      .align(Alignment.BottomStart)
+      .padding(start = 16.dp, bottom = contentPadding.calculateBottomPadding() + 20.dp),
+  )
   }
   }
 
   if (showAlertsDialog) {
     val unreadInboxCount = inboxNotifications.count { !it.read }
     val totalAlerts = overdueCount + metrics.lowStockCount + dueChequesTodayCount + dueRemindersCount + unreadInboxCount
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = strings.alertsInboxTitle,
       onDismissRequest = { showAlertsDialog = false },
-      title = { Text(strings.alertsInboxTitle) },
-      text = {
-        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          if (totalAlerts == 0 && inboxNotifications.isEmpty()) {
-            Text("All caught up — zero overdue bills, due cheques, reminders, or low-stock alerts.", style = MaterialTheme.typography.bodyMedium)
-          } else {
-            if (inboxNotifications.isNotEmpty()) {
-              Text("Notifications", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-              inboxNotifications.take(15).forEach { n ->
-                Surface(
-                  color = if (n.read) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                  shape = RoundedCornerShape(10.dp),
-                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                      text = n.title,
-                      style = MaterialTheme.typography.labelLarge,
-                      fontWeight = if (n.read) FontWeight.Normal else FontWeight.SemiBold,
-                    )
-                    Text(
-                      text = n.body,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      if (!n.read) {
-                        TextButton(onClick = { onMarkNotificationRead(n.id) }) {
-                          Text("Mark read", style = MaterialTheme.typography.labelSmall)
-                        }
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(max = 420.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (totalAlerts == 0 && inboxNotifications.isEmpty()) {
+          Text("All caught up — zero overdue bills, due cheques, reminders, or low-stock alerts.", style = MaterialTheme.typography.bodyMedium)
+        } else {
+          if (inboxNotifications.isNotEmpty()) {
+            Text("Notifications", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            inboxNotifications.take(15).forEach { n ->
+              Surface(
+                color = if (n.read) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  Text(
+                    text = n.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (n.read) FontWeight.Normal else FontWeight.SemiBold,
+                  )
+                  Text(
+                    text = n.body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!n.read) {
+                      TextButton(onClick = { onMarkNotificationRead(n.id) }) {
+                        Text("Mark read", style = MaterialTheme.typography.labelSmall)
                       }
-                      TextButton(onClick = { onDeleteInboxNotification(n.id) }) {
-                        Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                      }
+                    }
+                    TextButton(onClick = { onDeleteInboxNotification(n.id) }) {
+                      Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                     }
                   }
                 }
               }
             }
-            if (overdueCount > 0) {
-              Text("• $overdueCount ${if (overdueCount == 1) "bill" else "bills"} past due date", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.pay)
-              TextButton(onClick = { showAlertsDialog = false; onOpenReports() }) {
-                Text("Open Party Ageing ->")
-              }
+          }
+          if (overdueCount > 0) {
+            Text("• $overdueCount ${if (overdueCount == 1) "bill" else "bills"} past due date", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.pay)
+            TextButton(onClick = { showAlertsDialog = false; onOpenReports() }) {
+              Text("Open Party Ageing ->")
             }
-            if (metrics.lowStockCount > 0) {
-              Text("• ${metrics.lowStockCount} ${if (metrics.lowStockCount == 1) "item" else "items"} at or below low-stock alert", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.gstBadge)
-              TextButton(onClick = { showAlertsDialog = false; onOpenLowStockItems() }) {
-                Text("View Low Stock Items ->")
-              }
+          }
+          if (metrics.lowStockCount > 0) {
+            Text("• ${metrics.lowStockCount} ${if (metrics.lowStockCount == 1) "item" else "items"} at or below low-stock alert", style = MaterialTheme.typography.bodyMedium, color = ledgerColors.gstBadge)
+            TextButton(onClick = { showAlertsDialog = false; onOpenLowStockItems() }) {
+              Text("View Low Stock Items ->")
             }
-            if (dueChequesTodayCount > 0) {
-              Text("• $dueChequesTodayCount pending ${if (dueChequesTodayCount == 1) "cheque" else "cheques"} due today or earlier", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-              TextButton(onClick = { showAlertsDialog = false; onOpenCashBank() }) {
-                Text("Open Cheque Tracker ->")
-              }
+          }
+          if (dueChequesTodayCount > 0) {
+            Text("• $dueChequesTodayCount pending ${if (dueChequesTodayCount == 1) "cheque" else "cheques"} due today or earlier", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            TextButton(onClick = { showAlertsDialog = false; onOpenCashBank() }) {
+              Text("Open Cheque Tracker ->")
             }
-            if (dueRemindersCount > 0) {
-              Text("• $dueRemindersCount party follow-up ${if (dueRemindersCount == 1) "reminder" else "reminders"} due", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-              TextButton(onClick = { showAlertsDialog = false; onOpenPartiesFiltered("ALL") }) {
-                Text("Open Party Follow-ups ->")
-              }
+          }
+          if (dueRemindersCount > 0) {
+            Text("• $dueRemindersCount party follow-up ${if (dueRemindersCount == 1) "reminder" else "reminders"} due", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            TextButton(onClick = { showAlertsDialog = false; onOpenPartiesFiltered("ALL") }) {
+              Text("Open Party Follow-ups ->")
             }
           }
         }
-      },
-      confirmButton = {
-        TextButton(onClick = { showAlertsDialog = false }) { Text("Close") }
-      },
-    )
+      }
+      Button(
+        onClick = { showAlertsDialog = false },
+        modifier = Modifier.fillMaxWidth(),
+      ) { Text("Close") }
+    }
   }
 
   if (showQuickTour) {
@@ -929,29 +971,31 @@ fun DashboardScreen(
       "4/4 • Reports, GSTR-1/2B/3B & Offline ZIP" to "Export CA Packs, GSTR-1 JSON, check GSTR-2B CSV matches offline, and keep 100% control over local backups with zero paid dependencies.",
     )
     val (slideTitle, slideBody) = tourSlides[tourStep.coerceIn(0, tourSlides.lastIndex)]
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = slideTitle,
       onDismissRequest = { showQuickTour = false },
-      title = { Text(slideTitle) },
-      text = { Text(slideBody, style = MaterialTheme.typography.bodyMedium) },
-      confirmButton = {
+    ) {
+      Text(slideBody, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        TextButton(
+          onClick = { showQuickTour = false },
+          modifier = Modifier.weight(1f),
+        ) { Text("Skip") }
         Button(
           onClick = {
             if (tourStep < tourSlides.lastIndex) tourStep += 1 else showQuickTour = false
           },
-          modifier = Modifier.testTag("quick_tour_next_btn"),
+          modifier = Modifier.weight(1.4f).testTag("quick_tour_next_btn"),
         ) { Text(if (tourStep < tourSlides.lastIndex) "Next" else "Finish") }
-      },
-      dismissButton = {
-        TextButton(onClick = { showQuickTour = false }) { Text("Skip") }
-      },
-    )
+      }
+    }
   }
 }
 
 @Composable
 private fun PolarityMetricCard(
   label: String,
-  amount: String,
+  amountPaise: Long,
   icon: ImageVector,
   accentColor: Color,
   containerColor: Color,
@@ -962,7 +1006,9 @@ private fun PolarityMetricCard(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     shape = RoundedCornerShape(18.dp),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = modifier,
+    modifier = modifier
+      .interactiveTiltCard(maxTiltDeg = 5.5f)
+      .fingerFollowGlow(glowColor = accentColor, radius = 110.dp, alphaPeak = 0.14f),
   ) {
     Column(modifier = Modifier.padding(14.dp)) {
       Row(
@@ -992,13 +1038,10 @@ private fun PolarityMetricCard(
         )
       }
       Spacer(modifier = Modifier.height(6.dp))
-      Text(
-        text = amount,
+      RollingCurrencyText(
+        amountPaise = amountPaise,
         style = TabularMoneyLarge.copy(fontWeight = FontWeight.Bold),
         color = accentColor,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
       )
     }
   }

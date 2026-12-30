@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.filled.Add
@@ -24,11 +27,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -36,9 +39,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -63,12 +70,15 @@ import com.example.pdf.InvoicePdfGenerator
 import com.example.ui.AppLocalization
 import com.example.ui.AppStrings
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.BackToTopButton
+import com.example.ui.components.BottomSearchAndFilterDock
 import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.GlidingSegmentedTabs
+import com.example.ui.components.GlidingTabItem
+import com.example.ui.theme.overscrollBounce
 import com.example.ui.components.FlobizFilterChip
-import com.example.ui.components.FlobizSearchBar
 import com.example.ui.components.InvoiceStatusPill
+import com.example.ui.components.KarobarBottomSheetDialog
 import com.example.ui.theme.KarobarShapes
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.TabularMoneyMedium
@@ -97,12 +107,18 @@ fun InvoicesScreen(
   val ledgerColors = LocalLedgerColors.current
   val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
   var query by remember { mutableStateOf("") }
+  val listState = rememberLazyListState()
   var statusFilter by remember { mutableStateOf("ALL") }
   var typeFilter by remember { mutableStateOf("ALL") }
   var ledgerMode by remember { mutableStateOf("VOUCHERS") }
   var selectedStaffId by remember { mutableStateOf("ALL") }
   var selectedUnifiedPay by remember { mutableStateOf<PaymentEntity?>(null) }
   var showMergeChallansDialog by remember { mutableStateOf(false) }
+  var showFilterSheet by remember { mutableStateOf(false) }
+  val activeFilterCount =
+    (if (statusFilter != "ALL") 1 else 0) +
+      (if (typeFilter != "ALL") 1 else 0) +
+      (if (selectedStaffId != "ALL") 1 else 0)
 
   val openChallans =
     remember(invoices) {
@@ -159,11 +175,12 @@ fun InvoicesScreen(
 
   Box(modifier = Modifier.fillMaxSize()) {
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
+    state = listState,
+    modifier = Modifier.fillMaxSize().overscrollBounce(),
     contentPadding =
       PaddingValues(
         top = contentPadding.calculateTopPadding() + 12.dp,
-        bottom = contentPadding.calculateBottomPadding() + 92.dp,
+        bottom = contentPadding.calculateBottomPadding() + 156.dp,
         start = 16.dp,
         end = 16.dp,
       ),
@@ -205,84 +222,14 @@ fun InvoicesScreen(
           }
         }
 
-        FlobizSearchBar(
-          query = query,
-          onQueryChange = { query = it },
-          placeholder = if (ledgerMode == "ALL_TXNS") "Search bills, payments & expenses..." else strings.searchBillsHint,
-          trailingIcon = {
-            if (query.isNotBlank()) {
-              IconButton(onClick = { query = "" }, modifier = Modifier.testTag("clear_invoices_search_btn")) {
-                Icon(Icons.Filled.Close, contentDescription = "Clear search")
-              }
-            }
-          },
-          modifier = Modifier.testTag("search_invoices_input"),
+        GlidingSegmentedTabs(
+          items = listOf(
+            GlidingTabItem(label = "Vouchers (${filtered.size})", testTag = "ledger_mode_vouchers"),
+            GlidingTabItem(label = "All Txns (${invoices.size + payments.size + expenses.size})", testTag = "ledger_mode_all_txns"),
+          ),
+          selectedIndex = if (ledgerMode == "ALL_TXNS") 1 else 0,
+          onSelect = { idx -> ledgerMode = if (idx == 1) "ALL_TXNS" else "VOUCHERS" },
         )
-
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          FlobizFilterChip(
-            selected = ledgerMode == "VOUCHERS",
-            onClick = { ledgerMode = "VOUCHERS" },
-            label = "Vouchers (${filtered.size})",
-            modifier = Modifier.testTag("ledger_mode_vouchers"),
-          )
-          FlobizFilterChip(
-            selected = ledgerMode == "ALL_TXNS",
-            onClick = { ledgerMode = "ALL_TXNS" },
-            label = "All Txns (${invoices.size + payments.size + expenses.size})",
-            modifier = Modifier.testTag("ledger_mode_all_txns"),
-          )
-          if (staffMembers.isNotEmpty()) {
-            staffMembers.forEach { st ->
-              FlobizFilterChip(
-                selected = selectedStaffId == st.id,
-                onClick = { selectedStaffId = if (selectedStaffId == st.id) "ALL" else st.id },
-                label = "Staff: ${st.name}",
-              )
-            }
-          }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          FlobizFilterChip(
-            selected = typeFilter == "ALL",
-            onClick = { typeFilter = "ALL" },
-            label = strings.allLabel,
-          )
-          VoucherType.entries.forEach { vt ->
-            FlobizFilterChip(
-              selected = typeFilter == vt.code,
-              onClick = { typeFilter = vt.code },
-              label = vt.shortLabel,
-            )
-          }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          listOf("ALL", "UNPAID", "PARTIAL", "PAID", "CANCELLED").forEach { status ->
-            val label =
-              when (status) {
-                "ALL" -> strings.allLabel
-                "UNPAID" -> strings.unpaidLabel
-                "PAID" -> strings.paidLabel
-                else -> status.lowercase().replaceFirstChar { it.uppercase() }
-              }
-            FlobizFilterChip(
-              selected = statusFilter == status,
-              onClick = { statusFilter = status },
-              label = label,
-            )
-          }
-        }
       }
     }
 
@@ -523,113 +470,207 @@ fun InvoicesScreen(
       }
     }
   }
-  ExtendedFloatingActionButton(
-    onClick = onCreateInvoice,
-    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-    text = { Text(strings.createBill) },
-    containerColor = MaterialTheme.colorScheme.primary,
-    contentColor = MaterialTheme.colorScheme.onPrimary,
-    modifier = Modifier
-      .align(Alignment.BottomEnd)
-      .padding(end = 16.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp)
-      .testTag("create_invoice_fab"),
-  )
+  Column(
+    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+    horizontalAlignment = Alignment.End,
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      BackToTopButton(listState = listState)
+      Spacer(modifier = Modifier.weight(1f))
+      ExtendedFloatingActionButton(
+        onClick = onCreateInvoice,
+        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+        text = { Text(strings.createBill) },
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        modifier = Modifier.testTag("create_invoice_fab"),
+      )
+    }
+    BottomSearchAndFilterDock(
+      query = query,
+      onQueryChange = { query = it },
+      placeholder = if (ledgerMode == "ALL_TXNS") "Search bills, payments & expenses..." else strings.searchBillsHint,
+      searchTestTag = "search_invoices_input",
+      clearTestTag = "clear_invoices_search_btn",
+      activeFilterCount = activeFilterCount,
+      onFilterClick = { showFilterSheet = true },
+      filterTestTag = "invoices_filter_btn",
+      filterContentDescription = "Filter bills",
+      bottomPadding = contentPadding.calculateBottomPadding(),
+    )
+  }
+  }
+
+  if (showFilterSheet) {
+    KarobarBottomSheetDialog(
+      title = "Filter Bills & Vouchers",
+      onDismissRequest = { showFilterSheet = false },
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text("Voucher Type", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          FlobizFilterChip(selected = typeFilter == "ALL", onClick = { typeFilter = "ALL" }, label = strings.allLabel)
+          VoucherType.entries.forEach { vt ->
+            FlobizFilterChip(selected = typeFilter == vt.code, onClick = { typeFilter = vt.code }, label = vt.shortLabel)
+          }
+        }
+
+        Text("Payment Status", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          listOf("ALL", "UNPAID", "PARTIAL", "PAID", "CANCELLED").forEach { status ->
+            val label =
+              when (status) {
+                "ALL" -> strings.allLabel
+                "UNPAID" -> strings.unpaidLabel
+                "PAID" -> strings.paidLabel
+                else -> status.lowercase().replaceFirstChar { it.uppercase() }
+              }
+            FlobizFilterChip(
+              selected = statusFilter == status,
+              onClick = { statusFilter = status },
+              label = label,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
+
+        if (staffMembers.isNotEmpty()) {
+          Text("Created By Staff", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            FlobizFilterChip(selected = selectedStaffId == "ALL", onClick = { selectedStaffId = "ALL" }, label = strings.allLabel)
+            staffMembers.forEach { st ->
+              FlobizFilterChip(
+                selected = selectedStaffId == st.id,
+                onClick = { selectedStaffId = st.id },
+                label = st.name,
+              )
+            }
+          }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+          onClick = {
+            statusFilter = "ALL"
+            typeFilter = "ALL"
+            selectedStaffId = "ALL"
+            showFilterSheet = false
+          },
+          modifier = Modifier.weight(1f),
+        ) { Text("Reset") }
+        Button(
+          onClick = { showFilterSheet = false },
+          modifier = Modifier.weight(1f),
+        ) { Text("Apply (${filtered.size})") }
+      }
+    }
   }
 
   selectedUnifiedPay?.let { pay ->
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = if (pay.direction == "IN") "Payment Receipt" else "Payment Out",
       onDismissRequest = { selectedUnifiedPay = null },
-      title = { Text(if (pay.direction == "IN") "Payment Receipt" else "Payment Out") },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          if (pay.receiptNumber.isNotBlank()) Text("Receipt #: ${pay.receiptNumber}", style = MaterialTheme.typography.labelLarge)
-          Text("Party: ${pay.partyName}", style = MaterialTheme.typography.bodyMedium)
-          Text("Amount: ${GstCalculator.formatInr(pay.amountPaise)}", style = TabularMoneyMedium)
-          Text("Mode: ${pay.paymentMode}${if (pay.paymentMode == "CHEQUE") " (${pay.chequeStatus})" else ""}", style = MaterialTheme.typography.bodySmall)
-          Text("Date: ${dateFmt.format(Date(pay.paymentDateMs))}", style = MaterialTheme.typography.bodySmall)
-          if (pay.referenceNo.isNotBlank()) Text("Ref #: ${pay.referenceNo}", style = MaterialTheme.typography.bodySmall)
-        }
-      },
-      confirmButton = {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          if (business != null) {
-            OutlinedButton(onClick = {
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (pay.receiptNumber.isNotBlank()) Text("Receipt #: ${pay.receiptNumber}", style = MaterialTheme.typography.labelLarge)
+        Text("Party: ${pay.partyName}", style = MaterialTheme.typography.bodyMedium)
+        Text("Amount: ${GstCalculator.formatInr(pay.amountPaise)}", style = TabularMoneyMedium)
+        Text("Mode: ${pay.paymentMode}${if (pay.paymentMode == "CHEQUE") " (${pay.chequeStatus})" else ""}", style = MaterialTheme.typography.bodySmall)
+        Text("Date: ${dateFmt.format(Date(pay.paymentDateMs))}", style = MaterialTheme.typography.bodySmall)
+        if (pay.referenceNo.isNotBlank()) Text("Ref #: ${pay.referenceNo}", style = MaterialTheme.typography.bodySmall)
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (business != null) {
+          OutlinedButton(
+            onClick = {
               val pEntity = parties.firstOrNull { it.id == pay.partyId }
               InvoicePdfGenerator.generateAndSharePaymentReceiptPdf(context, business, pay, pEntity)
-            }) {
-              Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
-              Spacer(modifier = Modifier.padding(horizontal = 2.dp))
-              Text("Receipt")
-            }
+            },
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
+            Spacer(modifier = Modifier.padding(horizontal = 2.dp))
+            Text("Receipt")
           }
-          if (onOpenPartyDetail != null) {
-            Button(onClick = {
+        }
+        if (onOpenPartyDetail != null) {
+          Button(
+            onClick = {
               selectedUnifiedPay = null
               onOpenPartyDetail(pay.partyId)
-            }) { Text("Open Party Ledger") }
-          } else {
-            TextButton(onClick = { selectedUnifiedPay = null }) { Text("Close") }
-          }
+            },
+            modifier = Modifier.weight(1f),
+          ) { Text("Open Party Ledger") }
         }
-      },
-      dismissButton = {
-        if (onOpenPartyDetail != null) {
-          TextButton(onClick = { selectedUnifiedPay = null }) { Text("Close") }
-        }
-      },
-    )
+      }
+      TextButton(onClick = { selectedUnifiedPay = null }, modifier = Modifier.fillMaxWidth()) { Text("Close") }
+    }
   }
 
   if (showMergeChallansDialog && onMergeChallans != null) {
     val selectedIds = remember { mutableStateListOf<String>() }
     val firstPartyId = openChallans.firstOrNull { it.invoice.id in selectedIds }?.invoice?.partyId
-    AlertDialog(
+    KarobarBottomSheetDialog(
+      title = strings.mergeChallansLabel,
       onDismissRequest = { showMergeChallansDialog = false },
-      title = { Text(strings.mergeChallansLabel) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text("Pick delivery challans for the same party to combine into one GST Tax Invoice:", style = MaterialTheme.typography.bodySmall)
-          openChallans.forEach { ch ->
-            val checked = ch.invoice.id in selectedIds
-            val allowed = firstPartyId == null || firstPartyId == ch.invoice.partyId
-            Row(
-              modifier =
-                Modifier.fillMaxWidth()
-                  .minimumInteractiveComponentSize()
-                  .clickable(enabled = allowed) {
-                    if (checked) selectedIds.remove(ch.invoice.id)
-                    else selectedIds.add(ch.invoice.id)
-                  }
-                  .padding(vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Checkbox(
-                checked = checked,
-                enabled = allowed,
-                onCheckedChange = { on ->
-                  if (on && allowed) selectedIds.add(ch.invoice.id) else selectedIds.remove(ch.invoice.id)
-                },
-                modifier = Modifier.testTag("merge_challan_cb_${ch.invoice.id}"),
-              )
-              Column(modifier = Modifier.weight(1f)) {
-                Text("${ch.invoice.invoiceNumber} • ${ch.invoice.partyName}", style = MaterialTheme.typography.titleSmall)
-                Text("${ch.lines.size} ${if (ch.lines.size == 1) "item" else "items"} • ${GstCalculator.formatInr(ch.invoice.grandTotalPaise)}", style = MaterialTheme.typography.bodySmall)
-              }
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Pick delivery challans for the same party to combine into one GST Tax Invoice:", style = MaterialTheme.typography.bodySmall)
+        openChallans.forEach { ch ->
+          val checked = ch.invoice.id in selectedIds
+          val allowed = firstPartyId == null || firstPartyId == ch.invoice.partyId
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .clickable(enabled = allowed) {
+                  if (checked) selectedIds.remove(ch.invoice.id)
+                  else selectedIds.add(ch.invoice.id)
+                }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Checkbox(
+              checked = checked,
+              enabled = allowed,
+              onCheckedChange = { on ->
+                if (on && allowed) selectedIds.add(ch.invoice.id) else selectedIds.remove(ch.invoice.id)
+              },
+              modifier = Modifier.testTag("merge_challan_cb_${ch.invoice.id}"),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text("${ch.invoice.invoiceNumber} • ${ch.invoice.partyName}", style = MaterialTheme.typography.titleSmall)
+              Text("${ch.lines.size} ${if (ch.lines.size == 1) "item" else "items"} • ${GstCalculator.formatInr(ch.invoice.grandTotalPaise)}", style = MaterialTheme.typography.bodySmall)
             }
           }
         }
-      },
-      confirmButton = {
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { showMergeChallansDialog = false }, modifier = Modifier.weight(1f)) { Text("Cancel") }
         Button(
           enabled = selectedIds.isNotEmpty(),
           onClick = {
             onMergeChallans(selectedIds.toList())
             showMergeChallansDialog = false
           },
-          modifier = Modifier.testTag("confirm_merge_challans_btn"),
+          modifier = Modifier.weight(1.4f).testTag("confirm_merge_challans_btn"),
         ) { Text("Create Merged Invoice (${selectedIds.size})") }
-      },
-      dismissButton = { TextButton(onClick = { showMergeChallansDialog = false }) { Text("Cancel") } },
-    )
+      }
+    }
   }
 }

@@ -83,6 +83,8 @@ import com.example.data.local.RecurringTemplateEntity
 import com.example.data.local.StaffMemberEntity
 import com.example.domain.GstCalculator
 import com.example.domain.RecurringLineSpec
+import com.example.ui.theme.fingerFollowGlow
+import com.example.ui.theme.interactiveTiltCard
 import com.example.domain.RecurringScheduleHelper
 import com.example.domain.StaffRole
 import com.example.domain.VoucherType
@@ -555,7 +557,11 @@ fun BusinessCardScreen(
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
           shape = RoundedCornerShape(18.dp),
-          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+          modifier = Modifier
+            .widthIn(max = 720.dp)
+            .fillMaxWidth()
+            .interactiveTiltCard(maxTiltDeg = 7f)
+            .fingerFollowGlow(glowColor = MaterialTheme.colorScheme.primary, radius = 160.dp, alphaPeak = 0.2f),
         ) {
           Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(greetingHeader, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

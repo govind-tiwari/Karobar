@@ -76,9 +76,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -111,6 +115,7 @@ import com.example.ui.AppStrings
 import com.example.ui.PartyWithBalance
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.FullRowToggleItem
 import com.example.ui.components.InvoiceBrandingCustomizationSection
 import com.example.ui.components.PartyAvatarBadge
 import com.example.ui.components.StatusPill
@@ -2685,6 +2690,9 @@ private fun AddInvoiceLineBottomSheet(
   onAddLine: (InvoiceLineInput) -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val focusManager = LocalFocusManager.current
+  val nextFocusActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) })
+  val doneFocusActions = KeyboardActions(onDone = { focusManager.clearFocus() })
   var catSearch by remember { mutableStateOf("") }
   var selectedItemId by remember(editingLine) { mutableStateOf(editingLine?.itemId ?: "") }
   var selectedVariantId by remember(editingLine) { mutableStateOf(editingLine?.variantId ?: "") }
@@ -2889,6 +2897,8 @@ private fun AddInvoiceLineBottomSheet(
           { Text("Enter an item name or pick one from the catalogue above") }
         } else null,
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        keyboardActions = nextFocusActions,
         modifier = Modifier.fillMaxWidth().testTag("line_item_name_input"),
       )
 
@@ -2940,7 +2950,8 @@ private fun AddInvoiceLineBottomSheet(
             }
           },
           label = { Text("Qty ($unit)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f).testTag("line_item_qty_input"),
         )
@@ -2951,7 +2962,8 @@ private fun AddInvoiceLineBottomSheet(
             rateManuallyEdited = true
           },
           label = { Text("Rate / $unit *") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f).testTag("line_item_rate_input"),
         )
@@ -3018,7 +3030,8 @@ private fun AddInvoiceLineBottomSheet(
           value = discountText,
           onValueChange = { discountText = it },
           label = { Text("Discount") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -3026,6 +3039,8 @@ private fun AddInvoiceLineBottomSheet(
           value = hsn,
           onValueChange = { hsn = it.take(12) },
           label = { Text("HSN / SAC") },
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -3036,7 +3051,8 @@ private fun AddInvoiceLineBottomSheet(
           value = freeQtyText,
           onValueChange = { freeQtyText = it },
           label = { Text("Free Qty") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -3044,7 +3060,8 @@ private fun AddInvoiceLineBottomSheet(
           value = cessText,
           onValueChange = { cessText = it },
           label = { Text("Cess %") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+          keyboardActions = nextFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -3052,6 +3069,8 @@ private fun AddInvoiceLineBottomSheet(
           value = batchNo,
           onValueChange = { batchNo = it },
           label = { Text("Batch #") },
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+          keyboardActions = doneFocusActions,
           singleLine = true,
           modifier = Modifier.weight(1f),
         )
@@ -3099,14 +3118,11 @@ private fun AddInvoiceLineBottomSheet(
         }
       }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text("Rate includes GST", style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = taxInclusive, onCheckedChange = { taxInclusive = it })
-      }
+      FullRowToggleItem(
+        label = "Rate includes GST",
+        checked = taxInclusive,
+        onCheckedChange = { taxInclusive = it },
+      )
 
       if (customColumnHeaders.isNotEmpty()) {
         Text("Custom Invoice Columns", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
