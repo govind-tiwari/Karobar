@@ -94,7 +94,10 @@ import androidx.navigation.navArgument
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -702,7 +705,11 @@ private fun LekhaAuthenticatedShell(
 
   val showChrome = currentRoute in topTabs.map { it.route }
 
+  val navHaptic = LocalHapticFeedback.current
+  val navReducedMotion = LocalReducedMotion.current
+
   fun navigateTab(route: String) {
+    KarobarHaptics.tap(navHaptic)
     navController.navigate(route) {
       popUpTo(ROUTE_DASHBOARD) { saveState = true }
       launchSingleTop = true
@@ -721,6 +728,11 @@ private fun LekhaAuthenticatedShell(
           Spacer(modifier = Modifier.height(12.dp))
           topTabs.forEach { tab ->
             val selected = currentRoute == tab.route
+            val iconScale by animateFloatAsState(
+              targetValue = if (selected) 1.12f else 1f,
+              animationSpec = spring(dampingRatio = 0.58f, stiffness = 460f),
+              label = "rail_icon_scale_${tab.route}",
+            )
             NavigationRailItem(
               selected = selected,
               onClick = { navigateTab(tab.route) },
@@ -728,6 +740,10 @@ private fun LekhaAuthenticatedShell(
                 Icon(
                   imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                   contentDescription = tab.label,
+                  modifier = if (navReducedMotion) Modifier else Modifier.graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                  },
                 )
               },
               label = { Text(tab.label) },
@@ -762,6 +778,11 @@ private fun LekhaAuthenticatedShell(
             ) {
               topTabs.forEach { tab ->
                 val selected = currentRoute == tab.route
+                val iconScale by animateFloatAsState(
+                  targetValue = if (selected) 1.12f else 1f,
+                  animationSpec = spring(dampingRatio = 0.58f, stiffness = 460f),
+                  label = "nav_icon_scale_${tab.route}",
+                )
                 NavigationBarItem(
                   selected = selected,
                   onClick = { navigateTab(tab.route) },
@@ -769,6 +790,10 @@ private fun LekhaAuthenticatedShell(
                     Icon(
                       imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                       contentDescription = tab.label,
+                      modifier = if (navReducedMotion) Modifier else Modifier.graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                      },
                     )
                   },
                   label = {

@@ -122,6 +122,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import com.example.domain.BusinessConfigCodec
 import com.example.domain.BusinessCustomConfig
+import com.example.ui.theme.overscrollBounce
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 
@@ -295,7 +296,7 @@ fun SettingsScreen(
     }
 
   LazyColumn(
-    modifier = Modifier.fillMaxSize().testTag("settings_lazy_column"),
+    modifier = Modifier.fillMaxSize().overscrollBounce().testTag("settings_lazy_column"),
     contentPadding =
       PaddingValues(
         top = contentPadding.calculateTopPadding() + 12.dp,

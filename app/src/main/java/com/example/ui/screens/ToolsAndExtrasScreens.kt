@@ -2,10 +2,12 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -87,7 +89,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import com.example.ui.theme.KarobarHaptics
+import com.example.ui.theme.overscrollBounce
+import com.example.ui.theme.pressScaleFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -202,7 +208,7 @@ fun ToolsHubScreen(
     }.filter { it.second.isNotEmpty() }
 
   LazyColumn(
-    modifier = Modifier.fillMaxSize().testTag("tools_hub_list"),
+    modifier = Modifier.fillMaxSize().overscrollBounce().testTag("tools_hub_list"),
     contentPadding = PaddingValues(
       top = contentPadding.calculateTopPadding() + 12.dp,
       bottom = contentPadding.calculateBottomPadding() + 92.dp,
@@ -259,11 +265,24 @@ fun ToolsHubScreen(
         )
       }
       items(entries, key = { "${sectionTitle}_${it.title}" }) { entry ->
+        val haptic = LocalHapticFeedback.current
+        val interactionSource = remember { MutableInteractionSource() }
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
           shape = RoundedCornerShape(14.dp),
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().clickable { entry.onClick() },
+          modifier = Modifier
+            .widthIn(max = 720.dp)
+            .fillMaxWidth()
+            .pressScaleFeedback(interactionSource)
+            .clickable(
+              interactionSource = interactionSource,
+              indication = LocalIndication.current,
+              onClick = {
+                KarobarHaptics.tap(haptic)
+                entry.onClick()
+              },
+            ),
         ) {
           Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),

@@ -1,7 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -38,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -66,7 +75,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,6 +105,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.AppStrings
 import com.example.ui.SupportStrings
+import com.example.ui.components.BlurredIconCrossfade
 import com.example.ui.components.FlobizSectionCard
 import com.example.ui.components.KarobarSupportConfig
 import com.example.ui.components.StatusPill
@@ -115,10 +127,15 @@ import com.example.ui.theme.KarobarMotion
 import com.example.ui.theme.KarobarShapes
 import com.example.ui.theme.KarobarSpacing
 import com.example.ui.theme.LocalLedgerColors
+import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.ReducedMotionAnimatedVisibility
 import com.example.ui.theme.leftEdgeSwipeBack
 import com.example.ui.theme.overscrollBounce
 import com.example.ui.theme.pressScaleFeedback
+import com.example.ui.theme.pulseSuccess
+import com.example.ui.theme.shakeOnError
+import com.example.ui.theme.springContentTransform
+import com.example.ui.theme.staggeredEntrance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -252,6 +269,25 @@ fun ContactSupportScreen(
   var feedbackState by remember {
     mutableStateOf<SupportFeedbackState?>(null)
   }
+  var validationShakeTrigger by remember { mutableIntStateOf(0) }
+  var copySuccessTrigger by remember { mutableIntStateOf(0) }
+  var channelCopyTrigger by remember { mutableIntStateOf(0) }
+  var copiedChannelKey by remember { mutableStateOf<String?>(null) }
+  var messageCopiedRecently by remember { mutableStateOf(false) }
+  val reducedMotion = LocalReducedMotion.current
+
+  LaunchedEffect(messageCopiedRecently) {
+    if (messageCopiedRecently) {
+      delay(1500L)
+      messageCopiedRecently = false
+    }
+  }
+  LaunchedEffect(copiedChannelKey) {
+    if (copiedChannelKey != null) {
+      delay(1500L)
+      copiedChannelKey = null
+    }
+  }
 
   val whatsAppLauncher: (String) -> SupportLaunchResult = { message ->
     onWhatsAppLaunch?.invoke(message) ?: launchSupportWhatsApp(context, message)
@@ -287,13 +323,19 @@ fun ContactSupportScreen(
   }
 
   fun triggerCopy(label: String, text: String, isMessage: Boolean) {
-    KarobarHaptics.tap(haptic)
     if (copyHandler(label, text)) {
-      feedbackState = if (isMessage) {
-        SupportFeedbackState.CopiedMessage
+      KarobarHaptics.success(haptic)
+      if (isMessage) {
+        copySuccessTrigger++
+        messageCopiedRecently = true
+        feedbackState = SupportFeedbackState.CopiedMessage
       } else {
-        SupportFeedbackState.CopiedContact
+        copiedChannelKey = label
+        channelCopyTrigger++
+        feedbackState = SupportFeedbackState.CopiedContact
       }
+    } else {
+      KarobarHaptics.tap(haptic)
     }
   }
 
@@ -451,7 +493,7 @@ fun ContactSupportScreen(
         val horizontalPad = KarobarSpacing.lg
         val availableWidth = maxWidth - (horizontalPad * 2)
         val containerWidth = if (availableWidth < 880.dp) availableWidth else 880.dp
-        val threeColChannels = containerWidth >= 760.dp
+        val threeColChannels = containerWidth >= 960.dp
         val twoColChannels = containerWidth >= 540.dp
         val twoColCategories = containerWidth >= 600.dp
         val horizontalActions = containerWidth >= 600.dp
@@ -495,6 +537,8 @@ fun ContactSupportScreen(
                   actionLabel = s.whatsappAction,
                   copyContentDescription = "${strings.copyLabel} ${KarobarSupportConfig.WHATSAPP_DISPLAY}",
                   accentColor = ledgerColors.whatsappTeal,
+                  copied = copiedChannelKey == s.whatsappTitle,
+                  copyPulseTrigger = if (copiedChannelKey == s.whatsappTitle) channelCopyTrigger else 0,
                   onActionClick = ::triggerDirectWhatsApp,
                   onCopyClick = {
                     triggerCopy(
@@ -503,7 +547,9 @@ fun ContactSupportScreen(
                       isMessage = false,
                     )
                   },
-                  modifier = cardMod.testTag("support_channel_whatsapp"),
+                  modifier = cardMod
+                    .staggeredEntrance(0)
+                    .testTag("support_channel_whatsapp"),
                 )
               }
 
@@ -516,6 +562,8 @@ fun ContactSupportScreen(
                   actionLabel = s.emailAction,
                   copyContentDescription = "${strings.copyLabel} ${KarobarSupportConfig.EMAIL_ADDRESS}",
                   accentColor = MaterialTheme.colorScheme.primary,
+                  copied = copiedChannelKey == s.emailTitle,
+                  copyPulseTrigger = if (copiedChannelKey == s.emailTitle) channelCopyTrigger else 0,
                   onActionClick = ::triggerDirectEmail,
                   onCopyClick = {
                     triggerCopy(
@@ -524,7 +572,9 @@ fun ContactSupportScreen(
                       isMessage = false,
                     )
                   },
-                  modifier = cardMod.testTag("support_channel_email"),
+                  modifier = cardMod
+                    .staggeredEntrance(1)
+                    .testTag("support_channel_email"),
                 )
               }
 
@@ -537,6 +587,8 @@ fun ContactSupportScreen(
                   actionLabel = s.phoneAction,
                   copyContentDescription = "${strings.copyLabel} ${KarobarSupportConfig.PHONE_DISPLAY}",
                   accentColor = ledgerColors.collect,
+                  copied = copiedChannelKey == s.phoneTitle,
+                  copyPulseTrigger = if (copiedChannelKey == s.phoneTitle) channelCopyTrigger else 0,
                   onActionClick = ::triggerCall,
                   onCopyClick = {
                     triggerCopy(
@@ -545,7 +597,9 @@ fun ContactSupportScreen(
                       isMessage = false,
                     )
                   },
-                  modifier = cardMod.testTag("support_channel_call"),
+                  modifier = cardMod
+                    .staggeredEntrance(2)
+                    .testTag("support_channel_call"),
                 )
               }
 
@@ -628,18 +682,20 @@ fun ContactSupportScreen(
 
               if (twoColCategories) {
                 Column(verticalArrangement = Arrangement.spacedBy(KarobarSpacing.md)) {
-                  categories.chunked(2).forEach { pair ->
+                  categories.chunked(2).forEachIndexed { rowIdx, pair ->
                     Row(
                       modifier = Modifier.fillMaxWidth(),
                       horizontalArrangement = Arrangement.spacedBy(KarobarSpacing.md),
                     ) {
-                      pair.forEach { category ->
+                      pair.forEachIndexed { colIdx, category ->
                         SupportCategoryCard(
                           category = category,
                           strings = s,
                           selected = selectedCategory == category,
                           onClick = { onCategorySelect(category) },
-                          modifier = Modifier.weight(1f),
+                          modifier = Modifier
+                            .weight(1f)
+                            .staggeredEntrance(rowIdx * 2 + colIdx),
                         )
                       }
                       if (pair.size == 1) {
@@ -650,13 +706,15 @@ fun ContactSupportScreen(
                 }
               } else {
                 Column(verticalArrangement = Arrangement.spacedBy(KarobarSpacing.sm)) {
-                  categories.forEach { category ->
+                  categories.forEachIndexed { idx, category ->
                     SupportCategoryCard(
                       category = category,
                       strings = s,
                       selected = selectedCategory == category,
                       onClick = { onCategorySelect(category) },
-                      modifier = Modifier.fillMaxWidth(),
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .staggeredEntrance(idx),
                     )
                   }
                 }
@@ -664,7 +722,21 @@ fun ContactSupportScreen(
             }
 
             // Section 3: Tailored Form for Selected Category
-            val activeCategory = selectedCategory
+            AnimatedContent(
+              targetState = selectedCategory,
+              transitionSpec = {
+                if (reducedMotion) {
+                  EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                  springContentTransform<SupportCategory?>()
+                }
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .bringIntoViewRequester(formRequester)
+                .shakeOnError(validationShakeTrigger),
+              label = "support_form_transition",
+            ) { activeCategory ->
             if (activeCategory != null) {
               val activeDraft = drafts[activeCategory] ?: SupportFormDraft()
               val activeErrors = validationErrors[activeCategory].orEmpty()
@@ -679,7 +751,13 @@ fun ContactSupportScreen(
                 cornerRadius = 14.dp,
                 modifier = Modifier
                   .fillMaxWidth()
-                  .bringIntoViewRequester(formRequester),
+                  .animateContentSize(
+                    animationSpec = if (reducedMotion) {
+                      snap()
+                    } else {
+                      spring<IntSize>(dampingRatio = 0.82f, stiffness = 360f)
+                    },
+                  ),
               ) {
                 Column(
                   modifier = Modifier
@@ -1120,13 +1198,17 @@ fun ContactSupportScreen(
                           shape = KarobarShapes.Control,
                           modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
+                            .pulseSuccess(copySuccessTrigger, color = ledgerColors.collect)
                             .testTag("support_copy_message"),
                         ) {
-                          Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                          )
+                          BlurredIconCrossfade(targetState = messageCopiedRecently) { copied ->
+                            Icon(
+                              imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                              contentDescription = null,
+                              tint = if (copied) ledgerColors.collect else MaterialTheme.colorScheme.primary,
+                              modifier = Modifier.size(18.dp),
+                            )
+                          }
                           Spacer(modifier = Modifier.width(6.dp))
                           Text(s.copyMessageButton)
                         }
@@ -1162,6 +1244,7 @@ fun ContactSupportScreen(
                     val errors = validateSupportDraft(activeCategory, activeDraft)
                     if (errors.isNotEmpty()) {
                       validationErrors = validationErrors + (activeCategory to errors)
+                      validationShakeTrigger++
                       feedbackState = SupportFeedbackState.ValidationError
                     } else {
                       validationErrors = validationErrors - activeCategory
@@ -1181,6 +1264,7 @@ fun ContactSupportScreen(
                     val errors = validateSupportDraft(activeCategory, activeDraft)
                     if (errors.isNotEmpty()) {
                       validationErrors = validationErrors + (activeCategory to errors)
+                      validationShakeTrigger++
                       feedbackState = SupportFeedbackState.ValidationError
                     } else {
                       validationErrors = validationErrors - activeCategory
@@ -1361,6 +1445,7 @@ fun ContactSupportScreen(
                 }
               }
             }
+            }
 
             Spacer(modifier = Modifier.height(KarobarSpacing.md))
           }
@@ -1379,6 +1464,8 @@ private fun SupportChannelCard(
   actionLabel: String,
   copyContentDescription: String,
   accentColor: Color,
+  copied: Boolean = false,
+  copyPulseTrigger: Int = 0,
   onActionClick: () -> Unit,
   onCopyClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -1443,7 +1530,7 @@ private fun SupportChannelCard(
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
             color = accentColor,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
         }
@@ -1451,14 +1538,17 @@ private fun SupportChannelCard(
           onClick = onCopyClick,
           modifier = Modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .pulseSuccess(copyPulseTrigger, color = ledgerColors.collect)
             .semantics { contentDescription = copyContentDescription },
         ) {
-          Icon(
-            imageVector = Icons.Outlined.ContentCopy,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
+          BlurredIconCrossfade(targetState = copied) { isCopied ->
+            Icon(
+              imageVector = if (isCopied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+              contentDescription = null,
+              tint = if (isCopied) ledgerColors.collect else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          }
         }
       }
 
@@ -1588,19 +1678,21 @@ private fun SupportCategoryCard(
           overflow = TextOverflow.Ellipsis,
         )
       }
-      if (selected) {
-        Icon(
-          imageVector = Icons.Filled.CheckCircle,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(22.dp),
-        )
-      } else {
-        StatusPill(
-          text = strings.selectCategoryAction,
-          containerColor = MaterialTheme.colorScheme.surfaceVariant,
-          contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+      BlurredIconCrossfade(targetState = selected) { isSelected ->
+        if (isSelected) {
+          Icon(
+            imageVector = Icons.Filled.CheckCircle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp),
+          )
+        } else {
+          StatusPill(
+            text = strings.selectCategoryAction,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
       }
     }
   }

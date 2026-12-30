@@ -4,10 +4,18 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -220,7 +228,23 @@ fun SyncStatusBadge(
   strings: AppStrings? = null,
 ) {
   val ledgerColors = LocalLedgerColors.current
+  val reducedMotion = LocalReducedMotion.current
   val isSyncing = syncState is SyncUiState.Syncing
+  val syncRotation = if (isSyncing && !reducedMotion) {
+    val transition = rememberInfiniteTransition(label = "sync_badge_spin")
+    val angle by transition.animateFloat(
+      initialValue = 0f,
+      targetValue = 360f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 1100, easing = LinearEasing),
+        repeatMode = RepeatMode.Restart,
+      ),
+      label = "sync_badge_angle",
+    )
+    angle
+  } else {
+    0f
+  }
   val pendingLabel = strings?.syncPendingCount?.let { String.format(it, pendingCount) } ?: "$pendingCount pending"
   val (icon, label, tint) =
     when {
@@ -242,7 +266,14 @@ fun SyncStatusBadge(
       horizontalArrangement = Arrangement.spacedBy(4.dp),
       modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
-      Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+      Icon(
+        icon,
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier
+          .size(15.dp)
+          .graphicsLayer { rotationZ = syncRotation },
+      )
       Text(
         text = label,
         style = MaterialTheme.typography.labelSmall,
@@ -268,7 +299,22 @@ fun FlobizSectionCard(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val ledgerColors = LocalLedgerColors.current
-  val baseMod = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
+  val baseMod = if (onClick != null) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    modifier
+      .pressScaleFeedback(interactionSource)
+      .clickable(
+        interactionSource = interactionSource,
+        indication = LocalIndication.current,
+        onClick = {
+          KarobarHaptics.tap(haptic)
+          onClick()
+        },
+      )
+  } else {
+    modifier
+  }
   Card(
     colors = CardDefaults.cardColors(containerColor = containerColor),
     shape = RoundedCornerShape(cornerRadius),
@@ -405,16 +451,31 @@ fun ActionTileRow(
   showDivider: Boolean = false,
 ) {
   val ledgerColors = LocalLedgerColors.current
-  val isRowSwitch = checked != null && onCheckedChange != null && onClick == null
+  val haptic = LocalHapticFeedback.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val isInteractive = onClick != null || (checked != null && onCheckedChange != null)
   val rowInteractionMod =
     when {
       checked != null && onCheckedChange != null && onClick == null ->
         Modifier.toggleable(
           value = checked,
           role = Role.Switch,
-          onValueChange = onCheckedChange,
+          interactionSource = interactionSource,
+          indication = LocalIndication.current,
+          onValueChange = { next ->
+            KarobarHaptics.tap(haptic)
+            onCheckedChange(next)
+          },
         )
-      onClick != null -> Modifier.clickable(onClick = onClick)
+      onClick != null ->
+        Modifier.clickable(
+          interactionSource = interactionSource,
+          indication = LocalIndication.current,
+          onClick = {
+            KarobarHaptics.tap(haptic)
+            onClick()
+          },
+        )
       else -> Modifier
     }
   Column(modifier = modifier.fillMaxWidth()) {
@@ -422,6 +483,7 @@ fun ActionTileRow(
       modifier = Modifier
         .fillMaxWidth()
         .minimumInteractiveComponentSize()
+        .then(if (isInteractive) Modifier.pressScaleFeedback(interactionSource) else Modifier)
         .then(rowInteractionMod)
         .padding(horizontal = 14.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -460,7 +522,13 @@ fun ActionTileRow(
           Switch(checked = checked, onCheckedChange = null)
         }
         checked != null && onCheckedChange != null -> {
-          Switch(checked = checked, onCheckedChange = onCheckedChange)
+          Switch(
+            checked = checked,
+            onCheckedChange = { next ->
+              KarobarHaptics.tap(haptic)
+              onCheckedChange(next)
+            },
+          )
         }
         onClick != null -> {
           Icon(
@@ -495,6 +563,9 @@ fun DualFloatingActionBar(
   secondaryTestTag: String = "",
   primaryTestTag: String = "",
 ) {
+  val haptic = LocalHapticFeedback.current
+  val secondaryInteraction = remember { MutableInteractionSource() }
+  val primaryInteraction = remember { MutableInteractionSource() }
   Row(
     modifier = modifier
       .widthIn(max = 720.dp)
@@ -503,7 +574,11 @@ fun DualFloatingActionBar(
     horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Button(
-      onClick = onSecondaryClick,
+      onClick = {
+        KarobarHaptics.tap(haptic)
+        onSecondaryClick()
+      },
+      interactionSource = secondaryInteraction,
       shape = KarobarShapes.Pill,
       colors = ButtonDefaults.buttonColors(
         containerColor = MaterialTheme.colorScheme.onBackground,
@@ -513,6 +588,7 @@ fun DualFloatingActionBar(
       modifier = Modifier
         .weight(1f)
         .defaultMinSize(minHeight = 48.dp)
+        .pressScaleFeedback(secondaryInteraction)
         .then(if (secondaryTestTag.isNotBlank()) Modifier.testTag(secondaryTestTag) else Modifier),
     ) {
       Icon(secondaryIcon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -520,7 +596,11 @@ fun DualFloatingActionBar(
       Text(secondaryLabel, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     Button(
-      onClick = onPrimaryClick,
+      onClick = {
+        KarobarHaptics.tap(haptic)
+        onPrimaryClick()
+      },
+      interactionSource = primaryInteraction,
       shape = KarobarShapes.Pill,
       colors = ButtonDefaults.buttonColors(
         containerColor = MaterialTheme.colorScheme.primary,
@@ -530,6 +610,7 @@ fun DualFloatingActionBar(
       modifier = Modifier
         .weight(1.25f)
         .defaultMinSize(minHeight = 48.dp)
+        .pressScaleFeedback(primaryInteraction)
         .then(if (primaryTestTag.isNotBlank()) Modifier.testTag(primaryTestTag) else Modifier),
     ) {
       Icon(primaryIcon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -800,8 +881,8 @@ fun BottomSearchAndFilterDock(
               modifier = Modifier.size(18.dp),
             )
           },
-          trailingIcon = trailingIcon ?: if (query.isNotBlank()) {
-            {
+          trailingIcon = trailingIcon ?: {
+            ReducedMotionAnimatedVisibility(visible = query.isNotBlank()) {
               IconButton(
                 onClick = { onQueryChange("") },
                 modifier = if (clearTestTag.isNotBlank()) Modifier.testTag(clearTestTag) else Modifier,
@@ -809,7 +890,7 @@ fun BottomSearchAndFilterDock(
                 Icon(Icons.Filled.Close, contentDescription = "Clear search")
               }
             }
-          } else null,
+          },
           singleLine = true,
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
           keyboardActions = KeyboardActions(onSearch = { /* live filter already updated */ }),
@@ -840,7 +921,7 @@ fun BottomSearchAndFilterDock(
             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
               BadgedBox(
                 badge = {
-                  if (activeFilterCount > 0) {
+                  ReducedMotionAnimatedVisibility(visible = activeFilterCount > 0) {
                     Badge { Text(activeFilterCount.toString()) }
                   }
                 },
@@ -957,12 +1038,20 @@ fun FullRowToggleItem(
   modifier: Modifier = Modifier,
   subtitle: String? = null,
 ) {
+  val haptic = LocalHapticFeedback.current
   Row(
     modifier = modifier
       .fillMaxWidth()
       .minimumInteractiveComponentSize()
       .clip(KarobarShapes.Small)
-      .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+      .toggleable(
+        value = checked,
+        role = Role.Switch,
+        onValueChange = { next ->
+          KarobarHaptics.tap(haptic)
+          onCheckedChange(next)
+        },
+      )
       .padding(horizontal = 6.dp, vertical = 8.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
